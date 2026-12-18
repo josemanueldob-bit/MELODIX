@@ -1413,7 +1413,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     return jsonResponse({
       available: true,
       downloadUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix.apk',
-      version: 'v1.0.1',
+      version: 'v1.2',
       sizeBytes: null,
       releasesPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases',
       actionsPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/actions',

@@ -40,7 +40,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix.apk',
-  version: 'v1.0.1',
+  version: 'v1.2',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/actions',
@@ -58,6 +58,17 @@ const METRICS = [
 ];
 
 const RELEASE_NOTES = [
+  {
+    version: 'v1.2 · Reproductor Móvil, Favoritos y Wrapped Ajustado',
+    date: 'Diciembre 2026',
+    title: 'Diseño móvil más compacto, entrada rápida en escritorio y Wrapped mejorado',
+    bullets: [
+      'Controles del reproductor móvil más compactos y reunidos hacia arriba, con un diseño más limpio sin la fila inferior.',
+      'Botón circular "+" conectado directamente con Favoritos y tus playlists en un solo toque.',
+      'Animación de entrada conservada en móvil y ultra rápida en ordenador.',
+      'MeloDix Wrapped ajustado para verse completo en pantalla y sin la barra flotante inferior.',
+    ],
+  },
   {
     version: 'v0.4 · Catálogo Global Latinoamérica & APK CI',
     date: 'Diciembre 2026',

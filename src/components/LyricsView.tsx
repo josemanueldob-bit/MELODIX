@@ -58,7 +58,7 @@ import { getActiveLyricIndex, parseLrc } from '../utils/lyrics';
 import { formatDuration } from '../utils/playerLogic';
 import { StatsView } from './StatsView';
 
-const FALLBACK_ART = '/assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png';
+const FALLBACK_ART = '/pwa-512x512.png';
 const DEFAULT_RGB: AdaptiveRgb = { r: 78, g: 28, b: 146 };
 
 interface LyricsViewProps {
@@ -246,7 +246,7 @@ export function LyricsView({
 
   if (stageTab === 'stats') {
     return (
-      <div className="flex flex-col gap-5 px-3 py-4 sm:px-4 sm:py-5 lg:p-0">
+      <div className="flex flex-col gap-5 px-3 pt-[calc(1rem+var(--safe-top))] pb-[calc(1.25rem+var(--safe-bottom))] sm:px-4 sm:pt-[calc(1.25rem+var(--safe-top))] lg:p-0">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div
             className="inline-flex items-center gap-1 rounded-full border border-[#322359] bg-[#130C21]/90 p-1 max-w-full overflow-x-auto no-scrollbar"
@@ -432,7 +432,7 @@ export function LyricsView({
       />
 
       {/* ===================== MOBILE SPOTIFY-STYLE NOW PLAYING ===================== */}
-      <div className="lg:hidden relative z-10 flex-1 min-h-0 flex flex-col justify-between px-5 pt-2.5 pb-3.5 gap-2 max-w-md w-full mx-auto">
+      <div className="lg:hidden relative z-10 flex-1 min-h-0 flex flex-col px-5 pt-[calc(0.6rem+var(--safe-top))] pb-[calc(1.25rem+var(--safe-bottom))] gap-2.5 max-w-md w-full mx-auto">
         {/* Top Bar: Collapse (v) · Reproduciendo · Options (⋮) */}
         <div className="flex items-center justify-between gap-3 h-10 shrink-0">
           <button
@@ -462,10 +462,16 @@ export function LyricsView({
           </button>
         </div>
 
+        {/* Unified Mobile Content Slot (pulls controls up tight below cover) */}
+        <div
+          className={`flex-1 min-h-0 flex flex-col ${
+            mobileLyricsActive ? 'gap-3' : 'justify-center gap-3.5 pb-4'
+          }`}
+        >
         {/* Middle Stage: Artwork + Live Lyric Line OR Compact "Letra chica" inside the same slot */}
         {!mobileLyricsActive ? (
-          <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 py-1">
-            <div className="w-[min(80vw,36dvh)] max-w-[320px] aspect-square rounded-xl overflow-hidden shadow-[0_22px_56px_rgba(0,0,0,0.58)] bg-[#120B21] shrink-0">
+          <div className="flex flex-col items-center justify-center gap-2.5">
+            <div className="w-[min(82vw,42dvh)] max-w-[330px] aspect-square rounded-xl overflow-hidden shadow-[0_22px_56px_rgba(0,0,0,0.58)] bg-[#120B21] shrink-0">
               <img
                 src={artSrc}
                 alt={`Portada de ${track.album || track.title}`}
@@ -666,8 +672,8 @@ export function LyricsView({
           </div>
         )}
 
-        {/* Bottom Player Block: Title/Artist + Add to Playlist (+) + Seek Bar + 5 Controls + Utilities */}
-        <div className="w-full max-w-[340px] mx-auto flex flex-col gap-2.5 shrink-0">
+        {/* Bottom Player Block: Title/Artist + Save to Favorites/Playlist (+) + Seek Bar + 5 Controls */}
+        <div className="w-full max-w-[340px] mx-auto flex flex-col gap-2 shrink-0">
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
               <h2 className="font-display text-xl sm:text-[22px] font-bold tracking-tight text-white truncate leading-tight">
@@ -685,15 +691,19 @@ export function LyricsView({
             <button
               type="button"
               onClick={onOpenAddToPlaylist}
-              aria-label={isInPlaylist ? 'Añadir a otra playlist' : 'Añadir a una playlist'}
-              title="Añadir a una playlist"
+              aria-label={
+                isFavorite || isInPlaylist
+                  ? 'Gestionar favoritos y playlists'
+                  : 'Añadir a favoritos o playlist'
+              }
+              title="Añadir a favoritos o playlist"
               className={`h-8 w-8 rounded-full flex items-center justify-center transition-all shrink-0 ${
-                isInPlaylist
+                isFavorite || isInPlaylist
                   ? 'bg-[#A855F7] text-white shadow-md shadow-[#9333EA]/40'
                   : 'border-2 border-white/75 text-white hover:border-white hover:bg-white/10'
               }`}
             >
-              {isInPlaylist ? (
+              {isFavorite || isInPlaylist ? (
                 <Check className="h-4 w-4 stroke-[3]" />
               ) : (
                 <Plus className="h-4 w-4 stroke-[2.5]" />
@@ -782,52 +792,7 @@ export function LyricsView({
               )}
             </button>
           </div>
-
-          {/* Clean Utility Bottom Row */}
-          <div className="flex items-center justify-between text-white/75">
-            <button
-              type="button"
-              onClick={() => onOpenEqualizer?.()}
-              aria-label="Abrir ecualizador"
-              className="inline-flex items-center gap-1.5 py-1 px-1.5 rounded-lg hover:text-white hover:bg-white/10 transition-colors"
-            >
-              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-              <span className="text-[11px] font-medium">Ecualizador</span>
-            </button>
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={onToggleFavorite}
-                aria-label={isFavorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}
-                aria-pressed={isFavorite}
-                className={`p-1.5 rounded-lg transition-colors ${
-                  isFavorite ? 'text-[#C084FC] bg-white/10' : 'hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <Heart className={`h-4 w-4 ${isFavorite ? 'fill-current' : ''}`} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setMobileLyricsActive((prev) => !prev)}
-                aria-label={mobileLyricsActive ? 'Ver portada' : 'Ver letra chica'}
-                aria-pressed={mobileLyricsActive}
-                className={`p-1.5 rounded-lg transition-colors ${
-                  mobileLyricsActive ? 'text-[#C084FC] bg-white/10' : 'hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <MicVocal className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setStageTab('stats')}
-                aria-label="Ver tiempo de escucha"
-                className="p-1.5 rounded-lg hover:text-white hover:bg-white/10 transition-colors"
-              >
-                <BarChart2 className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
+        </div>
         </div>
       </div>
 
@@ -908,7 +873,7 @@ export function LyricsView({
       {/* ===================== SHARED FLOATING OPTIONS MENU (Desktop Top-Right + Mobile Dropdown) ===================== */}
       <div
         ref={menuRef}
-        className="absolute top-14 right-4 lg:top-5 lg:right-6 z-30 flex items-center gap-2"
+        className="absolute top-[calc(3.5rem+var(--safe-top))] right-4 lg:top-5 lg:right-6 z-30 flex items-center gap-2"
       >
         <button
           type="button"
@@ -977,8 +942,22 @@ export function LyricsView({
               className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-[#E9D5FF] hover:bg-white/10 transition-colors text-left"
             >
               <ListPlus className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
-              <span>Añadir a una playlist</span>
+              <span>Añadir a favoritos o playlist</span>
             </button>
+
+            {onOpenEqualizer && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenEqualizer();
+                  setMenuOpen(false);
+                }}
+                className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-[#E9D5FF] hover:bg-white/10 transition-colors text-left"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+                <span>Abrir ecualizador</span>
+              </button>
+            )}
 
             <div className="my-1 h-px bg-white/10" />
 

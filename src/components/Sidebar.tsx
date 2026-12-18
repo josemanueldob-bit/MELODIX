@@ -100,12 +100,16 @@ export function Sidebar({
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 shrink-0 bg-[#0A0713] border-r border-[#241A3D] flex flex-col justify-between transition-all duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 shrink-0 bg-[#0A0713] border-r border-[#241A3D] flex flex-col transition-all duration-200 lg:static lg:translate-x-0 ${
           mobileOpen ? 'translate-x-0 w-64' : '-translate-x-full'
         } ${expandedDesktop ? 'lg:w-60' : 'lg:w-[68px]'}`}
         aria-label="Navegación principal"
       >
-        <div className={`p-3 flex flex-col gap-4 overflow-y-auto ${expandedDesktop ? 'lg:p-4' : ''}`}>
+        <div
+          className={`px-3 pt-[calc(0.75rem+var(--safe-top))] pb-[calc(2rem+var(--safe-bottom))] flex flex-col gap-4 overflow-y-auto lg:pt-3 lg:pb-4 ${
+            expandedDesktop ? 'lg:p-4' : ''
+          }`}
+        >
           {/* Mobile Header inside drawer */}
           <div className="flex items-center justify-between px-1 lg:hidden">
             <button
@@ -248,31 +252,30 @@ export function Sidebar({
               })}
             </div>
           </div>
-        </div>
-
-        {/* Bottom Settings Gear button matching reference layout */}
-        <div className="p-3 border-t border-[#241A3D]">
-          <button
-            type="button"
-            onClick={() => handleSelect({ type: 'settings' })}
-            title="Ajustes y licencias"
-            aria-label="Ajustes"
-            aria-current={isSettingsActive ? 'page' : undefined}
-            className={`w-full flex items-center rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
-              expandedDesktop || mobileOpen
-                ? 'justify-between px-3 py-2.5'
-                : 'lg:h-10 lg:w-10 lg:mx-auto lg:justify-center'
-            } ${
-              isSettingsActive
-                ? 'bg-[#21153D] text-[#F5F3FF] border border-[#432D75]'
-                : 'text-[#B6A9D6] hover:text-[#F5F3FF] hover:bg-[#160F28] border border-transparent'
-            }`}
-          >
-            <span className="flex items-center gap-2.5">
-              <Settings className="h-[18px] w-[18px] text-[#C084FC] shrink-0" aria-hidden="true" />
-              <span className={expandedDesktop ? 'inline' : 'lg:hidden'}>Ajustes</span>
-            </span>
-          </button>
+          {/* Settings button positioned directly below playlists for easy reach */}
+          <div className="pt-3 border-t border-[#241A3D]">
+            <button
+              type="button"
+              onClick={() => handleSelect({ type: 'settings' })}
+              title="Ajustes y licencias"
+              aria-label="Ajustes"
+              aria-current={isSettingsActive ? 'page' : undefined}
+              className={`w-full flex items-center rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
+                expandedDesktop || mobileOpen
+                  ? 'justify-between px-3 py-2.5'
+                  : 'lg:h-10 lg:w-10 lg:mx-auto lg:justify-center'
+              } ${
+                isSettingsActive
+                  ? 'bg-[#21153D] text-[#F5F3FF] border border-[#432D75]'
+                  : 'text-[#B6A9D6] hover:text-[#F5F3FF] hover:bg-[#160F28] border border-transparent'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Settings className="h-[18px] w-[18px] text-[#C084FC] shrink-0" aria-hidden="true" />
+                <span className={expandedDesktop ? 'inline' : 'lg:hidden'}>Ajustes</span>
+              </span>
+            </button>
+          </div>
         </div>
       </aside>
     </>

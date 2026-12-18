@@ -30,7 +30,7 @@ import type {
 import { LATIN_GENRES_LIST } from '../utils/genre';
 import { formatDuration } from '../utils/playerLogic';
 
-const FALLBACK_ART = '/assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png';
+const FALLBACK_ART = '/pwa-512x512.png';
 
 type HubScope = 'latin' | 'spain' | 'collabs';
 type CollabKindFilter = 'all' | 'collabs' | 'singles' | 'sessions';

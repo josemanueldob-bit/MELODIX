@@ -108,7 +108,7 @@ export function AboutView({
             <div className="flex flex-col gap-2">
               <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-[#C084FC]">
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>SOBRE NOSOTROS · PROYECTO MELODIX · GNU GPL-3.0</span>
+                <span>SOBRE NOSOTROS · PROYECTO MELODIX · v1.2 · GNU GPL-3.0</span>
               </div>
               <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-[#F5F3FF]">
                 Música libre, abierta y sin ataduras
@@ -266,9 +266,9 @@ export function AboutView({
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-3">
               <img
-                src="/assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png"
-                alt="Emblema metálico MeloDix"
-                className="h-10 w-10 rounded-xl object-cover border border-[#38275E] shrink-0"
+                src="/pwa-512x512.png"
+                alt="Emblema MeloDix"
+                className="h-10 w-10 rounded-xl object-cover border border-white/15 shrink-0"
               />
               <div>
                 <h2 className="font-display text-base font-bold text-[#F5F3FF]">

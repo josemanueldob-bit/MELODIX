@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ArrowRight, Volume2 } from 'lucide-react';
 import { createIntroSoundController, type IntroSoundHandle } from '../audio/introSound';
 import { isCapacitorNative } from '../services/standaloneApi';
@@ -61,9 +61,10 @@ export function DesktopStartupSplash({
   useEffect(() => {
     if (!mounted) return;
 
-    // Skip heavy WebAudio ConvolverNode synth on mobile/native to prevent startup audio crackle
-    const shouldPlayIntroSound = !isMobileOrNative && !reducedMotion;
-    const controller = shouldPlayIntroSound ? createIntroSoundController() : null;
+    const shouldPlayIntroSound = !reducedMotion;
+    const controller = shouldPlayIntroSound
+      ? createIntroSoundController({ mobile: isMobileOrNative })
+      : null;
     soundRef.current = controller;
 
     const hintTimer = controller
@@ -74,7 +75,7 @@ export function DesktopStartupSplash({
         }, 180)
       : null;
 
-    const maxWaitMs = reducedMotion ? 450 : isMobileOrNative ? 950 : 1850;
+    const maxWaitMs = reducedMotion ? 450 : 3150;
     const endTimer = window.setTimeout(() => {
       skipIntro();
     }, maxWaitMs);
@@ -99,15 +100,17 @@ export function DesktopStartupSplash({
   useEffect(() => {
     if (!mounted || !isReady || exitStartedRef.current) return;
     const elapsed = Date.now() - mountedAtRef.current;
-    const minDisplayMs = reducedMotion ? 180 : isMobileOrNative ? 500 : 1050;
+    const minDisplayMs = reducedMotion ? 200 : 2850;
     const remaining = Math.max(0, minDisplayMs - elapsed);
     const timer = window.setTimeout(() => {
       skipIntro();
     }, remaining);
     return () => window.clearTimeout(timer);
-  }, [mounted, isReady, reducedMotion, isMobileOrNative, skipIntro]);
+  }, [mounted, isReady, reducedMotion, skipIntro]);
 
   if (!mounted) return null;
+
+  const splashDuration = '3s';
 
   return (
     <div
@@ -115,7 +118,8 @@ export function DesktopStartupSplash({
       aria-modal="true"
       aria-label="Entrada de MeloDix"
       onPointerDown={unlockAudio}
-      className={`fixed inset-0 z-[100] flex items-center justify-center overflow-hidden bg-[#05020B] select-none transition-opacity duration-250 ${
+      style={{ '--splash-duration': splashDuration } as CSSProperties}
+      className={`fixed inset-0 z-[100] flex items-center justify-center overflow-hidden bg-[#05020B] select-none transition-opacity duration-200 ${
         manualExiting
           ? 'opacity-0 pointer-events-none'
           : reducedMotion
@@ -180,7 +184,7 @@ export function DesktopStartupSplash({
       )}
 
       {/* Top-right Skip button & optional audio unlock cue when browser blocks autoplay */}
-      <div className="absolute top-5 right-5 sm:top-7 sm:right-8 z-30 flex items-center gap-2">
+      <div className="absolute top-[calc(1.25rem+var(--safe-top))] right-5 sm:top-[calc(1.75rem+var(--safe-top))] sm:right-8 z-30 flex items-center gap-2">
         {audioHintVisible && (
           <button
             type="button"

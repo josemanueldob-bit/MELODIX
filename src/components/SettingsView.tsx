@@ -1143,7 +1143,7 @@ export function SettingsView({
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div className="flex items-center gap-3.5">
                     <img
-                      src="/assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png"
+                      src="/pwa-512x512.png"
                       alt="Emblema de MeloDix"
                       className="h-12 w-12 rounded-xl object-cover border border-white/15 shrink-0"
                     />

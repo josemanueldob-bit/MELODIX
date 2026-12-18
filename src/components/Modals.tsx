@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { Check, ExternalLink, ListMusic, X } from 'lucide-react';
+import { Check, ExternalLink, Heart, ListMusic, X } from 'lucide-react';
 import type { Playlist, Track } from '../types/music';
 
 function useModalEscape(isOpen: boolean, onClose: () => void) {
@@ -129,6 +129,8 @@ export function NewPlaylistModal({ open, onClose, onCreate }: NewPlaylistModalPr
 interface AddToPlaylistModalProps {
   track: Track | null;
   playlists: Playlist[];
+  isFavorite?: boolean;
+  onToggleFavorite?: () => void;
   onClose: () => void;
   onAddTrack: (playlistId: string, trackId: string) => void;
 }
@@ -136,6 +138,8 @@ interface AddToPlaylistModalProps {
 export function AddToPlaylistModal({
   track,
   playlists,
+  isFavorite = false,
+  onToggleFavorite,
   onClose,
   onAddTrack,
 }: AddToPlaylistModalProps) {
@@ -154,7 +158,7 @@ export function AddToPlaylistModal({
         <div className="flex items-center justify-between">
           <div className="min-w-0 pr-4">
             <h2 id="add-playlist-title" className="font-display text-lg font-semibold text-[#F5F3FF]">
-              Añadir a lista
+              Guardar canción
             </h2>
             <p className="text-xs text-[#A79EC4] truncate mt-0.5">{track.title}</p>
           </div>
@@ -169,6 +173,38 @@ export function AddToPlaylistModal({
         </div>
 
         <div className="flex flex-col gap-2 max-h-64 overflow-y-auto">
+          {onToggleFavorite && (
+            <button
+              type="button"
+              onClick={() => {
+                onToggleFavorite();
+                onClose();
+              }}
+              className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg border text-left transition-colors ${
+                isFavorite
+                  ? 'border-[#A855F7]/70 bg-[#251447] hover:bg-[#2F1A59]'
+                  : 'border-[#282142] bg-[#0F0C1B] hover:border-[#A855F7]'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Heart
+                  className={`h-4 w-4 shrink-0 ${
+                    isFavorite ? 'text-[#C084FC] fill-current' : 'text-[#C084FC]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="text-sm font-semibold text-[#F5F3FF] truncate">Favoritos</span>
+              </span>
+              {isFavorite ? (
+                <span className="inline-flex items-center gap-1 text-xs text-[#C084FC] shrink-0">
+                  <Check className="h-3.5 w-3.5" />
+                  <span>En favoritos</span>
+                </span>
+              ) : (
+                <span className="text-xs text-[#A79EC4] shrink-0">Añadir</span>
+              )}
+            </button>
+          )}
           {playlists.length === 0 ? (
             <p className="text-sm text-[#A79EC4] py-4 text-center">
               No hay listas creadas todavía.
@@ -232,9 +268,9 @@ export function LicenseModal({ open, onClose }: LicenseModalProps) {
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">
             <img
-              src="/assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png"
+              src="/pwa-512x512.png"
               alt="Emblema de MeloDix"
-              className="h-11 w-11 rounded-lg object-cover border border-[#3B2F63] shrink-0"
+              className="h-11 w-11 rounded-lg object-cover border border-white/15 shrink-0"
             />
             <div>
               <h2 id="gpl-license-title" className="font-display text-xl font-semibold text-[#F5F3FF]">

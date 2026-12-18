@@ -113,7 +113,7 @@ const LEGACY_STORAGE_KEY = 'sonata_libre_state_v1';
 const PREFS_KEY = 'melodix_prefs_v1';
 const LISTENING_STORAGE_KEY = 'melodix_listening_v1';
 const HOME_FEED_CACHE_KEY = 'melodix:homeFeedCache:v1';
-const FALLBACK_ART = '/assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png';
+const FALLBACK_ART = '/pwa-512x512.png';
 
 function loadCachedHomeFeed(): HomeFeedData | null {
   if (typeof window === 'undefined') return null;
@@ -1968,7 +1968,7 @@ export default function App() {
       <header
         className={`${
           isMobileNowPlayingFullscreen ? 'hidden lg:flex ' : 'flex '
-        }h-12 shrink-0 border-b border-[#241A3D] bg-[#0A0713] px-3 lg:px-4 items-center justify-between gap-3`}
+        }shrink-0 border-b border-[#241A3D] bg-[#0A0713] px-3 pt-[var(--safe-top)] h-[calc(3rem+var(--safe-top))] lg:pt-0 lg:h-12 lg:px-4 items-center justify-between gap-3`}
       >
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <button
@@ -2661,6 +2661,12 @@ export default function App() {
       <AddToPlaylistModal
         track={addToPlaylistTrack}
         playlists={playlists}
+        isFavorite={addToPlaylistTrack ? favoriteIds.includes(addToPlaylistTrack.id) : false}
+        onToggleFavorite={() => {
+          if (addToPlaylistTrack) {
+            handleToggleFavoriteTrack(addToPlaylistTrack);
+          }
+        }}
         onClose={() => setAddToPlaylistTrack(null)}
         onAddTrack={(playlistId, trackId) => {
           handleAddTrackToPlaylist(playlistId, trackId, addToPlaylistTrack);

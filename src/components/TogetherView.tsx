@@ -90,7 +90,7 @@ import {
 } from '../services/togetherSync';
 import { formatDuration } from '../utils/playerLogic';
 
-const FALLBACK_ART = '/assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png';
+const FALLBACK_ART = '/pwa-512x512.png';
 
 interface TogetherViewProps {
   user: User | null;

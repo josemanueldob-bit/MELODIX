@@ -25,8 +25,6 @@ import {
   LayoutGrid,
   ListMusic,
   Maximize2,
-  Minimize2,
-  Pause,
   Play,
   Sparkles,
   UserCheck,
@@ -44,7 +42,7 @@ import {
   type WrappedSummary,
 } from '../utils/wrappedStats';
 
-const FALLBACK_ART = '/assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png';
+const FALLBACK_ART = '/pwa-512x512.png';
 const SLIDE_DURATION_MS = 6500;
 
 const GENRE_BAR_PALETTE: Array<{ c1: string; c2: string }> = [
@@ -359,7 +357,7 @@ function RadialClockDial({
 
   return (
     <div className="relative flex flex-col items-center justify-center">
-      <svg viewBox="0 0 240 240" className="h-52 w-52 sm:h-64 sm:w-64" aria-hidden="true">
+      <svg viewBox="0 0 240 240" className="h-40 w-40 sm:h-56 sm:w-56 lg:h-64 lg:w-64" aria-hidden="true">
         <circle
           cx={cx}
           cy={cy}
@@ -513,7 +511,6 @@ export function WrappedView({
   const [slideIndex, setSlideIndex] = useState(0);
   const [autoPlaying, setAutoPlaying] = useState(!reducedMotion);
   const [slideProgress, setSlideProgress] = useState(0);
-  const [isFullscreen, setIsFullscreen] = useState(false);
   const [hintFaded, setHintFaded] = useState(false);
   const [ambToggle, setAmbToggle] = useState(false);
   const [ambLayers, setAmbLayers] = useState<[string, string]>([
@@ -635,12 +632,6 @@ export function WrappedView({
     } else {
       document.exitFullscreen?.().catch(() => {});
     }
-  }, []);
-
-  useEffect(() => {
-    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
-    document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
   // Auto-fade keyboard hint after 5.5s
@@ -976,22 +967,22 @@ export function WrappedView({
         ).slice(0, 3);
 
         return (
-          <div className="flex flex-col justify-between gap-8 h-full">
-            <div className="grid grid-cols-1 lg:grid-cols-[1.25fr_0.95fr] gap-10 lg:gap-14 items-center my-auto">
-              <div className="flex flex-col gap-5 text-center lg:text-left items-center lg:items-start">
+          <div className="flex flex-col justify-center h-full">
+            <div className="grid grid-cols-1 lg:grid-cols-[1.25fr_0.95fr] gap-5 sm:gap-8 lg:gap-14 items-center my-auto">
+              <div className="flex flex-col gap-2.5 sm:gap-4 text-center lg:text-left items-center lg:items-start">
                 <p
-                  className={`${staggerClass} text-xs font-extrabold tracking-[0.22em] uppercase text-[#E9D5FF]/90`}
+                  className={`${staggerClass} text-[11px] sm:text-xs font-extrabold tracking-[0.2em] uppercase text-[#E9D5FF]/90`}
                   style={animStyle(0, reducedMotion)}
                 >
                   MELODIX WRAPPED · {summary.year}
                 </p>
 
                 <div
-                  className={`${staggerClass} font-display font-black tracking-[-0.05em] leading-[0.84] text-transparent bg-clip-text bg-gradient-to-br from-white via-[#FFD98A] to-[#FF7A59] select-none tabular-nums drop-shadow-[0_12px_40px_rgba(255,122,89,0.35)]`}
+                  className={`${staggerClass} font-display font-black tracking-[-0.05em] leading-[0.86] text-transparent bg-clip-text bg-gradient-to-br from-white via-[#FFD98A] to-[#FF7A59] select-none tabular-nums drop-shadow-[0_12px_40px_rgba(255,122,89,0.35)]`}
                   style={{
                     fontSize: isStory
-                      ? 'clamp(5.2rem, 19vh, 13.5rem)'
-                      : 'clamp(4.2rem, 12vw, 8.5rem)',
+                      ? 'clamp(3.6rem, 14dvh, 12rem)'
+                      : 'clamp(4rem, 12vw, 8.5rem)',
                     ...animStyle(1, reducedMotion),
                   }}
                 >
@@ -999,9 +990,9 @@ export function WrappedView({
                 </div>
 
                 <h3
-                  className={`${staggerClass} font-display font-black tracking-[-0.03em] leading-[0.95] text-white text-balance`}
+                  className={`${staggerClass} font-display font-black tracking-[-0.03em] leading-[0.98] text-white text-balance`}
                   style={{
-                    fontSize: isStory ? 'clamp(2.2rem, 5.8vh, 4.25rem)' : 'clamp(2rem, 4vw, 3.2rem)',
+                    fontSize: isStory ? 'clamp(1.75rem, 4.8dvh, 4rem)' : 'clamp(2rem, 4vw, 3.2rem)',
                     ...animStyle(2, reducedMotion),
                   }}
                 >
@@ -1009,7 +1000,7 @@ export function WrappedView({
                 </h3>
 
                 <p
-                  className={`${staggerClass} text-sm sm:text-base text-white/75 font-medium`}
+                  className={`${staggerClass} text-xs sm:text-base text-white/75 font-medium max-w-sm sm:max-w-none`}
                   style={animStyle(3, reducedMotion)}
                 >
                   {userName ? `— ${userName} · ` : ''}
@@ -1028,7 +1019,13 @@ export function WrappedView({
                 className={`${staggerClass} flex items-center justify-center`}
                 style={animStyle(3, reducedMotion)}
               >
-                <div className="relative flex items-center justify-center w-64 h-64 sm:w-80 sm:h-80 lg:w-[380px] lg:h-[380px]">
+                <div
+                  className={`relative flex items-center justify-center ${
+                    isStory
+                      ? 'w-[min(70vw,33dvh)] h-[min(70vw,33dvh)] sm:w-72 sm:h-72 lg:w-[360px] lg:h-[360px]'
+                      : 'w-64 h-64 sm:w-80 sm:h-80 lg:w-[380px] lg:h-[380px]'
+                  }`}
+                >
                   <div
                     className={`absolute inset-0 rounded-full ${
                       reducedMotion ? '' : 'wrapped-blob-spin'
@@ -1048,10 +1045,10 @@ export function WrappedView({
                           fanCovers.length === 1
                             ? 'scale-105'
                             : cIdx === 0
-                              ? '-translate-x-10 -rotate-8 scale-90 opacity-90'
+                              ? '-translate-x-9 -rotate-8 scale-90 opacity-90'
                               : cIdx === 1
                                 ? 'z-20 scale-105 shadow-[0_28px_70px_rgba(0,0,0,0.75)]'
-                                : 'translate-x-10 rotate-8 scale-90 opacity-90';
+                                : 'translate-x-9 rotate-8 scale-90 opacity-90';
                         return (
                           <img
                             key={cIdx}
@@ -1063,7 +1060,11 @@ export function WrappedView({
                                 e.currentTarget.src = FALLBACK_ART;
                               }
                             }}
-                            className={`h-36 w-36 sm:h-44 sm:w-44 lg:h-48 lg:w-48 rounded-2xl object-cover border border-white/25 shadow-2xl transition-transform ${offsetClass} ${
+                            className={`${
+                              isStory
+                                ? 'h-[min(42vw,23dvh)] w-[min(42vw,23dvh)] sm:h-40 sm:w-40 lg:h-48 lg:w-48'
+                                : 'h-36 w-36 sm:h-44 sm:w-44 lg:h-48 lg:w-48'
+                            } rounded-2xl object-cover border border-white/25 shadow-2xl transition-transform ${offsetClass} ${
                               cIdx !== 1 && fanCovers.length > 1 ? 'absolute' : 'relative'
                             }`}
                           />
@@ -1074,7 +1075,7 @@ export function WrappedView({
                     <img
                       src={FALLBACK_ART}
                       alt="MeloDix"
-                      className="relative z-10 h-44 w-44 rounded-3xl object-cover border border-white/25 shadow-2xl"
+                      className="relative z-10 h-36 w-36 sm:h-44 sm:w-44 rounded-3xl object-cover border border-white/25 shadow-2xl"
                     />
                   )}
                 </div>
@@ -1093,15 +1094,17 @@ export function WrappedView({
           ) ?? summary.topTracks[0];
 
         return (
-          <div className="grid grid-cols-1 lg:grid-cols-[0.95fr_1.15fr] gap-8 lg:gap-16 items-center h-full">
+          <div className="grid grid-cols-1 lg:grid-cols-[0.95fr_1.15fr] gap-5 sm:gap-8 lg:gap-14 items-center h-full">
             <div
               className={`${staggerClass} flex items-center justify-center`}
               style={animStyle(1, reducedMotion)}
             >
               <div
-                className={`relative w-56 h-56 sm:w-72 sm:h-72 lg:w-[390px] lg:h-[390px] rounded-full flex items-center justify-center shadow-[0_36px_90px_rgba(0,0,0,0.8)] ${
-                  reducedMotion ? '' : 'animate-[spin_18s_linear_infinite]'
-                }`}
+                className={`relative rounded-full flex items-center justify-center shadow-[0_36px_90px_rgba(0,0,0,0.8)] ${
+                  isStory
+                    ? 'w-[min(56vw,29dvh)] h-[min(56vw,29dvh)] sm:w-68 sm:h-68 lg:w-[370px] lg:h-[370px]'
+                    : 'w-56 h-56 sm:w-72 sm:h-72 lg:w-[390px] lg:h-[390px]'
+                } ${reducedMotion ? '' : 'animate-[spin_18s_linear_infinite]'}`}
                 style={{
                   background:
                     'radial-gradient(circle at center, #140A24 0 34%, #1A0A2E 35% 43%, #2C1B4E 44% 45%, #160A28 46% 56%, #2C1B4E 57% 58%, #160A28 59% 70%, #2C1B4E 71% 72%, #140A24 73% 84%, #2C1B4E 85% 86%, #11081F 87% 100%)',
@@ -1109,7 +1112,7 @@ export function WrappedView({
                     '0 40px 80px rgba(0,0,0,0.8), inset 0 0 90px rgba(200, 120, 255, 0.38)',
                 }}
               >
-                <div className="relative h-24 w-24 sm:h-32 sm:w-32 lg:h-40 lg:w-40 rounded-full overflow-hidden border-4 border-[#FF7A59]/80 shadow-2xl">
+                <div className="relative h-[42%] w-[42%] rounded-full overflow-hidden border-4 border-[#FF7A59]/80 shadow-2xl">
                   <img
                     src={topArtist?.coverUrl || FALLBACK_ART}
                     alt={topArtist?.name || 'Artista #1'}
@@ -1122,15 +1125,15 @@ export function WrappedView({
                     className="h-full w-full object-cover"
                   />
                   <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                    <span className="h-4 w-4 rounded-full bg-[#090512] border border-white/40" />
+                    <span className="h-3.5 w-3.5 sm:h-4 sm:w-4 rounded-full bg-[#090512] border border-white/40" />
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="flex flex-col gap-5 items-center lg:items-start text-center lg:text-left min-w-0">
+            <div className="flex flex-col gap-3 sm:gap-5 items-center lg:items-start text-center lg:text-left min-w-0">
               <p
-                className={`${staggerClass} text-xs font-extrabold tracking-[0.22em] uppercase text-[#E9D5FF]/85`}
+                className={`${staggerClass} text-[11px] sm:text-xs font-extrabold tracking-[0.2em] uppercase text-[#E9D5FF]/85`}
                 style={animStyle(0, reducedMotion)}
               >
                 TU ARTISTA DEL AÑO
@@ -1139,7 +1142,7 @@ export function WrappedView({
               <h3
                 className={`${staggerClass} font-display font-black tracking-[-0.04em] leading-[0.94] text-white text-balance break-words max-w-full`}
                 style={{
-                  fontSize: isStory ? 'clamp(2.6rem, 8.5vh, 6rem)' : 'clamp(2.2rem, 5vw, 4rem)',
+                  fontSize: isStory ? 'clamp(2rem, 6.8dvh, 5.5rem)' : 'clamp(2.2rem, 5vw, 4rem)',
                   ...animStyle(2, reducedMotion),
                 }}
               >
@@ -1147,7 +1150,7 @@ export function WrappedView({
               </h3>
 
               <p
-                className={`${staggerClass} text-base sm:text-xl font-semibold text-white/75`}
+                className={`${staggerClass} text-sm sm:text-xl font-semibold text-white/75`}
                 style={animStyle(3, reducedMotion)}
               >
                 <span className="font-mono tabular-nums font-bold text-[#FFD98A]">
@@ -1224,9 +1227,9 @@ export function WrappedView({
 
       case 2:
         return (
-          <div className="flex flex-col justify-center items-center text-center gap-4 h-full max-w-4xl mx-auto">
+          <div className="flex flex-col justify-center items-center text-center gap-2.5 sm:gap-4 h-full max-w-4xl mx-auto">
             <p
-              className={`${staggerClass} text-xs font-extrabold tracking-[0.22em] uppercase text-white/85`}
+              className={`${staggerClass} text-[11px] sm:text-xs font-extrabold tracking-[0.2em] uppercase text-white/85`}
               style={animStyle(0, reducedMotion)}
             >
               MINUTOS ESCUCHADOS
@@ -1235,7 +1238,7 @@ export function WrappedView({
             <div
               className={`${staggerClass} font-display font-black tracking-[-0.05em] leading-[0.86] text-transparent bg-clip-text bg-gradient-to-b from-white via-[#FFD98A] to-[#FF7A59] tabular-nums drop-shadow-[0_12px_40px_rgba(0,0,0,0.45)]`}
               style={{
-                fontSize: isStory ? 'clamp(5rem, 20vh, 13.5rem)' : 'clamp(4rem, 13vw, 8.5rem)',
+                fontSize: isStory ? 'clamp(3.6rem, 15dvh, 12.5rem)' : 'clamp(4rem, 13vw, 8.5rem)',
                 ...animStyle(1, reducedMotion),
               }}
             >
@@ -1243,14 +1246,14 @@ export function WrappedView({
             </div>
 
             <p
-              className={`${staggerClass} font-display text-3xl sm:text-5xl font-black tracking-[-0.02em] text-white/95`}
+              className={`${staggerClass} font-display text-2xl sm:text-4xl lg:text-5xl font-black tracking-[-0.02em] text-white/95`}
               style={animStyle(2, reducedMotion)}
             >
               minutos
             </p>
 
             <p
-              className={`${staggerClass} text-base sm:text-2xl font-semibold text-white/75`}
+              className={`${staggerClass} text-sm sm:text-xl font-semibold text-white/75`}
               style={animStyle(3, reducedMotion)}
             >
               {formatHumanTimeSpan(summary.totalSec)} ·{' '}
@@ -1263,7 +1266,7 @@ export function WrappedView({
             </p>
 
             <p
-              className={`${staggerClass} text-sm sm:text-lg font-medium text-white/70`}
+              className={`${staggerClass} text-xs sm:text-lg font-medium text-white/70`}
               style={animStyle(4, reducedMotion)}
             >
               <span className="text-[#FFD98A] font-bold font-mono tabular-nums">
@@ -1278,10 +1281,10 @@ export function WrappedView({
             </p>
 
             <div
-              className={`${staggerClass} w-full max-w-xl pt-4`}
+              className={`${staggerClass} w-full max-w-xl pt-2 sm:pt-4`}
               style={animStyle(5, reducedMotion)}
             >
-              <div className="h-20 flex items-end gap-1.5 border-b border-white/15 pb-1.5">
+              <div className="h-16 sm:h-20 flex items-end gap-1.5 border-b border-white/15 pb-1.5">
                 {summary.monthlyTotals.map((m) => {
                   const mPct =
                     m.totalSec > 0
@@ -1320,7 +1323,7 @@ export function WrappedView({
       case 3: {
         const topSong = summary.topTracks[0];
         return (
-          <div className="grid grid-cols-1 lg:grid-cols-[0.88fr_1.18fr] gap-8 lg:gap-14 items-center h-full">
+          <div className="grid grid-cols-1 lg:grid-cols-[0.88fr_1.18fr] gap-4 sm:gap-7 lg:gap-12 items-center h-full">
             <div
               className={`${staggerClass} flex flex-col items-center justify-center`}
               style={animStyle(1, reducedMotion)}
@@ -1331,7 +1334,11 @@ export function WrappedView({
                   onClick={() =>
                     handlePlayRankedTrack(topSong.trackId, topSong.title, topSong.artist)
                   }
-                  className="group relative w-52 h-52 sm:w-68 sm:h-68 lg:w-[360px] lg:h-[360px] rounded-[28px] overflow-hidden shadow-[0_36px_90px_rgba(0,0,0,0.75)] ring-4 ring-white/10 focus:outline-none focus-visible:ring-white/60"
+                  className={`group relative rounded-[24px] sm:rounded-[28px] overflow-hidden shadow-[0_36px_90px_rgba(0,0,0,0.75)] ring-4 ring-white/10 focus:outline-none focus-visible:ring-white/60 ${
+                    isStory
+                      ? 'w-[min(42vw,22dvh)] h-[min(42vw,22dvh)] sm:w-56 sm:h-56 lg:w-[340px] lg:h-[340px]'
+                      : 'w-52 h-52 sm:w-68 sm:h-68 lg:w-[360px] lg:h-[360px]'
+                  }`}
                 >
                   <img
                     src={topSong.coverUrl || FALLBACK_ART}
@@ -1344,22 +1351,22 @@ export function WrappedView({
                     }}
                     className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent flex items-end justify-between p-5">
-                    <span className="text-xs font-semibold text-white/90">
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent flex items-end justify-between p-3 sm:p-5">
+                    <span className="hidden sm:inline text-xs font-semibold text-white/90">
                       Pulsa para escuchar
                     </span>
-                    <span className="h-11 w-11 rounded-full bg-white text-[#1A0A2E] flex items-center justify-center shadow-xl transition-transform group-hover:scale-110">
-                      <Play className="h-5 w-5 fill-current ml-0.5" aria-hidden="true" />
+                    <span className="h-9 w-9 sm:h-11 sm:w-11 ml-auto sm:ml-0 rounded-full bg-white text-[#1A0A2E] flex items-center justify-center shadow-xl transition-transform group-hover:scale-110">
+                      <Play className="h-4 w-4 sm:h-5 sm:w-5 fill-current ml-0.5" aria-hidden="true" />
                     </span>
                   </div>
                 </button>
               )}
             </div>
 
-            <div className="flex flex-col gap-5 min-w-0">
+            <div className="flex flex-col gap-2.5 sm:gap-4 min-w-0">
               <div className="text-center lg:text-left">
                 <p
-                  className={`${staggerClass} text-xs font-extrabold tracking-[0.22em] uppercase text-[#FF9E80]`}
+                  className={`${staggerClass} text-[11px] sm:text-xs font-extrabold tracking-[0.2em] uppercase text-[#FF9E80]`}
                   style={animStyle(0, reducedMotion)}
                 >
                   CANCIÓN DEL AÑO
@@ -1367,10 +1374,10 @@ export function WrappedView({
                 {topSong && (
                   <>
                     <h3
-                      className={`${staggerClass} font-display font-black tracking-[-0.03em] leading-[0.95] text-white mt-2 text-balance`}
+                      className={`${staggerClass} font-display font-black tracking-[-0.03em] leading-[0.98] text-white mt-1 sm:mt-2 text-balance`}
                       style={{
                         fontSize: isStory
-                          ? 'clamp(2.1rem, 6.4vh, 4.4rem)'
+                          ? 'clamp(1.5rem, 4.4dvh, 4rem)'
                           : 'clamp(1.85rem, 4vw, 3rem)',
                         ...animStyle(2, reducedMotion),
                       }}
@@ -1378,7 +1385,7 @@ export function WrappedView({
                       {topSong.title}
                     </h3>
                     <p
-                      className={`${staggerClass} text-base sm:text-xl font-semibold text-white/75 mt-2`}
+                      className={`${staggerClass} text-xs sm:text-lg font-semibold text-white/75 mt-1 sm:mt-2`}
                       style={animStyle(3, reducedMotion)}
                     >
                       {topSong.artist} ·{' '}
@@ -1395,7 +1402,7 @@ export function WrappedView({
               </div>
 
               <div
-                className={`${staggerClass} flex flex-col gap-2 pt-2`}
+                className={`${staggerClass} flex flex-col gap-1.5 sm:gap-2 pt-1`}
                 style={animStyle(4, reducedMotion)}
               >
                 {summary.topTracks.map((track, i) => (
@@ -1403,10 +1410,10 @@ export function WrappedView({
                     key={track.trackId}
                     type="button"
                     onClick={() => handlePlayRankedTrack(track.trackId, track.title, track.artist)}
-                    className="w-full rounded-2xl border border-white/12 bg-black/35 hover:bg-white/12 backdrop-blur-md px-3.5 py-2.5 flex items-center gap-3 text-left transition-colors group"
+                    className="w-full rounded-xl sm:rounded-2xl border border-white/12 bg-black/35 hover:bg-white/12 backdrop-blur-md px-3 py-1.5 sm:px-3.5 sm:py-2.5 flex items-center gap-2.5 sm:gap-3 text-left transition-colors group"
                   >
                     <span
-                      className={`font-mono text-xs font-bold tabular-nums w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+                      className={`font-mono text-[11px] sm:text-xs font-bold tabular-nums w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center shrink-0 ${
                         i === 0 ? 'bg-[#FFD98A] text-[#1A0A2E]' : 'bg-white/10 text-white/80'
                       }`}
                     >
@@ -1421,15 +1428,15 @@ export function WrappedView({
                           e.currentTarget.src = FALLBACK_ART;
                         }
                       }}
-                      className="h-10 w-10 rounded-lg object-cover border border-white/15 shrink-0"
+                      className="h-8 w-8 sm:h-10 sm:w-10 rounded-lg object-cover border border-white/15 shrink-0"
                     />
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold text-white group-hover:text-[#FFD98A] truncate">
+                      <p className="text-xs sm:text-sm font-semibold text-white group-hover:text-[#FFD98A] truncate">
                         {track.title}
                       </p>
-                      <p className="text-xs text-white/60 truncate">{track.artist}</p>
+                      <p className="text-[11px] sm:text-xs text-white/60 truncate">{track.artist}</p>
                     </div>
-                    <span className="font-mono text-xs tabular-nums text-white/75 shrink-0">
+                    <span className="font-mono text-[11px] sm:text-xs tabular-nums text-white/75 shrink-0">
                       {formatHumanTimeSpan(track.totalSec)}
                     </span>
                   </button>
@@ -1442,10 +1449,10 @@ export function WrappedView({
 
       case 4:
         return (
-          <div className="grid grid-cols-1 lg:grid-cols-[1.15fr_0.85fr] gap-8 lg:gap-14 items-center h-full">
-            <div className="flex flex-col gap-5 items-center lg:items-start text-center lg:text-left">
+          <div className="grid grid-cols-1 lg:grid-cols-[1.15fr_0.85fr] gap-4 sm:gap-7 lg:gap-12 items-center h-full">
+            <div className="flex flex-col gap-3 sm:gap-5 items-center lg:items-start text-center lg:text-left">
               <p
-                className={`${staggerClass} text-xs font-extrabold tracking-[0.22em] uppercase text-[#FCD34D]`}
+                className={`${staggerClass} text-[11px] sm:text-xs font-extrabold tracking-[0.2em] uppercase text-[#FCD34D]`}
                 style={animStyle(0, reducedMotion)}
               >
                 TU PERFIL SONORO
@@ -1454,7 +1461,7 @@ export function WrappedView({
               <h3
                 className={`${staggerClass} font-display font-black tracking-[-0.03em] leading-[0.98] text-transparent bg-clip-text bg-gradient-to-r from-white via-[#FFD98A] to-[#FF7A59] text-balance`}
                 style={{
-                  fontSize: isStory ? 'clamp(2.4rem, 7vh, 5rem)' : 'clamp(2rem, 4.5vw, 3.4rem)',
+                  fontSize: isStory ? 'clamp(1.75rem, 5.2dvh, 4.5rem)' : 'clamp(2rem, 4.5vw, 3.4rem)',
                   ...animStyle(1, reducedMotion),
                 }}
               >
@@ -1462,30 +1469,30 @@ export function WrappedView({
               </h3>
 
               <p
-                className={`${staggerClass} text-base sm:text-xl text-white/80 leading-relaxed max-w-xl`}
+                className={`${staggerClass} text-xs sm:text-lg text-white/80 leading-relaxed max-w-xl`}
                 style={animStyle(2, reducedMotion)}
               >
                 {summary.archetype.subtitle}
               </p>
 
               <div
-                className={`${staggerClass} w-full grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2`}
+                className={`${staggerClass} w-full grid grid-cols-2 gap-2.5 sm:gap-3.5 pt-1`}
                 style={animStyle(3, reducedMotion)}
               >
-                <div className="rounded-2xl border border-white/12 bg-black/35 backdrop-blur-md p-4 text-left">
-                  <p className="text-xs text-white/60">Horario favorito</p>
-                  <p className="font-mono text-2xl font-bold text-[#FFD98A] tabular-nums mt-1">
+                <div className="rounded-2xl border border-white/12 bg-black/35 backdrop-blur-md p-3 sm:p-4 text-left">
+                  <p className="text-[11px] sm:text-xs text-white/60">Horario favorito</p>
+                  <p className="font-mono text-lg sm:text-2xl font-bold text-[#FFD98A] tabular-nums mt-0.5 sm:mt-1">
                     {summary.peakHourLabel}
                   </p>
-                  <p className="text-xs text-white/80 mt-0.5">{summary.peakPeriodLabel}</p>
+                  <p className="text-[11px] sm:text-xs text-white/80 mt-0.5 truncate">{summary.peakPeriodLabel}</p>
                 </div>
 
-                <div className="rounded-2xl border border-white/12 bg-black/35 backdrop-blur-md p-4 text-left">
-                  <p className="text-xs text-white/60">Canción en bucle</p>
-                  <p className="font-display text-lg font-bold text-white truncate mt-1">
+                <div className="rounded-2xl border border-white/12 bg-black/35 backdrop-blur-md p-3 sm:p-4 text-left">
+                  <p className="text-[11px] sm:text-xs text-white/60">Canción en bucle</p>
+                  <p className="font-display text-sm sm:text-lg font-bold text-white truncate mt-0.5 sm:mt-1">
                     {summary.repeatTrackTitle}
                   </p>
-                  <p className="font-mono text-xs text-[#FF9E80] tabular-nums mt-0.5">
+                  <p className="font-mono text-[11px] sm:text-xs text-[#FF9E80] tabular-nums mt-0.5">
                     {summary.repeatStreakCount}× seguidas
                   </p>
                 </div>
@@ -1493,7 +1500,7 @@ export function WrappedView({
             </div>
 
             <div
-              className={`${staggerClass} flex flex-col items-center justify-center rounded-3xl border border-white/12 bg-black/35 backdrop-blur-xl p-6 sm:p-8 shadow-2xl`}
+              className={`${staggerClass} flex flex-col items-center justify-center rounded-3xl border border-white/12 bg-black/35 backdrop-blur-xl p-4 sm:p-7 shadow-2xl`}
               style={animStyle(2, reducedMotion)}
             >
               <RadialClockDial
@@ -1501,7 +1508,7 @@ export function WrappedView({
                 peakHour={summary.peakHour}
                 peakHourLabel={summary.peakHourLabel}
               />
-              <p className="text-xs text-white/65 mt-3 text-center">
+              <p className="text-[11px] sm:text-xs text-white/65 mt-2 sm:mt-3 text-center">
                 Distribución de escucha en las 24 horas del día
               </p>
             </div>
@@ -1511,26 +1518,26 @@ export function WrappedView({
       case 5: {
         const dominantGenre = summary.topGenres[0];
         return (
-          <div className="grid grid-cols-1 lg:grid-cols-[0.9fr_1.35fr] gap-8 lg:gap-16 items-center h-full">
-            <div className="flex flex-col gap-4 items-center lg:items-start text-center lg:text-left">
+          <div className="grid grid-cols-1 lg:grid-cols-[0.9fr_1.35fr] gap-5 sm:gap-8 lg:gap-14 items-center h-full">
+            <div className="flex flex-col gap-2.5 sm:gap-4 items-center lg:items-start text-center lg:text-left">
               <p
-                className={`${staggerClass} text-xs font-extrabold tracking-[0.22em] uppercase text-[#F9A8D4]`}
+                className={`${staggerClass} text-[11px] sm:text-xs font-extrabold tracking-[0.2em] uppercase text-[#F9A8D4]`}
                 style={animStyle(0, reducedMotion)}
               >
                 TU ADN MUSICAL
               </p>
 
               <h3
-                className={`${staggerClass} font-display font-black tracking-[-0.03em] leading-[0.95] text-white text-balance`}
+                className={`${staggerClass} font-display font-black tracking-[-0.03em] leading-[0.96] text-white text-balance`}
                 style={{
-                  fontSize: isStory ? 'clamp(2.6rem, 8vh, 5.5rem)' : 'clamp(2.2rem, 4.5vw, 3.6rem)',
+                  fontSize: isStory ? 'clamp(2rem, 6.2dvh, 5rem)' : 'clamp(2.2rem, 4.5vw, 3.6rem)',
                   ...animStyle(1, reducedMotion),
                 }}
               >
                 {dominantGenre?.name && dominantGenre.name !== 'Música'
                   ? dominantGenre.name
                   : 'Urbano / Pop'}
-                <span className="block text-xl sm:text-3xl font-bold text-white/60 mt-3 tracking-[-0.01em]">
+                <span className="block text-base sm:text-2xl lg:text-3xl font-bold text-white/60 mt-1.5 sm:mt-3 tracking-[-0.01em]">
                   {dominantGenre
                     ? `${dominantGenre.sharePct}% de tus sesiones`
                     : `${summary.uniqueGenres} estilos`}
@@ -1538,7 +1545,7 @@ export function WrappedView({
               </h3>
 
               <p
-                className={`${staggerClass} text-sm sm:text-base text-white/75 max-w-md leading-relaxed`}
+                className={`${staggerClass} text-xs sm:text-base text-white/75 max-w-md leading-relaxed`}
                 style={animStyle(2, reducedMotion)}
               >
                 Exploraste{' '}
@@ -1550,7 +1557,7 @@ export function WrappedView({
               </p>
             </div>
 
-            <div className="flex flex-col gap-6">
+            <div className="flex flex-col gap-3.5 sm:gap-5">
               {summary.topGenres.map((genre, i) => {
                 const pal = GENRE_BAR_PALETTE[i % GENRE_BAR_PALETTE.length];
                 const barWidth = Math.max(8, genre.sharePct);
@@ -1558,19 +1565,19 @@ export function WrappedView({
                 return (
                   <div
                     key={genre.name}
-                    className={`${staggerClass} flex flex-col gap-2.5`}
+                    className={`${staggerClass} flex flex-col gap-1.5 sm:gap-2`}
                     style={animStyle(i + 2, reducedMotion)}
                   >
-                    <div className="flex items-baseline justify-between gap-3 text-base sm:text-xl font-bold text-white/95">
+                    <div className="flex items-baseline justify-between gap-3 text-sm sm:text-xl font-bold text-white/95">
                       <span className="truncate">{label}</span>
                       <span className="font-mono tabular-nums text-white shrink-0">
                         {genre.sharePct}%{' '}
-                        <span className="text-xs sm:text-sm font-medium text-white/55">
+                        <span className="text-[11px] sm:text-sm font-medium text-white/55">
                           · {formatHumanTimeSpan(genre.totalSec)}
                         </span>
                       </span>
                     </div>
-                    <div className="h-4 sm:h-5 rounded-full bg-white/10 overflow-hidden">
+                    <div className="h-3.5 sm:h-5 rounded-full bg-white/10 overflow-hidden">
                       <div
                         className={`h-full rounded-full ${
                           isStory && !reducedMotion ? 'wrapped-bar-fill' : ''
@@ -1600,54 +1607,54 @@ export function WrappedView({
         ).slice(0, 4);
 
         return (
-          <div className="flex flex-col gap-5 max-w-4xl mx-auto w-full">
+          <div className="flex flex-col gap-3 sm:gap-4 max-w-4xl mx-auto w-full">
             <div
-              className={`${staggerClass} relative overflow-hidden rounded-3xl border border-white/18 bg-gradient-to-br from-[#1C0F36]/92 via-[#100920]/96 to-[#080412]/96 backdrop-blur-xl p-5 sm:p-7 flex flex-col gap-5 shadow-[0_28px_80px_rgba(0,0,0,0.72)]`}
+              className={`${staggerClass} relative overflow-hidden rounded-2xl sm:rounded-3xl border border-white/18 bg-gradient-to-br from-[#1C0F36]/92 via-[#100920]/96 to-[#080412]/96 backdrop-blur-xl p-4 sm:p-6 flex flex-col gap-3 sm:gap-4 shadow-[0_28px_80px_rgba(0,0,0,0.72)]`}
               style={animStyle(0, reducedMotion)}
             >
               <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#9333EA] via-[#FF7A59] to-[#FFD98A]" />
 
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-3 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-4">
+                <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                   {userPhotoUrl && !avatarError ? (
                     <img
                       src={userPhotoUrl}
                       alt={userName || 'Perfil'}
                       referrerPolicy="no-referrer"
                       onError={() => setAvatarError(true)}
-                      className="h-12 w-12 rounded-full object-cover border-2 border-[#C084FC]/70 shrink-0 shadow-lg"
+                      className="h-10 w-10 sm:h-12 sm:w-12 rounded-full object-cover border-2 border-[#C084FC]/70 shrink-0 shadow-lg"
                     />
                   ) : (
                     <img
                       src="/assets/aistudio/Imagen_de_ChatGPT_18_dic_2026__09_29_52_e61e2569.png"
                       alt="MeloDix"
-                      className="h-12 w-12 rounded-xl object-cover border border-[#C084FC]/50 shrink-0 shadow-lg"
+                      className="h-10 w-10 sm:h-12 sm:w-12 rounded-xl object-cover border border-[#C084FC]/50 shrink-0 shadow-lg"
                     />
                   )}
                   <div className="min-w-0">
-                    <p className="text-xs font-medium text-[#D8B4FE]">
+                    <p className="text-[11px] sm:text-xs font-medium text-[#D8B4FE]">
                       MeloDix Wrapped · {summary.year}
                     </p>
-                    <p className="font-display text-lg font-bold text-white truncate">
+                    <p className="font-display text-base sm:text-lg font-bold text-white truncate">
                       {userName || 'Tu resumen del año'}
                     </p>
                   </div>
                 </div>
 
                 <div className="text-left sm:text-right">
-                  <p className="text-xs text-[#C4B5FD]">Perfil sonoro</p>
-                  <p className="font-display text-base font-bold text-[#FFD98A]">
+                  <p className="text-[10px] sm:text-xs text-[#C4B5FD]">Perfil sonoro</p>
+                  <p className="font-display text-sm sm:text-base font-bold text-[#FFD98A]">
                     {summary.archetype.title}
                   </p>
                 </div>
               </div>
 
               {mosaicCovers.length > 0 && (
-                <div className="grid grid-cols-4 gap-2.5 sm:gap-3.5">
+                <div className="grid grid-cols-4 gap-2 sm:gap-3">
                   {mosaicCovers.map((url, cIdx) => (
                     <div
                       key={cIdx}
-                      className="aspect-square rounded-2xl overflow-hidden border border-white/18 bg-[#150E26] shadow-xl"
+                      className="aspect-square rounded-xl sm:rounded-2xl overflow-hidden border border-white/18 bg-[#150E26] shadow-xl"
                     >
                       <img
                         src={url}
@@ -1665,13 +1672,13 @@ export function WrappedView({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-3 border-t border-white/12">
-                <div>
-                  <p className="text-xs font-semibold text-[#C084FC] mb-2.5">Top Artistas</p>
-                  <ol className="flex flex-col gap-1.5">
+              <div className="grid grid-cols-2 gap-3.5 sm:gap-6 pt-2.5 sm:pt-3 border-t border-white/12">
+                <div className="min-w-0">
+                  <p className="text-[11px] sm:text-xs font-semibold text-[#C084FC] mb-1.5 sm:mb-2">Top Artistas</p>
+                  <ol className="flex flex-col gap-1 sm:gap-1.5">
                     {summary.topArtists.map((artist, i) => (
-                      <li key={artist.key} className="flex items-center gap-3 text-sm">
-                        <span className="font-mono text-xs tabular-nums text-[#FFD98A] w-4">
+                      <li key={artist.key} className="flex items-center gap-2 sm:gap-3 text-xs sm:text-sm min-w-0">
+                        <span className="font-mono text-[11px] sm:text-xs tabular-nums text-[#FFD98A] w-3.5 sm:w-4 shrink-0">
                           {i + 1}
                         </span>
                         <button
@@ -1686,12 +1693,12 @@ export function WrappedView({
                   </ol>
                 </div>
 
-                <div>
-                  <p className="text-xs font-semibold text-[#FF9E80] mb-2.5">Top Canciones</p>
-                  <ol className="flex flex-col gap-1.5">
+                <div className="min-w-0">
+                  <p className="text-[11px] sm:text-xs font-semibold text-[#FF9E80] mb-1.5 sm:mb-2">Top Canciones</p>
+                  <ol className="flex flex-col gap-1 sm:gap-1.5">
                     {summary.topTracks.map((track, i) => (
-                      <li key={track.trackId} className="flex items-center gap-3 text-sm">
-                        <span className="font-mono text-xs tabular-nums text-[#FF9E80] w-4">
+                      <li key={track.trackId} className="flex items-center gap-2 sm:gap-3 text-xs sm:text-sm min-w-0">
+                        <span className="font-mono text-[11px] sm:text-xs tabular-nums text-[#FF9E80] w-3.5 sm:w-4 shrink-0">
                           {i + 1}
                         </span>
                         <button
@@ -1709,22 +1716,22 @@ export function WrappedView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3 pt-3.5 border-t border-white/12">
+              <div className="grid grid-cols-3 gap-2 sm:gap-3 pt-2.5 sm:pt-3.5 border-t border-white/12">
                 <div>
-                  <p className="text-xs text-[#C4B5FD]">Minutos</p>
-                  <p className="font-display text-xl sm:text-3xl font-bold text-white tabular-nums mt-0.5">
+                  <p className="text-[10px] sm:text-xs text-[#C4B5FD]">Minutos</p>
+                  <p className="font-display text-lg sm:text-3xl font-bold text-white tabular-nums mt-0.5">
                     {summary.totalMinutes}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-[#C4B5FD]">Género #1</p>
-                  <p className="font-display text-xl sm:text-3xl font-bold text-white truncate mt-0.5">
+                  <p className="text-[10px] sm:text-xs text-[#C4B5FD]">Género #1</p>
+                  <p className="font-display text-lg sm:text-3xl font-bold text-white truncate mt-0.5">
                     {summary.topGenres[0]?.name || 'Música'}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-[#C4B5FD]">Hora pico</p>
-                  <p className="font-mono text-xl sm:text-3xl font-bold text-white tabular-nums mt-0.5">
+                  <p className="text-[10px] sm:text-xs text-[#C4B5FD]">Hora pico</p>
+                  <p className="font-mono text-lg sm:text-3xl font-bold text-white tabular-nums mt-0.5">
                     {summary.peakHourLabel}
                   </p>
                 </div>
@@ -1732,42 +1739,42 @@ export function WrappedView({
             </div>
 
             <div
-              className={`${staggerClass} flex flex-wrap items-center justify-center sm:justify-start gap-2.5`}
+              className={`${staggerClass} flex flex-wrap items-center justify-center sm:justify-start gap-2`}
               style={animStyle(2, reducedMotion)}
             >
               <button
                 type="button"
                 disabled={downloadingPoster}
                 onClick={() => void handleDownloadPoster()}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#9333EA] hover:bg-[#A855F7] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#9333EA] hover:bg-[#A855F7] disabled:opacity-60 text-white text-xs font-semibold transition-colors whitespace-nowrap"
               >
-                <Download className="h-4 w-4" aria-hidden="true" />
-                <span>{downloadingPoster ? 'Generando PNG...' : 'Descargar tarjeta PNG'}</span>
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{downloadingPoster ? 'Generando...' : 'Descargar PNG'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => void handleCopySummary()}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full border border-white/18 bg-white/10 hover:bg-white/18 text-xs sm:text-sm font-medium text-white transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-white/18 bg-white/10 hover:bg-white/18 text-xs font-medium text-white transition-colors whitespace-nowrap"
               >
                 {copiedNotice ? (
-                  <Check className="h-4 w-4 text-[#6EE7B7]" aria-hidden="true" />
+                  <Check className="h-3.5 w-3.5 text-[#6EE7B7]" aria-hidden="true" />
                 ) : (
-                  <Copy className="h-4 w-4" aria-hidden="true" />
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
-                <span>{copiedNotice ? 'Resumen copiado' : 'Copiar resumen'}</span>
+                <span>{copiedNotice ? 'Copiado' : 'Copiar resumen'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleCreatePlaylist}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full border border-[#463178] bg-[#1E1336] hover:bg-[#2A1B4D] text-xs sm:text-sm font-medium text-[#E9D5FF] transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#463178] bg-[#1E1336] hover:bg-[#2A1B4D] text-xs font-medium text-[#E9D5FF] transition-colors whitespace-nowrap"
               >
-                <ListMusic className="h-4 w-4 text-[#C084FC]" aria-hidden="true" />
+                <ListMusic className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
                 <span>
                   {playlistCreatedNotice
                     ? `Playlist Top ${summary.year} creada`
-                    : `Guardar lista Top ${summary.year}`}
+                    : `Guardar Top ${summary.year}`}
                 </span>
               </button>
             </div>
@@ -1829,10 +1836,10 @@ export function WrappedView({
         />
 
         {/* Top Desktop Chrome: Brand + Segmented Progress Bar + Keyboard Hint & Actions */}
-        <header className="relative z-30 w-full px-4 pt-4 sm:px-8 sm:pt-6 flex flex-col gap-3 shrink-0">
+        <header className="relative z-30 w-full px-3.5 pt-[calc(0.65rem+var(--safe-top))] sm:px-8 sm:pt-[calc(1.25rem+var(--safe-top))] flex flex-col gap-2 sm:gap-3 shrink-0">
           {/* Segmented Progress Bar (like desktop Wrapped story) */}
           <div
-            className="w-full max-w-[900px] mx-auto flex items-center gap-2"
+            className="w-full max-w-[900px] mx-auto flex items-center gap-1.5 sm:gap-2"
             role="tablist"
             aria-label="Capítulos del Wrapped"
           >
@@ -1848,7 +1855,7 @@ export function WrappedView({
                   aria-selected={isCurrent}
                   aria-label={`Capítulo ${idx + 1}: ${theme.label}`}
                   onClick={() => goToSlide(idx)}
-                  className="flex-1 py-2 cursor-pointer group"
+                  className="flex-1 py-1.5 sm:py-2 cursor-pointer group"
                 >
                   <span className="block h-[3px] w-full rounded-full bg-white/18 overflow-hidden">
                     <span
@@ -1863,28 +1870,28 @@ export function WrappedView({
             })}
           </div>
 
-          <div className="w-full max-w-[1440px] mx-auto flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-full max-w-[1440px] mx-auto flex items-center justify-between gap-2 sm:gap-3">
+            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
               {userPhotoUrl && !avatarError ? (
                 <img
                   src={userPhotoUrl}
                   alt={userName || 'Perfil'}
                   referrerPolicy="no-referrer"
                   onError={() => setAvatarError(true)}
-                  className="h-8 w-8 rounded-full object-cover border border-white/25 shrink-0"
+                  className="h-7 w-7 sm:h-8 sm:w-8 rounded-full object-cover border border-white/25 shrink-0"
                 />
               ) : (
                 <img
                   src={FALLBACK_ART}
                   alt="MeloDix"
-                  className="h-8 w-8 rounded-full object-cover border border-white/20 shrink-0"
+                  className="h-7 w-7 sm:h-8 sm:w-8 rounded-full object-cover border border-white/20 shrink-0"
                 />
               )}
               <div className="min-w-0">
-                <p className="text-xs font-extrabold tracking-[0.2em] uppercase text-white/75 truncate">
+                <p className="text-[11px] sm:text-xs font-extrabold tracking-[0.1em] sm:tracking-[0.2em] uppercase text-white/80 whitespace-nowrap">
                   MeloDix <span className="text-[#FFD98A]">Wrapped</span> · {summary.year}
                 </p>
-                <p className="text-[11px] text-white/55 truncate">
+                <p className="text-[10px] sm:text-[11px] text-white/55 truncate">
                   {activeTheme.label} · {slideIndex + 1}/{totalSlides}
                   {isAdmin && adminDemoMode ? ' · Vista previa Admin' : ''}
                 </p>
@@ -1963,7 +1970,7 @@ export function WrappedView({
         </header>
 
         {/* Main Center Stage + Lateral Chevrons */}
-        <div className="relative z-20 flex-1 min-h-0 flex items-center justify-center w-full">
+        <div className="relative z-20 flex-1 min-h-0 flex items-center justify-center w-full pb-[calc(1.25rem+var(--safe-bottom))] sm:pb-[calc(1.5rem+var(--safe-bottom))]">
           <button
             type="button"
             disabled={slideIndex === 0}
@@ -1974,7 +1981,7 @@ export function WrappedView({
             <ChevronLeft className="h-6 w-6" aria-hidden="true" />
           </button>
 
-          <div className="w-full max-w-[1320px] max-h-full overflow-y-auto melodix-scroll px-5 sm:px-14 lg:px-24 py-4 sm:py-6 my-auto">
+          <div className="w-full max-w-[1320px] max-h-full overflow-y-auto overflow-x-hidden no-scrollbar px-4 sm:px-14 lg:px-24 py-2 sm:py-4 my-auto">
             <div key={slideIndex} className={reducedMotion ? '' : 'animate-wrapped-reveal'}>
               {renderSlideContent(slideIndex, true)}
             </div>
@@ -1990,56 +1997,6 @@ export function WrappedView({
             <ChevronRight className="h-6 w-6" aria-hidden="true" />
           </button>
         </div>
-
-        {/* Floating Bottom Pill Dock (Play/Pause + Morphing Dots + Fullscreen) */}
-        <footer className="relative z-30 w-full pb-5 pt-2 flex items-center justify-center px-4 shrink-0">
-          <div className="inline-flex items-center gap-3.5 px-4 py-2.5 rounded-full bg-black/50 border border-white/10 backdrop-blur-2xl shadow-[0_20px_40px_-10px_rgba(0,0,0,0.85)]">
-            <button
-              type="button"
-              onClick={() => setAutoPlaying((p) => !p)}
-              aria-label={autoPlaying ? 'Pausar presentación' : 'Reanudar presentación'}
-              className="h-9 w-9 rounded-full bg-white/10 hover:bg-white/20 text-white grid place-items-center transition-colors active:scale-90"
-            >
-              {autoPlaying ? (
-                <Pause className="h-4 w-4 fill-current" aria-hidden="true" />
-              ) : (
-                <Play className="h-4 w-4 fill-current ml-0.5" aria-hidden="true" />
-              )}
-            </button>
-
-            <div className="flex items-center gap-2 px-1.5" role="tablist" aria-label="Navegar slides">
-              {SLIDE_THEMES.map((theme, idx) => {
-                const isActive = idx === slideIndex;
-                return (
-                  <button
-                    key={theme.id}
-                    type="button"
-                    aria-label={`Ir a ${theme.label}`}
-                    onClick={() => goToSlide(idx)}
-                    className={`h-2 rounded-full transition-all duration-300 ${
-                      isActive
-                        ? 'w-6 bg-white shadow-[0_0_10px_rgba(255,255,255,0.65)]'
-                        : 'w-2 bg-white/30 hover:bg-white/55'
-                    }`}
-                  />
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              onClick={toggleFullscreen}
-              aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
-              className="h-9 w-9 rounded-full bg-white/10 hover:bg-white/20 text-white grid place-items-center transition-colors active:scale-90"
-            >
-              {isFullscreen ? (
-                <Minimize2 className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Maximize2 className="h-4 w-4" aria-hidden="true" />
-              )}
-            </button>
-          </div>
-        </footer>
       </section>
     );
   }

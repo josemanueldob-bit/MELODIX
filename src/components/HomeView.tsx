@@ -9,7 +9,7 @@ import { formatDuration } from '../utils/playerLogic';
 import { getGreetingByHour } from '../utils/streamMatching';
 import { getActiveWrappedYear, isWrappedSeasonActive } from '../utils/wrappedStats';
 
-const FALLBACK_ART = '/assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png';
+const FALLBACK_ART = '/pwa-512x512.png';
 
 export interface HomeFeedData {
   featured: Track | null;

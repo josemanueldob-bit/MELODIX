@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bgBase" cx="50%" cy="44%" r="74%">
+      <stop offset="0%" stop-color="#6E727C" />
+      <stop offset="52%" stop-color="#40444F" />
+      <stop offset="100%" stop-color="#22252C" />
+    </radialGradient>
+    <radialGradient id="bgKey" cx="50%" cy="16%" r="58%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.16)" />
+      <stop offset="100%" stop-color="rgba(255,255,255,0)" />
+    </radialGradient>
+    <radialGradient id="violetHalo" cx="50%" cy="51%" r="46%">
+      <stop offset="0%" stop-color="rgba(147,51,234,0.34)" />
+      <stop offset="100%" stop-color="rgba(147,51,234,0)" />
+    </radialGradient>
+    <linearGradient id="mUnifiedBody" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="22%" stop-color="#E9D5FF" />
+      <stop offset="56%" stop-color="#9333EA" />
+      <stop offset="100%" stop-color="#4C1D95" />
+    </linearGradient>
+    <linearGradient id="mFacetShadow" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#3B0764" />
+      <stop offset="55%" stop-color="#7E22CE" />
+      <stop offset="100%" stop-color="#D8B4FE" />
+    </linearGradient>
+    <linearGradient id="mSheen" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0)" />
+      <stop offset="46%" stop-color="rgba(255,255,255,0.36)" />
+      <stop offset="54%" stop-color="rgba(255,255,255,0.44)" />
+      <stop offset="100%" stop-color="rgba(255,255,255,0)" />
+    </linearGradient>
+    <filter id="dropShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="11" stdDeviation="14" flood-color="#0E0A18" flood-opacity="0.52" />
+    </filter>
+    <clipPath id="mClip">
+      <path d="M16 178 L42 22 L120 96 L198 22 L224 178 L190 178 L174 84 L120 138 L66 84 L50 178 Z" />
+    </clipPath>
+  </defs>
+  <rect width="512" height="512" fill="url(#bgBase)" />
+  <rect width="512" height="512" fill="url(#bgKey)" />
+  <circle cx="256" cy="256" r="172" fill="none" stroke="rgba(232,224,248,0.11)" stroke-width="1.5" />
+  <circle cx="256" cy="256" r="212" fill="none" stroke="rgba(232,224,248,0.06)" stroke-width="1.2" />
+  <rect width="512" height="512" fill="url(#violetHalo)" />
+  <g transform="translate(55, 91) scale(1.675)" filter="url(#dropShadow)">
+    <path d="M16 178 L42 22 L120 96 L198 22 L224 178 L190 178 L174 84 L120 138 L66 84 L50 178 Z" fill="url(#mUnifiedBody)" />
+    <path d="M42 22 L66 84 L50 178 L16 178 Z" fill="url(#mFacetShadow)" opacity="0.72" />
+    <path d="M198 22 L174 84 L190 178 L224 178 Z" fill="url(#mFacetShadow)" opacity="0.58" />
+    <g clip-path="url(#mClip)">
+      <rect x="65" y="10" width="90" height="190" transform="skewX(-24)" fill="url(#mSheen)" />
+    </g>
+    <path d="M42 22 L120 96 L198 22 L195 31 L120 102 L45 31 Z" fill="#FFFFFF" opacity="0.68" />
+  </g>
+</svg>

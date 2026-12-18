@@ -41,7 +41,7 @@ jobs:
 
       - name: Checkout repository
         if: steps.pages_check.outputs.enabled == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Prepare static website bundle
         if: steps.pages_check.outputs.enabled == 'true'
@@ -54,6 +54,8 @@ jobs:
           cp public/sitemap.xml _site/sitemap.xml
           cp public/pwa-192x192.png _site/pwa-192x192.png
           cp public/pwa-512x512.png _site/pwa-512x512.png
+          cp public/pwa-maskable-512x512.png _site/pwa-maskable-512x512.png
+          cp public/icon.svg _site/icon.svg
           cp public/apple-touch-icon.png _site/apple-touch-icon.png
           cp public/assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png _site/assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png
 
@@ -70,4 +72,4 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         if: steps.pages_check.outputs.enabled == 'true'
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

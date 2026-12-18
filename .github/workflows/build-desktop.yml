@@ -39,12 +39,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Resolve MeloDix Desktop version
         id: app_version
@@ -71,78 +71,98 @@ jobs:
         shell: bash
         env:
           APP_VERSION: ${{ steps.app_version.outputs.version }}
+          TARGET_PLATFORM: ${{ matrix.platform }}
         run: |
-          python3 - <<'PY' || python - <<'PY'
-          import json, os, subprocess, sys
+          set -euo pipefail
+          mkdir -p build-assets
 
-          # Ensure Pillow is available to generate Windows .ico cleanly
-          try:
-              from PIL import Image
-          except ImportError:
-              subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "pillow"])
-              from PIL import Image
+          if [ -f public/pwa-512x512.png ]; then
+            cp public/pwa-512x512.png build-assets/icon.png
+          fi
 
-          os.makedirs("build-assets", exist_ok=True)
-          src_png = "public/pwa-512x512.png"
-          if os.path.exists(src_png):
-              img = Image.open(src_png).convert("RGBA")
-              img.save("build-assets/icon.png")
-              img.save(
-                  "build-assets/icon.ico",
-                  format="ICO",
-                  sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)],
-              )
-
-          cfg = {
-              "appId": "com.melodix.desktop",
-              "productName": "MeloDix",
-              "extraMetadata": {
-                  "name": "melodix",
-                  "version": os.environ["APP_VERSION"],
-                  "main": "electron/main.cjs",
-              },
-              "asar": False,
-              "directories": {
-                  "output": "release-desktop",
-                  "buildResources": "build-assets",
-              },
-              "files": [
-                  "electron/**/*",
-                  "dist/**/*",
-                  "dist-electron/**/*",
-                  "data/*.json",
-                  "public/pwa-512x512.png",
-                  "public/pwa-192x192.png",
-                  "public/descargas.html",
-                  "package.json",
-              ],
-              "win": {
-                  "target": [
-                      {"target": "nsis", "arch": ["x64"]},
-                      {"target": "portable", "arch": ["x64"]},
-                  ],
-                  "icon": "build-assets/icon.ico",
-              },
-              "nsis": {
-                  "oneClick": False,
-                  "allowToChangeInstallationDirectory": True,
-                  "createDesktopShortcut": True,
-                  "createStartMenuShortcut": True,
-                  "artifactName": "MeloDix-Windows-Setup.exe",
-              },
-              "portable": {
-                  "artifactName": "MeloDix-Windows-Portable.exe",
-              },
-              "linux": {
-                  "target": ["AppImage"],
-                  "category": "AudioVideo;Music;",
-                  "icon": "build-assets/icon.png",
-                  "artifactName": "MeloDix-Linux.AppImage",
-              },
-          }
-          with open("electron-builder.json", "w", encoding="utf-8") as f:
-              json.dump(cfg, f, indent=2)
+          if [ "${TARGET_PLATFORM}" = "win" ] && [ -f public/pwa-512x512.png ]; then
+            PY_BIN="$(command -v python3 || command -v python || true)"
+            if [ -z "${PY_BIN}" ]; then
+              echo "Python is required to generate Windows icon.ico" >&2
+              exit 1
+            fi
+            if ! "${PY_BIN}" -c "import PIL" 2>/dev/null; then
+              "${PY_BIN}" -m pip install --quiet --break-system-packages pillow \
+                || "${PY_BIN}" -m pip install --quiet pillow
+            fi
+            "${PY_BIN}" - <<'PY'
+          from PIL import Image
+          img = Image.open("public/pwa-512x512.png").convert("RGBA")
+          img.save(
+              "build-assets/icon.ico",
+              format="ICO",
+              sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)],
+          )
           PY
+          fi
+
+          node -e "
+            const fs = require('fs');
+            const hasIco = fs.existsSync('build-assets/icon.ico');
+            const hasPng = fs.existsSync('build-assets/icon.png');
+            const winCfg = {
+              target: [
+                { target: 'nsis', arch: ['x64'] },
+                { target: 'portable', arch: ['x64'] },
+              ],
+            };
+            if (hasIco) winCfg.icon = 'build-assets/icon.ico';
+            else if (hasPng) winCfg.icon = 'build-assets/icon.png';
+
+            const linuxCfg = {
+              target: ['AppImage'],
+              category: 'AudioVideo;Music;',
+              artifactName: 'MeloDix-Linux.AppImage',
+            };
+            if (hasPng) linuxCfg.icon = 'build-assets/icon.png';
+
+            const cfg = {
+              appId: 'com.melodix.desktop',
+              productName: 'MeloDix',
+              extraMetadata: {
+                name: 'melodix',
+                version: process.env.APP_VERSION,
+                main: 'electron/main.cjs',
+              },
+              asar: false,
+              directories: {
+                output: 'release-desktop',
+                buildResources: 'build-assets',
+              },
+              files: [
+                'electron/**/*',
+                'dist/**/*',
+                'dist-electron/**/*',
+                'data/*.json',
+                'public/pwa-512x512.png',
+                'public/pwa-192x192.png',
+                'public/pwa-maskable-512x512.png',
+                'public/icon.svg',
+                'public/descargas.html',
+                'package.json',
+              ],
+              win: winCfg,
+              nsis: {
+                oneClick: false,
+                allowToChangeInstallationDirectory: true,
+                createDesktopShortcut: true,
+                createStartMenuShortcut: true,
+                artifactName: 'MeloDix-Windows-Setup.exe',
+              },
+              portable: {
+                artifactName: 'MeloDix-Windows-Portable.exe',
+              },
+              linux: linuxCfg,
+            };
+            fs.writeFileSync('electron-builder.json', JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+          "
+          test -f electron-builder.json
+          cat electron-builder.json
 
       - name: Install Electron tooling and package desktop app
         shell: bash
@@ -162,7 +182,7 @@ jobs:
           fi
 
       - name: Upload desktop artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact_name }}
           path: staged-desktop/*
@@ -172,7 +192,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Resolve MeloDix Desktop version
         id: app_version
@@ -187,7 +207,7 @@ jobs:
           "
 
       - name: Download built Windows & Linux packages
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: desktop-downloads
           merge-multiple: true

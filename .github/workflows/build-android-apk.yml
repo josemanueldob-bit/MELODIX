@@ -31,12 +31,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Resolve MeloDix Android version
         id: app_version
@@ -1171,6 +1171,7 @@ jobs:
 
           # 7. Copy MeloDix app icons
           icon_512 = "public/pwa-512x512.png"
+          icon_maskable = "public/pwa-maskable-512x512.png"
           icon_192 = "public/pwa-192x192.png"
           for density in ["mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"]:
               target_dir = os.path.join(res_dir, density)
@@ -1179,7 +1180,9 @@ jobs:
                   if os.path.exists(src):
                       shutil.copyfile(src, os.path.join(target_dir, "ic_launcher.png"))
                       shutil.copyfile(src, os.path.join(target_dir, "ic_launcher_round.png"))
-                      shutil.copyfile(src, os.path.join(target_dir, "ic_launcher_foreground.png"))
+                  fg_src = icon_maskable if os.path.exists(icon_maskable) else src
+                  if os.path.exists(fg_src):
+                      shutil.copyfile(fg_src, os.path.join(target_dir, "ic_launcher_foreground.png"))
 
           # 8. Ensure background audio permissions and MeloDixMediaService in AndroidManifest.xml
           manifest_path = "android/app/src/main/AndroidManifest.xml"
@@ -1229,7 +1232,7 @@ jobs:
           cp android/app/build/outputs/apk/debug/app-debug.apk "release-artifacts/MeloDix-v${APP_VERSION_NAME}-universal.apk"
 
       - name: Upload APK build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: MeloDix-Android-APK
           path: release-artifacts/MeloDix.apk
