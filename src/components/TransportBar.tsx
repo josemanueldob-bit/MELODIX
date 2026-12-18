@@ -208,7 +208,7 @@ export function TransportBar({
                   isFavorite ? 'text-[#1ED760]' : 'text-[#9687BC] hover:text-[#F5F3FF]'
                 }`}
               >
-                <Heart className={`h-4 w-4 ${isFavorite ? 'fill-current' : ''}`} />
+                <Heart className={`h-5 w-5 ${isFavorite ? 'fill-current' : ''}`} />
               </button>
             )}
 
@@ -240,7 +240,7 @@ export function TransportBar({
               disabled={!currentTrack}
               aria-label={isPlaying ? t.pause : t.play}
               data-testid="transport-play-pause"
-              className="h-9 w-9 sm:h-10 sm:w-10 rounded-full bg-[#9333EA] hover:bg-[#A855F7] text-white flex items-center justify-center disabled:opacity-40 transition-colors"
+              className="h-9 w-14 sm:h-10 sm:w-16 rounded-full bg-[#9333EA] hover:bg-[#A855F7] text-white flex items-center justify-center disabled:opacity-40 transition-colors"
             >
               {isPlaying ? (
                 <Pause className="h-4 w-4 fill-current" />

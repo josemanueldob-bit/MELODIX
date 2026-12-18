@@ -1612,10 +1612,18 @@ jobs:
 
       - name: Print APK debug signing fingerprints (for Firebase Android Google Sign-In)
         run: |
-          if [ -f "$HOME/.android/debug.keystore" ]; then
-            keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA-256:" || true
-          else
-            echo "Debug keystore not found at $HOME/.android/debug.keystore"
+          APK_PATH="android/app/build/outputs/apk/debug/app-debug.apk"
+          if [ -f "$APK_PATH" ]; then
+            echo "=== Signing certificate of $APK_PATH ==="
+            keytool -printcert -jarfile "$APK_PATH" | grep -E "SHA1:|SHA256:" || true
+          fi
+          KEYSTORE=$(find "$HOME" -name "debug.keystore" 2>/dev/null | head -n 1 || true)
+          if [ -z "$KEYSTORE" ] && [ -n "${ANDROID_USER_HOME:-}" ] && [ -f "$ANDROID_USER_HOME/debug.keystore" ]; then
+            KEYSTORE="$ANDROID_USER_HOME/debug.keystore"
+          fi
+          if [ -n "$KEYSTORE" ] && [ -f "$KEYSTORE" ]; then
+            echo "=== Keystore: $KEYSTORE ==="
+            keytool -list -v -keystore "$KEYSTORE" -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA-256:" || true
           fi
 
       - name: Prepare APK release filenames
