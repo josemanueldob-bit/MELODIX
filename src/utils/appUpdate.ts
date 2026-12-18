@@ -42,12 +42,13 @@ export function getCurrentAppVersion(): string {
 }
 
 export function normalizeVersionLabel(raw: string): string {
-  const clean = raw.trim().replace(/^v/i, '');
+  const clean = typeof raw === 'string' ? raw.trim().replace(/^v/i, '') : '';
   return clean ? `v${clean}` : 'v1.2.0';
 }
 
 export function parseVersionParts(raw: string): [number, number, number] {
-  const cleaned = raw.trim().replace(/^v/i, '').split(/[-+\s]/)[0] || '';
+  const cleaned =
+    typeof raw === 'string' ? raw.trim().replace(/^v/i, '').split(/[-+\s]/)[0] || '' : '';
   const nums = cleaned.split('.').map((p) => {
     const n = parseInt(p, 10);
     return Number.isFinite(n) && n >= 0 ? n : 0;
@@ -115,7 +116,7 @@ export function pickPlatformDownload(release: ReleaseUpdateInfo): PlatformDownlo
 }
 
 export function formatReleaseNotesPreview(body?: string): string[] {
-  if (!body) return [];
+  if (typeof body !== 'string' || !body) return [];
   return body
     .split(/\r?\n/)
     .map((line) => line.trim())

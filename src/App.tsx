@@ -108,6 +108,11 @@ import {
   sanitizePersistedState,
   toggleFavoriteId,
 } from './utils/playerLogic';
+import {
+  applyAccentTheme,
+  DEFAULT_ACCENT_THEME,
+  isValidAccentTheme,
+} from './utils/accentTheme';
 
 const STORAGE_KEY = 'melodix_state_v1';
 const LEGACY_STORAGE_KEY = 'sonata_libre_state_v1';
@@ -189,6 +194,7 @@ const DEFAULT_PREFERENCES: AppPreferences = {
   showSpectrumVisualizer: true,
   crossfadeVisualGlow: true,
   compactCards: false,
+  accentTheme: DEFAULT_ACCENT_THEME,
 };
 
 function loadInitialPreferences(): AppPreferences {
@@ -250,6 +256,9 @@ function loadInitialPreferences(): AppPreferences {
         typeof p.compactCards === 'boolean'
           ? p.compactCards
           : DEFAULT_PREFERENCES.compactCards,
+      accentTheme: isValidAccentTheme(p.accentTheme)
+        ? p.accentTheme
+        : DEFAULT_PREFERENCES.accentTheme,
     };
   } catch {
     return DEFAULT_PREFERENCES;
@@ -340,10 +349,6 @@ export default function App() {
     query: string;
     nonce: number;
   } | null>(null);
-  const [exploreTabRequest, setExploreTabRequest] = useState<{
-    tab: 'charts' | 'spain' | 'audius';
-    nonce: number;
-  } | null>(null);
 
   const [librarySearchQuery, setLibrarySearchQuery] = useState('');
   const [selectedGenre, setSelectedGenre] = useState('Todos');
@@ -418,6 +423,13 @@ export default function App() {
     favoriteIdsRef.current = favoriteIds;
   }, [favoriteIds]);
 
+  const activeViewTypeRef = useRef<NavView['type']>(activeView.type);
+  const lastUiTimeUpdateRef = useRef(-1);
+
+  useEffect(() => {
+    activeViewTypeRef.current = activeView.type;
+  }, [activeView.type]);
+
   useEffect(() => {
     currentTimeSecRef.current = currentTimeSec;
   }, [currentTimeSec]);
@@ -425,6 +437,10 @@ export default function App() {
   useEffect(() => {
     isPlayingRef.current = isPlaying;
   }, [isPlaying]);
+
+  useEffect(() => {
+    applyAccentTheme(preferences.accentTheme);
+  }, [preferences.accentTheme]);
 
   const navigateTo = useCallback(
     (nextView: NavView) => {
@@ -1035,7 +1051,22 @@ export default function App() {
 
   useEffect(() => {
     const engine = new SonataAudioEngine({
-      onTimeUpdate: (sec) => setCurrentTimeSec(sec),
+      onTimeUpdate: (sec) => {
+        currentTimeSecRef.current = sec;
+        const onLyrics = activeViewTypeRef.current === 'lyrics';
+        if (onLyrics) {
+          if (Math.abs(sec - lastUiTimeUpdateRef.current) >= 0.25 || sec < lastUiTimeUpdateRef.current) {
+            lastUiTimeUpdateRef.current = sec;
+            setCurrentTimeSec(sec);
+          }
+          return;
+        }
+        const wholeSec = Math.floor(sec);
+        if (wholeSec !== Math.floor(lastUiTimeUpdateRef.current)) {
+          lastUiTimeUpdateRef.current = wholeSec;
+          setCurrentTimeSec(wholeSec);
+        }
+      },
       onTrackEnded: () => advanceRef.current('next', true),
       onDurationChange: (trackId, durationSec) => {
         setStreamSessionTracks((prev) =>
@@ -1969,7 +2000,7 @@ export default function App() {
       <header
         className={`${
           isMobileNowPlayingFullscreen ? 'hidden lg:flex ' : 'flex '
-        }shrink-0 border-b border-[#241A3D] bg-[#0A0713] px-3 pt-[var(--safe-top)] h-[calc(3rem+var(--safe-top))] lg:pt-0 lg:h-12 lg:px-4 items-center justify-between gap-3`}
+        }shrink-0 border-b border-[#241A3D] bg-[#0A0713] px-3 pt-[calc(1.5rem+var(--safe-top))] pb-2.5 lg:pt-0 lg:pb-0 lg:h-12 lg:px-4 items-center justify-between gap-3`}
       >
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <button
@@ -2160,7 +2191,6 @@ export default function App() {
                 onSelectView={navigateTo}
                 onOpenWrapped={() => navigateTo({ type: 'wrapped' })}
                 onOpenSpanishCatalog={() => {
-                  setExploreTabRequest({ tab: 'spain', nonce: Date.now() });
                   navigateTo({ type: 'explore' });
                 }}
               />
@@ -2168,7 +2198,6 @@ export default function App() {
               <ExploreView
                 initialFeed={homeFeed}
                 externalSearchRequest={exploreSearchRequest}
-                initialTabRequest={exploreTabRequest}
                 defaultSource={preferences.preferredSource}
                 currentTrackId={currentTrackId}
                 isPlaying={isPlaying}

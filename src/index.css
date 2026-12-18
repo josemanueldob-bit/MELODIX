@@ -9,29 +9,294 @@
 :root {
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  /* Primary accent palette (Morado - default) */
+  --mx-primary: #9333EA;
+  --mx-hover: #A855F7;
+  --mx-bright: #C084FC;
+  --mx-light: #D8B4FE;
+  --mx-soft: #E9D5FF;
+  --mx-deep: #7E22CE;
+  --mx-darker: #6B21A8;
+  --mx-darkest: #4C1D95;
+  --mx-tint: #2E1065;
+  --mx-bg-base: #090611;
+  --mx-bg-chrome: #0A0713;
+  --mx-bg-surface: #140E24;
+  --mx-bg-card: #130C22;
+  --mx-bg-raised: #19112E;
+  --mx-bg-active: #21153D;
+  --mx-bg-hover: #241842;
+  --mx-bg-chip: #251845;
+  --mx-bg-grad-a: #20133D;
+  --mx-bg-grad-b: #1A0E33;
+  --mx-bg-grad-c: #100B1C;
+  --mx-bg-grad-d: #10091E;
+  --mx-border-subtle: #241A3D;
+  --mx-border: #2C204A;
+  --mx-border-mid: #2D204D;
+  --mx-border-input: #352759;
+  --mx-border-strong: #38275E;
+  --mx-border-active: #432D75;
+  --mx-border-focus: #463178;
 }
+
+html[data-accent="blue"] {
+  --mx-primary: #2563EB;
+  --mx-hover: #3B82F6;
+  --mx-bright: #60A5FA;
+  --mx-light: #BFDBFE;
+  --mx-soft: #DBEAFE;
+  --mx-deep: #1D4ED8;
+  --mx-darker: #1E40AF;
+  --mx-darkest: #1E3A8A;
+  --mx-tint: #172554;
+  --mx-bg-base: #060A14;
+  --mx-bg-chrome: #070C18;
+  --mx-bg-surface: #0D1528;
+  --mx-bg-card: #0B1324;
+  --mx-bg-raised: #111C35;
+  --mx-bg-active: #152546;
+  --mx-bg-hover: #172A50;
+  --mx-bg-chip: #192D55;
+  --mx-bg-grad-a: #132245;
+  --mx-bg-grad-b: #0E1A38;
+  --mx-bg-grad-c: #0A1121;
+  --mx-bg-grad-d: #091020;
+  --mx-border-subtle: #1B2846;
+  --mx-border: #223257;
+  --mx-border-mid: #23345A;
+  --mx-border-input: #293D6A;
+  --mx-border-strong: #2C4170;
+  --mx-border-active: #364F8A;
+  --mx-border-focus: #395491;
+}
+
+html[data-accent="green"] {
+  --mx-primary: #16A34A;
+  --mx-hover: #22C55E;
+  --mx-bright: #4ADE80;
+  --mx-light: #BBF7D0;
+  --mx-soft: #DCFCE7;
+  --mx-deep: #15803D;
+  --mx-darker: #166534;
+  --mx-darkest: #14532D;
+  --mx-tint: #052E16;
+  --mx-bg-base: #06110B;
+  --mx-bg-chrome: #07130D;
+  --mx-bg-surface: #0D1F16;
+  --mx-bg-card: #0B1B13;
+  --mx-bg-raised: #10281C;
+  --mx-bg-active: #143323;
+  --mx-bg-hover: #163826;
+  --mx-bg-chip: #183D2A;
+  --mx-bg-grad-a: #123020;
+  --mx-bg-grad-b: #0D2619;
+  --mx-bg-grad-c: #091811;
+  --mx-bg-grad-d: #08160F;
+  --mx-border-subtle: #193326;
+  --mx-border: #1E3E2E;
+  --mx-border-mid: #1F4030;
+  --mx-border-input: #254A37;
+  --mx-border-strong: #28503B;
+  --mx-border-active: #306148;
+  --mx-border-focus: #33674D;
+}
+
+html[data-accent="rose"] {
+  --mx-primary: #E11D48;
+  --mx-hover: #F43F5E;
+  --mx-bright: #FB7185;
+  --mx-light: #FECDD3;
+  --mx-soft: #FFE4E6;
+  --mx-deep: #BE123C;
+  --mx-darker: #9F1239;
+  --mx-darkest: #881337;
+  --mx-tint: #4C0519;
+  --mx-bg-base: #12060A;
+  --mx-bg-chrome: #14070B;
+  --mx-bg-surface: #210D14;
+  --mx-bg-card: #1D0B12;
+  --mx-bg-raised: #29111B;
+  --mx-bg-active: #351522;
+  --mx-bg-hover: #3A1726;
+  --mx-bg-chip: #3E1828;
+  --mx-bg-grad-a: #351320;
+  --mx-bg-grad-b: #2B0E1A;
+  --mx-bg-grad-c: #1B0A11;
+  --mx-bg-grad-d: #1A0910;
+  --mx-border-subtle: #361925;
+  --mx-border: #421E2D;
+  --mx-border-mid: #441F2F;
+  --mx-border-input: #4F2536;
+  --mx-border-strong: #54283A;
+  --mx-border-active: #662F46;
+  --mx-border-focus: #6B334A;
+}
+
+/* Global theme remap when user selects Azul, Esmeralda or Carmesí (Morado stays native zero-cost) */
+html[data-accent="blue"] body,
+html[data-accent="green"] body,
+html[data-accent="rose"] body {
+  background-color: var(--mx-bg-base);
+}
+
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#090611\] { background-color: var(--mx-bg-base); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#0A0713\] { background-color: var(--mx-bg-chrome); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#100B1C\] { background-color: var(--mx-bg-grad-c); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#130C22\] { background-color: var(--mx-bg-card); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#140E24\] { background-color: var(--mx-bg-surface); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#140E24\]\/90 { background-color: color-mix(in srgb, var(--mx-bg-surface) 90%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#19112E\] { background-color: var(--mx-bg-raised); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#21153D\] { background-color: var(--mx-bg-active); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#241842\] { background-color: var(--mx-bg-hover); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#251845\] { background-color: var(--mx-bg-chip); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#2E1065\]\/55 { background-color: color-mix(in srgb, var(--mx-tint) 55%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#9333EA\] { background-color: var(--mx-primary); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#9333EA\]\/12 { background-color: color-mix(in srgb, var(--mx-primary) 12%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#9333EA\]\/15 { background-color: color-mix(in srgb, var(--mx-primary) 15%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#9333EA\]\/20 { background-color: color-mix(in srgb, var(--mx-primary) 20%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#9333EA\]\/25 { background-color: color-mix(in srgb, var(--mx-primary) 25%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#9333EA\]\/80 { background-color: color-mix(in srgb, var(--mx-primary) 80%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#A855F7\] { background-color: var(--mx-hover); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#C084FC\] { background-color: var(--mx-bright); }
+
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:bg-\[\#19112E\]:hover { background-color: var(--mx-bg-raised); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:bg-\[\#241842\]:hover { background-color: var(--mx-bg-hover); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:bg-\[\#7E22CE\]:hover { background-color: var(--mx-deep); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:bg-\[\#9333EA\]:hover { background-color: var(--mx-primary); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:bg-\[\#A855F7\]:hover { background-color: var(--mx-hover); }
+
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .text-\[\#090611\] { color: var(--mx-bg-base); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .text-\[\#0A0713\] { color: var(--mx-bg-chrome); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .text-\[\#A855F7\] { color: var(--mx-hover); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .text-\[\#C084FC\] { color: var(--mx-bright); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .text-\[\#D8B4FE\] { color: var(--mx-light); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .text-\[\#E9D5FF\] { color: var(--mx-soft); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .text-\[\#E9D5FF\]\/85 { color: color-mix(in srgb, var(--mx-soft) 85%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .text-\[\#E9D5FF\]\/90 { color: color-mix(in srgb, var(--mx-soft) 90%, transparent); }
+
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:text-\[\#C084FC\]:hover { color: var(--mx-bright); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:text-\[\#D8B4FE\]:hover { color: var(--mx-light); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:text-\[\#E9D5FF\]:hover { color: var(--mx-soft); }
+
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#130C22\] { border-color: var(--mx-bg-card); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#241A3D\] { border-color: var(--mx-border-subtle); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#2C204A\] { border-color: var(--mx-border); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#2D204D\] { border-color: var(--mx-border-mid); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#352759\] { border-color: var(--mx-border-input); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#38275E\] { border-color: var(--mx-border-strong); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#38275E\]\/80 { border-color: color-mix(in srgb, var(--mx-border-strong) 80%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#432D75\] { border-color: var(--mx-border-active); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#463178\] { border-color: var(--mx-border-focus); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#7E22CE\] { border-color: var(--mx-deep); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#7E22CE\]\/60 { border-color: color-mix(in srgb, var(--mx-deep) 60%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#9333EA\] { border-color: var(--mx-primary); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#9333EA\]\/30 { border-color: color-mix(in srgb, var(--mx-primary) 30%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#A855F7\] { border-color: var(--mx-hover); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#A855F7\]\/40 { border-color: color-mix(in srgb, var(--mx-hover) 40%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#A855F7\]\/45 { border-color: color-mix(in srgb, var(--mx-hover) 45%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#A855F7\]\/50 { border-color: color-mix(in srgb, var(--mx-hover) 50%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#A855F7\]\/60 { border-color: color-mix(in srgb, var(--mx-hover) 60%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#A855F7\]\/65 { border-color: color-mix(in srgb, var(--mx-hover) 65%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#A855F7\]\/70 { border-color: color-mix(in srgb, var(--mx-hover) 70%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#C084FC\]\/30 { border-color: color-mix(in srgb, var(--mx-bright) 30%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#C084FC\]\/35 { border-color: color-mix(in srgb, var(--mx-bright) 35%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#C084FC\]\/40 { border-color: color-mix(in srgb, var(--mx-bright) 40%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#C084FC\]\/45 { border-color: color-mix(in srgb, var(--mx-bright) 45%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#C084FC\]\/50 { border-color: color-mix(in srgb, var(--mx-bright) 50%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#C084FC\]\/60 { border-color: color-mix(in srgb, var(--mx-bright) 60%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#C084FC\]\/70 { border-color: color-mix(in srgb, var(--mx-bright) 70%, transparent); }
+
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:border-\[\#7E22CE\]:hover { border-color: var(--mx-deep); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:border-\[\#9333EA\]:hover { border-color: var(--mx-primary); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:border-\[\#A855F7\]:hover { border-color: var(--mx-hover); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:border-\[\#A855F7\]\/65:hover { border-color: color-mix(in srgb, var(--mx-hover) 65%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .focus\:border-\[\#A855F7\]:focus { border-color: var(--mx-hover); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .focus\:border-\[\#C084FC\]\/70:focus { border-color: color-mix(in srgb, var(--mx-bright) 70%, transparent); }
+
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .from-\[\#090611\] { --tw-gradient-from: var(--mx-bg-base); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .from-\[\#1A0E33\] { --tw-gradient-from: var(--mx-bg-grad-b); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .from-\[\#20133D\] { --tw-gradient-from: var(--mx-bg-grad-a); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .from-\[\#4C1D95\] { --tw-gradient-from: var(--mx-darkest); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .from-\[\#6B21A8\] { --tw-gradient-from: var(--mx-darker); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .from-\[\#7E22CE\] { --tw-gradient-from: var(--mx-deep); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .from-\[\#9333EA\] { --tw-gradient-from: var(--mx-primary); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .from-\[\#9333EA\]\/22 { --tw-gradient-from: color-mix(in srgb, var(--mx-primary) 22%, transparent); }
+
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .via-\[\#10091E\] { --tw-gradient-via: var(--mx-bg-grad-d); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .via-\[\#140E24\] { --tw-gradient-via: var(--mx-bg-surface); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .via-\[\#9333EA\] { --tw-gradient-via: var(--mx-primary); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .via-\[\#C084FC\] { --tw-gradient-via: var(--mx-bright); }
+
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .to-\[\#090611\] { --tw-gradient-to: var(--mx-bg-base); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .to-\[\#0A0713\] { --tw-gradient-to: var(--mx-bg-chrome); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .to-\[\#100B1C\] { --tw-gradient-to: var(--mx-bg-grad-c); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .to-\[\#1A0E33\] { --tw-gradient-to: var(--mx-bg-grad-b); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .to-\[\#4C1D95\] { --tw-gradient-to: var(--mx-darkest); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .to-\[\#6B21A8\] { --tw-gradient-to: var(--mx-darker); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .to-\[\#9333EA\] { --tw-gradient-to: var(--mx-primary); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .to-\[\#A855F7\] { --tw-gradient-to: var(--mx-hover); }
+
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .ring-\[\#A855F7\]\/40 { --tw-ring-color: color-mix(in srgb, var(--mx-hover) 40%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .shadow-\[\#9333EA\]\/20 { --tw-shadow-color: color-mix(in srgb, var(--mx-primary) 20%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .shadow-\[\#9333EA\]\/25 { --tw-shadow-color: color-mix(in srgb, var(--mx-primary) 25%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .shadow-\[\#9333EA\]\/30 { --tw-shadow-color: color-mix(in srgb, var(--mx-primary) 30%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .shadow-\[\#9333EA\]\/35 { --tw-shadow-color: color-mix(in srgb, var(--mx-primary) 35%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .shadow-\[\#9333EA\]\/40 { --tw-shadow-color: color-mix(in srgb, var(--mx-primary) 40%, transparent); }
 
 @media (max-width: 1023px) and (display-mode: standalone),
        (max-width: 1023px) and (display-mode: fullscreen) {
   :root {
-    --safe-top: max(env(safe-area-inset-top, 0px), 34px);
-    --safe-bottom: max(env(safe-area-inset-bottom, 0px), 24px);
+    --safe-top: max(env(safe-area-inset-top, 0px), 44px);
+    --safe-bottom: max(env(safe-area-inset-bottom, 0px), 44px);
   }
 }
 
 body.melodix-native {
-  --safe-top: max(env(safe-area-inset-top, 0px), 38px);
-  --safe-bottom: max(env(safe-area-inset-bottom, 0px), 28px);
+  --safe-top: max(env(safe-area-inset-top, 0px), 44px);
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), 44px);
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
     color-scheme: dark;
+    -webkit-text-size-adjust: 100%;
   }
 
   h1, h2, h3, h4 {
     font-family: var(--font-display);
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  [role="button"],
+  [role="tab"] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  main,
+  .melodix-scroll,
+  .no-scrollbar {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+}
+
+/* Remove GPU-heavy backdrop blur on mobile/WebView to eliminate touch and scroll lag */
+@media (max-width: 1023px), (hover: none) and (pointer: coarse) {
+  .backdrop-blur-sm,
+  .backdrop-blur-md,
+  .backdrop-blur-lg,
+  .backdrop-blur-xl,
+  .backdrop-blur-2xl {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
   }
 }
 
@@ -44,7 +309,7 @@ input[type="search"]::-webkit-search-cancel-button {
   appearance: none;
 }
 
-/* Precision audio range inputs (Screenshot 1 inspired fill + seamless circle thumb in MeloDix purple) */
+/* Precision audio range inputs (Screenshot 1 inspired fill + seamless circle thumb in active accent color) */
 input[type="range"].studio-slider {
   -webkit-appearance: none;
   appearance: none;
@@ -52,7 +317,7 @@ input[type="range"].studio-slider {
   border-radius: 9999px;
   background: linear-gradient(
     to right,
-    #C084FC var(--slider-progress, 0%),
+    var(--mx-bright) var(--slider-progress, 0%),
     rgba(255, 255, 255, 0.16) var(--slider-progress, 0%)
   );
   cursor: pointer;
@@ -70,10 +335,10 @@ input[type="range"].studio-slider::-webkit-slider-thumb {
   height: 13px;
   width: 13px;
   border-radius: 9999px;
-  background: #E9D5FF;
+  background: var(--mx-soft);
   margin-top: -4.5px;
   border: none;
-  box-shadow: 0 0 0 1px rgba(168, 85, 247, 0.35);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--mx-hover) 35%, transparent);
   transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
 }
 
@@ -92,14 +357,14 @@ input[type="range"].studio-slider::-moz-range-track {
 input[type="range"].studio-slider::-moz-range-progress {
   height: 4px;
   border-radius: 9999px;
-  background: #C084FC;
+  background: var(--mx-bright);
 }
 
 input[type="range"].studio-slider::-moz-range-thumb {
   height: 13px;
   width: 13px;
   border-radius: 9999px;
-  background: #E9D5FF;
+  background: var(--mx-soft);
   border: none;
 }
 
@@ -161,7 +426,7 @@ input[type="range"].spotify-slider::-moz-range-thumb {
 
 .melodix-scroll {
   scrollbar-width: thin;
-  scrollbar-color: rgba(192, 132, 252, 0.25) transparent;
+  scrollbar-color: color-mix(in srgb, var(--mx-bright) 28%, transparent) transparent;
 }
 
 .melodix-scroll::-webkit-scrollbar {
@@ -174,12 +439,12 @@ input[type="range"].spotify-slider::-moz-range-thumb {
 }
 
 .melodix-scroll::-webkit-scrollbar-thumb {
-  background: rgba(192, 132, 252, 0.22);
+  background: color-mix(in srgb, var(--mx-bright) 25%, transparent);
   border-radius: 9999px;
 }
 
 .melodix-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(192, 132, 252, 0.45);
+  background: color-mix(in srgb, var(--mx-bright) 48%, transparent);
 }
 
 .lyrics-mask {

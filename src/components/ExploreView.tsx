@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   ChevronRight,
   Disc3,
@@ -11,7 +11,6 @@ import {
   ListPlus,
   Pause,
   Play,
-  Radio,
   RefreshCw,
   Search,
   UserCheck,
@@ -20,12 +19,10 @@ import {
 import type { ArtistSummary, Track } from '../types/music';
 import { formatDuration } from '../utils/playerLogic';
 import type { HomeFeedData } from './HomeView';
-import { SpanishCatalogHub } from './SpanishCatalogHub';
 
 const FALLBACK_ART = '/pwa-512x512.png';
 
 const QUICK_TOPICS = [
-  { label: 'Tendencias', query: '' },
   { label: 'Reguetón', query: 'Reguetón' },
   { label: 'Trap latino', query: 'Trap latino' },
   { label: 'Pop latino', query: 'Pop latino' },
@@ -36,12 +33,10 @@ const QUICK_TOPICS = [
 ];
 
 type SearchSource = 'all' | 'ytmusic' | 'audius';
-type ExploreTab = 'charts' | 'spain' | 'audius';
 
 interface ExploreViewProps {
   initialFeed: HomeFeedData | null;
   externalSearchRequest: { query: string; nonce: number } | null;
-  initialTabRequest?: { tab: ExploreTab; nonce: number } | null;
   defaultSource?: SearchSource;
   currentTrackId: string | null;
   isPlaying: boolean;
@@ -56,7 +51,6 @@ interface ExploreViewProps {
 export function ExploreView({
   initialFeed,
   externalSearchRequest,
-  initialTabRequest,
   defaultSource = 'all',
   currentTrackId,
   isPlaying,
@@ -70,29 +64,22 @@ export function ExploreView({
   const [queryInput, setQueryInput] = useState('');
   const [activeQuery, setActiveQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState<SearchSource>(defaultSource);
-  const [exploreTab, setExploreTab] = useState<ExploreTab>('charts');
 
   useEffect(() => {
     setSourceFilter(defaultSource);
   }, [defaultSource]);
-
-  useEffect(() => {
-    if (initialTabRequest?.tab) {
-      setExploreTab(initialTabRequest.tab);
-      setQueryInput('');
-      setActiveQuery('');
-    }
-  }, [initialTabRequest]);
 
   const [matchedArtist, setMatchedArtist] = useState<ArtistSummary | null>(null);
   const [searchResults, setSearchResults] = useState<Track[]>([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  const chartsTracks = initialFeed?.charts ?? [];
-  const audiusTracks = initialFeed?.audius ?? [];
+  const defaultTracks = useMemo(
+    () => initialFeed?.charts ?? initialFeed?.audius ?? [],
+    [initialFeed?.charts, initialFeed?.audius],
+  );
 
-  const favSet = new Set(favoriteIds);
+  const favSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
 
   const runSearch = useCallback(async (q: string, source: SearchSource) => {
     const trimmed = q.trim();
@@ -137,7 +124,7 @@ export function ExploreView({
     if (!topicQuery) {
       setActiveQuery('');
       setMatchedArtist(null);
-      if (chartsTracks.length === 0 && audiusTracks.length === 0) {
+      if (defaultTracks.length === 0) {
         onRefreshFeed();
       }
     } else {
@@ -152,66 +139,57 @@ export function ExploreView({
     }
   };
 
-  const displayedTracks = activeQuery
-    ? searchResults
-    : exploreTab === 'charts'
-      ? chartsTracks
-      : audiusTracks;
+  const displayedTracks = activeQuery ? searchResults : defaultTracks;
 
   return (
     <section aria-label="Explorar música en streaming" className="flex flex-col gap-6">
-      {/* Search & Discovery Header Card */}
-      <div className="rounded-2xl border border-[#2C204A] bg-gradient-to-br from-[#20133D] via-[#140E24] to-[#100B1C] p-4 sm:p-5 flex flex-col gap-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-2 text-xs text-[#C084FC]">
-              <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Canciones completas · Catálogo abierto, Audio HD y Audius</span>
-            </div>
-            <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[#F5F3FF] text-balance">
-              Explora música completa sin recortes
-            </h2>
-            <p className="text-sm text-[#A79EC4]">
-              Busca cualquier canción o artista y reprodúcela de principio a fin con letras sincronizadas.
-            </p>
-          </div>
+      {/* Compact Search & Topic Header */}
+      <div className="rounded-xl border border-[#2C204A] bg-gradient-to-br from-[#20133D] via-[#140E24] to-[#100B1C] p-3 sm:p-4 flex flex-col gap-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight text-[#F5F3FF]">
+            Explorar
+          </h2>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-2.5">
-          <div className="relative flex-1">
+        <form onSubmit={handleSubmit} className="flex items-center gap-2">
+          <div className="relative flex-1 min-w-0">
             <Search
-              className="h-4 w-4 text-[#8B7FA8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              className="h-4 w-4 text-[#8B7FA8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
             />
             <input
               type="search"
               value={queryInput}
               onChange={(e) => setQueryInput(e.target.value)}
-              placeholder="Buscar cualquier canción, artista, álbum o género..."
+              placeholder="Buscar canción o artista..."
               aria-label="Buscar música en servicios de streaming"
-              className="w-full rounded-lg border border-[#352759] bg-[#0A0713] pl-10 pr-9 py-2.5 text-sm text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none"
+              className="w-full rounded-lg border border-[#352759] bg-[#0A0713] pl-9 pr-8 py-2 text-sm text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none"
             />
             {queryInput && (
               <button
                 type="button"
                 onClick={() => handleSelectTopic('')}
                 aria-label="Limpiar búsqueda en línea"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#8B7FA8] hover:text-[#F5F3FF]"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#8B7FA8] hover:text-[#F5F3FF]"
               >
-                <X className="h-4 w-4" />
+                <X className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
           <button
             type="submit"
-            className="px-5 py-2.5 rounded-lg bg-[#9333EA] hover:bg-[#A855F7] text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
+            className="px-3.5 sm:px-4 py-2 rounded-lg bg-[#9333EA] hover:bg-[#A855F7] text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
           >
-            Buscar en la red
+            Buscar
           </button>
         </form>
 
-        {/* Quick Topic Chips */}
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Búsquedas rápidas">
+        {/* Single-row scrollable Quick Topic Chips */}
+        <div
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-0.5 px-0.5"
+          role="group"
+          aria-label="Búsquedas rápidas"
+        >
           {QUICK_TOPICS.map((topic) => {
             const selected =
               topic.query === '' ? activeQuery === '' : activeQuery.toLowerCase() === topic.query.toLowerCase();
@@ -221,7 +199,7 @@ export function ExploreView({
                 type="button"
                 onClick={() => handleSelectTopic(topic.query)}
                 aria-pressed={selected}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   selected
                     ? 'bg-[#251845] text-[#F5F3FF] border border-[#463178]'
                     : 'text-[#A79EC4] hover:text-[#F5F3FF] hover:bg-[#1C1333] border border-transparent'
@@ -234,10 +212,10 @@ export function ExploreView({
         </div>
       </div>
 
-      {/* Mode / Source Filter Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {activeQuery ? (
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrar proveedor">
+      {/* Source Filter Bar (only when searching) */}
+      {activeQuery && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar" role="group" aria-label="Filtrar proveedor">
             {(
               [
                 { id: 'all', label: 'Todas las fuentes' },
@@ -250,7 +228,7 @@ export function ExploreView({
                 type="button"
                 onClick={() => handleSourceChange(opt.id)}
                 aria-pressed={sourceFilter === opt.id}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   sourceFilter === opt.id
                     ? 'bg-[#21153D] text-[#F5F3FF] border border-[#432D75]'
                     : 'text-[#A79EC4] hover:text-[#F5F3FF] hover:bg-[#171029] border border-transparent'
@@ -260,55 +238,14 @@ export function ExploreView({
               </button>
             ))}
           </div>
-        ) : (
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Categoría de tendencias">
-            <button
-              type="button"
-              onClick={() => setExploreTab('charts')}
-              aria-pressed={exploreTab === 'charts'}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                exploreTab === 'charts'
-                  ? 'bg-[#21153D] text-[#F5F3FF] border border-[#432D75]'
-                  : 'text-[#A79EC4] hover:text-[#F5F3FF] hover:bg-[#171029] border border-transparent'
-              }`}
-            >
-              Éxitos completos (Audio HD)
-            </button>
-            <button
-              type="button"
-              onClick={() => setExploreTab('spain')}
-              aria-pressed={exploreTab === 'spain'}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                exploreTab === 'spain'
-                  ? 'bg-[#21153D] text-[#F5F3FF] border border-[#432D75]'
-                  : 'text-[#A79EC4] hover:text-[#F5F3FF] hover:bg-[#171029] border border-transparent'
-              }`}
-            >
-              Música Española y Latinoamericana
-            </button>
-            <button
-              type="button"
-              onClick={() => setExploreTab('audius')}
-              aria-pressed={exploreTab === 'audius'}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                exploreTab === 'audius'
-                  ? 'bg-[#21153D] text-[#F5F3FF] border border-[#432D75]'
-                  : 'text-[#A79EC4] hover:text-[#F5F3FF] hover:bg-[#171029] border border-transparent'
-              }`}
-            >
-              Tendencias independientes (Audius)
-            </button>
-          </div>
-        )}
 
-        {activeQuery || exploreTab !== 'spain' ? (
-          <p className="font-mono text-xs tabular-nums text-[#A79EC4]">
+          <p className="font-mono text-xs tabular-nums text-[#A79EC4] shrink-0">
             {loading
               ? 'Consultando...'
               : `${displayedTracks.length} ${displayedTracks.length === 1 ? 'resultado' : 'resultados'}`}
           </p>
-        ) : null}
-      </div>
+        </div>
+      )}
 
       {/* Matched Artist Card when searching an artist */}
       {!loading && activeQuery && matchedArtist && (
@@ -365,18 +302,7 @@ export function ExploreView({
         </div>
       )}
 
-      {/* Spanish & Latin American Music Hub */}
-      {!activeQuery && exploreTab === 'spain' ? (
-        <SpanishCatalogHub
-          currentTrackId={currentTrackId}
-          isPlaying={isPlaying}
-          favoriteIds={favoriteIds}
-          onPlayTrack={onPlayTrack}
-          onToggleFavorite={onToggleFavorite}
-          onOpenAddToPlaylist={onOpenAddToPlaylist}
-          onOpenArtist={onOpenArtist}
-        />
-      ) : loading ? (
+      {loading ? (
         <div className="rounded-xl border border-[#2C204A] bg-[#140E24] divide-y divide-[#1E1536]">
           {Array.from({ length: 6 }).map((_, idx) => (
             <div key={idx} className="px-4 py-3 flex items-center gap-4 animate-pulse">
@@ -415,7 +341,7 @@ export function ExploreView({
               onClick={() => handleSelectTopic('')}
               className="px-4 py-2 rounded-lg bg-[#9333EA] hover:bg-[#A855F7] text-white text-xs font-semibold transition-colors"
             >
-              Volver a tendencias
+              Volver al inicio
             </button>
           )}
         </div>
@@ -473,6 +399,8 @@ export function ExploreView({
                       <img
                         src={track.coverUrl || FALLBACK_ART}
                         alt={`Portada de ${track.title}`}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         onError={(e) => {
                           if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {

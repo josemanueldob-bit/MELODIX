@@ -20,22 +20,39 @@ function notifyListeners() {
   }
 }
 
+function isStandaloneDisplayMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const matchesMedia =
+      typeof window.matchMedia === 'function'
+        ? Boolean(window.matchMedia('(display-mode: standalone)').matches)
+        : false;
+    const isIosStandalone =
+      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+    return matchesMedia || isIosStandalone;
+  } catch {
+    return false;
+  }
+}
+
 if (typeof window !== 'undefined') {
-  cachedInstalled =
-    window.matchMedia('(display-mode: standalone)').matches ||
-    (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+  cachedInstalled = isStandaloneDisplayMode();
 
-  window.addEventListener('beforeinstallprompt', (e: Event) => {
-    e.preventDefault();
-    cachedDeferredPrompt = e as BeforeInstallPromptEvent;
-    notifyListeners();
-  });
+  try {
+    window.addEventListener('beforeinstallprompt', (e: Event) => {
+      e.preventDefault();
+      cachedDeferredPrompt = e as BeforeInstallPromptEvent;
+      notifyListeners();
+    });
 
-  window.addEventListener('appinstalled', () => {
-    cachedInstalled = true;
-    cachedDeferredPrompt = null;
-    notifyListeners();
-  });
+    window.addEventListener('appinstalled', () => {
+      cachedInstalled = true;
+      cachedDeferredPrompt = null;
+      notifyListeners();
+    });
+  } catch {
+    // Ignore unsupported event environments
+  }
 }
 
 export function usePWAInstall() {
@@ -52,10 +69,7 @@ export function usePWAInstall() {
       setIsInstalled(cachedInstalled);
     };
 
-    const isStandalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
-    if (isStandalone) {
+    if (isStandaloneDisplayMode()) {
       cachedInstalled = true;
       setIsInstalled(true);
     }

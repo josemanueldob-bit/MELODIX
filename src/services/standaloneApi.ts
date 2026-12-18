@@ -173,14 +173,42 @@ async function httpJson<T>(
   }
 
   const orig = getOriginalFetch();
-  const res = await orig(url, {
-    method,
-    headers,
-    body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return (await res.json()) as T;
+  const { signal, cleanup } = createTimeoutFetchSignal(timeoutMs);
+  try {
+    const res = await orig(url, {
+      method,
+      headers,
+      body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as T;
+  } finally {
+    cleanup();
+  }
+}
+
+function createTimeoutFetchSignal(timeoutMs: number): {
+  signal: AbortSignal | undefined;
+  cleanup: () => void;
+} {
+  if (typeof AbortController === 'undefined') {
+    return { signal: undefined, cleanup: () => {} };
+  }
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => {
+    try {
+      controller.abort();
+    } catch {
+      // Ignore abort errors on older WebViews
+    }
+  }, timeoutMs);
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      globalThis.clearTimeout(timer);
+    },
+  };
 }
 
 function normText(input: string): string {
@@ -1419,13 +1447,19 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     const actionsPageUrl = `https://github.com/${repoSlug}/actions`;
 
     try {
-      const ghRes = await getOriginalFetch()(
-        `https://api.github.com/repos/${repoSlug}/releases/latest`,
-        {
-          headers: { Accept: 'application/vnd.github+json' },
-          signal: AbortSignal.timeout(4500),
-        },
-      );
+      const { signal, cleanup } = createTimeoutFetchSignal(4500);
+      let ghRes: Response;
+      try {
+        ghRes = await getOriginalFetch()(
+          `https://api.github.com/repos/${repoSlug}/releases/latest`,
+          {
+            headers: { Accept: 'application/vnd.github+json' },
+            signal,
+          },
+        );
+      } finally {
+        cleanup();
+      }
       if (ghRes.ok) {
         const release = (await ghRes.json()) as {
           tag_name?: string;

@@ -35,6 +35,7 @@ export type LyricsAlign = 'right' | 'center' | 'left';
 export type LyricsFontSize = 'normal' | 'large' | 'cinema';
 export type StartupView = 'home' | 'explore' | 'library';
 export type PreferredSource = 'all' | 'ytmusic' | 'audius';
+export type AccentTheme = 'purple' | 'blue' | 'green' | 'rose';
 
 export interface AppPreferences {
   autoOpenLyricsOnPlay: boolean;
@@ -49,6 +50,7 @@ export interface AppPreferences {
   showSpectrumVisualizer: boolean;
   crossfadeVisualGlow: boolean;
   compactCards: boolean;
+  accentTheme: AccentTheme;
 }
 
 export type StatsRange = 'today' | '7d' | '30d' | '90d' | '12m' | 'all';

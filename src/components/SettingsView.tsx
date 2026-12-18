@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSPropert
 import {
   BarChart2,
   BookOpen,
+  Check,
   CheckCircle2,
   Cloud,
   Database,
@@ -22,6 +23,7 @@ import {
   LogIn,
   MicVocal,
   Paintbrush,
+  Palette,
   PanelLeft,
   Play,
   RefreshCw,
@@ -39,6 +41,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { ACCENT_THEMES } from '../utils/accentTheme';
 import type {
   AppPreferences,
   EqPresetId,
@@ -911,6 +914,59 @@ export function SettingsView({
                 </p>
               </div>
               <div className="p-6 flex flex-col divide-y divide-white/8">
+                <div className="pb-5 flex flex-col gap-3">
+                  <div className="flex items-start gap-3">
+                    <span className="h-9 w-9 rounded-lg border border-white/12 bg-white/[0.06] flex items-center justify-center text-[#C084FC] shrink-0">
+                      <Palette className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-white">Color de la aplicación</p>
+                      <p className="text-xs text-white/60 mt-0.5">
+                        Elige entre 4 temas de color. Morado es siempre el tema principal.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div
+                    className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1"
+                    role="radiogroup"
+                    aria-label="Color de la aplicación"
+                  >
+                    {ACCENT_THEMES.map((theme) => {
+                      const active = preferences.accentTheme === theme.id;
+                      return (
+                        <button
+                          key={theme.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => onUpdatePreferences({ accentTheme: theme.id })}
+                          className={`relative rounded-xl border p-3 flex items-center gap-2.5 text-left transition-colors ${
+                            active
+                              ? 'border-white/50 bg-white/[0.12] text-white'
+                              : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-white/80'
+                          }`}
+                        >
+                          <span
+                            className="h-7 w-7 rounded-full shrink-0 flex items-center justify-center border border-white/25"
+                            style={{
+                              background: `linear-gradient(135deg, ${theme.swatchSecondary} 0%, ${theme.swatch} 100%)`,
+                            }}
+                          >
+                            {active && <Check className="h-3.5 w-3.5 text-white stroke-[3]" aria-hidden="true" />}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold truncate">{theme.name}</p>
+                            {theme.isPrimary && (
+                              <p className="text-[10px] text-white/60 truncate">Principal</p>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <SettingToggleRow
                   icon={Sparkles}
                   title="Fondo adaptativo por carátula"

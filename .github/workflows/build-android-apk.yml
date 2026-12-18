@@ -1217,11 +1217,75 @@ jobs:
               tree.write(manifest_path, encoding='utf-8', xml_declaration=True)
           PY
 
+      - name: Cache Gradle packages
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Configure Maven Central mirror for Gradle (avoid HTTP 429)
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/maven-mirrors.gradle" <<'GRADLE'
+          def gcsMirror = "https://maven-central.storage-download.googleapis.com/maven2/"
+
+          def redirectMavenCentral = { repoHandler ->
+              if (repoHandler == null) return
+              try {
+                  repoHandler.all { repo ->
+                      if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository) {
+                          def currentUrl = repo.url?.toString() ?: ""
+                          if (currentUrl.startsWith("https://repo.maven.apache.org/maven2") ||
+                              currentUrl.startsWith("https://repo1.maven.org/maven2")) {
+                              repo.setUrl(gcsMirror)
+                          }
+                      }
+                  }
+              } catch (ignored) {}
+          }
+
+          gradle.settingsEvaluated { settings ->
+              try {
+                  redirectMavenCentral(settings.pluginManagement.repositories)
+              } catch (ignored) {}
+              try {
+                  redirectMavenCentral(settings.dependencyResolutionManagement.repositories)
+              } catch (ignored) {}
+          }
+
+          gradle.allprojects { project ->
+              try {
+                  redirectMavenCentral(project.buildscript.repositories)
+              } catch (ignored) {}
+              try {
+                  redirectMavenCentral(project.repositories)
+              } catch (ignored) {}
+          }
+          GRADLE
+
       - name: Build Android APK with Gradle
         working-directory: android
+        env:
+          GRADLE_OPTS: -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=60000 -Dorg.gradle.workers.max=2
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          for attempt in 1 2 3; do
+            echo "Gradle build attempt ${attempt}/3..."
+            if ./gradlew assembleDebug --no-parallel; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              wait_secs=$((attempt * 20))
+              echo "Gradle attempt ${attempt} failed; retrying in ${wait_secs}s..."
+              sleep "$wait_secs"
+            fi
+          done
+          echo "Gradle build failed after 3 attempts."
+          exit 1
 
       - name: Prepare APK release filenames
         env:

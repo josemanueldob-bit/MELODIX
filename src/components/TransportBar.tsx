@@ -90,7 +90,7 @@ export function TransportBar({
       aria-label="Controles de reproducción"
       className={`${
         hideOnMobile ? 'hidden lg:block ' : ''
-      }relative shrink-0 border-t border-[#2D204D] bg-gradient-to-r from-[#1A0E33] via-[#10091E] to-[#1A0E33] px-3 pt-2 pb-[calc(0.9rem+var(--safe-bottom))] sm:px-5 sm:pt-2.5 sm:pb-[calc(0.75rem+var(--safe-bottom))] lg:px-6 lg:py-2.5`}
+      }relative shrink-0 border-t border-[#2D204D] bg-gradient-to-r from-[#1A0E33] via-[#10091E] to-[#1A0E33] px-3 pt-2.5 pb-[calc(3.25rem+var(--safe-bottom))] sm:px-5 sm:pt-2.5 sm:pb-[calc(2.75rem+var(--safe-bottom))] lg:px-6 lg:py-2.5`}
     >
       {/* Slim mobile progress hairline at top of mini-player */}
       <div

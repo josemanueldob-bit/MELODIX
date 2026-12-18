@@ -27,6 +27,15 @@
       }
     </script>
     <meta name="theme-color" content="#0A0713" />
+    <script>
+      try {
+        var raw = localStorage.getItem('melodix_prefs_v1');
+        var t = raw && JSON.parse(raw).accentTheme;
+        if (t === 'blue' || t === 'green' || t === 'rose' || t === 'purple') {
+          document.documentElement.setAttribute('data-accent', t);
+        }
+      } catch (e) {}
+    </script>
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />

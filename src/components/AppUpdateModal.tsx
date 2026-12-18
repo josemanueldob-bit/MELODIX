@@ -64,7 +64,7 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
     fetch('/api/releases/apk-status?fresh=1')
       .then((res) => (res.ok ? res.json() : null))
       .then((data: ReleaseUpdateInfo | null) => {
-        if (cancelled || !data || !data.version) return;
+        if (cancelled || !data || typeof data.version !== 'string' || !data.version.trim()) return;
         if (isNewerVersion(data.version, currentVersion)) {
           setReleaseUpdate(data);
         }
@@ -85,40 +85,46 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
     let regRef: ServiceWorkerRegistration | null = null;
     let onUpdateFound: (() => void) | null = null;
 
-    navigator.serviceWorker
-      .getRegistration()
-      .then((reg) => {
-        if (cancelled || !reg) return;
-        regRef = reg;
+    try {
+      const sw = navigator.serviceWorker;
+      if (!sw || typeof sw.getRegistration !== 'function') return;
 
-        if (reg.waiting && navigator.serviceWorker.controller) {
-          setWaitingWorker(reg.waiting);
-        }
+      sw.getRegistration()
+        .then((reg) => {
+          if (cancelled || !reg) return;
+          regRef = reg;
 
-        onUpdateFound = () => {
-          const installing = reg.installing;
-          if (!installing) return;
-          installing.addEventListener('statechange', () => {
-            if (
-              !cancelled &&
-              installing.state === 'installed' &&
-              navigator.serviceWorker.controller
-            ) {
-              setWaitingWorker(installing);
-            }
-          });
-        };
-        reg.addEventListener('updatefound', onUpdateFound);
-        void reg.update().catch(() => {});
-      })
-      .catch(() => {
-        // Ignore unsupported service worker environments
-      });
+          if (reg.waiting && sw.controller) {
+            setWaitingWorker(reg.waiting);
+          }
+
+          onUpdateFound = () => {
+            const installing = reg.installing;
+            if (!installing) return;
+            installing.addEventListener('statechange', () => {
+              if (!cancelled && installing.state === 'installed' && sw.controller) {
+                setWaitingWorker(installing);
+              }
+            });
+          };
+          reg.addEventListener('updatefound', onUpdateFound);
+          void reg.update().catch(() => {});
+        })
+        .catch(() => {
+          // Ignore unsupported service worker environments
+        });
+    } catch {
+      // Ignore restricted WebView environments where accessing serviceWorker throws
+    }
 
     return () => {
       cancelled = true;
-      if (regRef && onUpdateFound) {
-        regRef.removeEventListener('updatefound', onUpdateFound);
+      try {
+        if (regRef && onUpdateFound) {
+          regRef.removeEventListener('updatefound', onUpdateFound);
+        }
+      } catch {
+        // Ignore cleanup errors
       }
     };
   }, []);
@@ -154,8 +160,14 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
       const reloadOnSwitch = () => {
         window.location.reload();
       };
-      navigator.serviceWorker.addEventListener('controllerchange', reloadOnSwitch, { once: true });
-      waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+      try {
+        if (typeof navigator !== 'undefined' && navigator.serviceWorker?.addEventListener) {
+          navigator.serviceWorker.addEventListener('controllerchange', reloadOnSwitch, { once: true });
+        }
+        waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+      } catch {
+        // Reload fallback runs right below
+      }
       window.setTimeout(() => {
         window.location.reload();
       }, 1500);
