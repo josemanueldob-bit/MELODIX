@@ -90,6 +90,30 @@ export function Sidebar({
 
   const isSettingsActive = activeView.type === 'settings';
 
+  const settingsButton = (
+    <button
+      type="button"
+      onClick={() => handleSelect({ type: 'settings' })}
+      title="Ajustes y licencias"
+      aria-label="Ajustes"
+      aria-current={isSettingsActive ? 'page' : undefined}
+      className={`w-full flex items-center rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
+        expandedDesktop || mobileOpen
+          ? 'justify-between px-3 py-2.5'
+          : 'lg:h-10 lg:w-10 lg:mx-auto lg:justify-center'
+      } ${
+        isSettingsActive
+          ? 'bg-[#21153D] text-[#F5F3FF] border border-[#432D75]'
+          : 'text-[#B6A9D6] hover:text-[#F5F3FF] hover:bg-[#160F28] border border-transparent'
+      }`}
+    >
+      <span className="flex items-center gap-2.5">
+        <Settings className="h-[18px] w-[18px] text-[#C084FC] shrink-0" aria-hidden="true" />
+        <span className={expandedDesktop ? 'inline' : 'lg:hidden'}>Ajustes</span>
+      </span>
+    </button>
+  );
+
   return (
     <>
       {mobileOpen && (
@@ -106,7 +130,7 @@ export function Sidebar({
         aria-label="Navegación principal"
       >
         <div
-          className={`px-3 pt-[calc(0.75rem+var(--safe-top))] pb-[calc(2rem+var(--safe-bottom))] flex flex-col gap-4 overflow-y-auto lg:pt-3 lg:pb-4 ${
+          className={`px-3 pt-[calc(0.75rem+var(--safe-top))] pb-[calc(2rem+var(--safe-bottom))] flex flex-col gap-4 overflow-y-auto lg:flex-1 lg:min-h-0 lg:pt-3 lg:pb-4 ${
             expandedDesktop ? 'lg:p-4' : ''
           }`}
         >
@@ -252,30 +276,19 @@ export function Sidebar({
               })}
             </div>
           </div>
-          {/* Settings button positioned directly below playlists for easy reach */}
-          <div className="pt-3 border-t border-[#241A3D]">
-            <button
-              type="button"
-              onClick={() => handleSelect({ type: 'settings' })}
-              title="Ajustes y licencias"
-              aria-label="Ajustes"
-              aria-current={isSettingsActive ? 'page' : undefined}
-              className={`w-full flex items-center rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
-                expandedDesktop || mobileOpen
-                  ? 'justify-between px-3 py-2.5'
-                  : 'lg:h-10 lg:w-10 lg:mx-auto lg:justify-center'
-              } ${
-                isSettingsActive
-                  ? 'bg-[#21153D] text-[#F5F3FF] border border-[#432D75]'
-                  : 'text-[#B6A9D6] hover:text-[#F5F3FF] hover:bg-[#160F28] border border-transparent'
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <Settings className="h-[18px] w-[18px] text-[#C084FC] shrink-0" aria-hidden="true" />
-                <span className={expandedDesktop ? 'inline' : 'lg:hidden'}>Ajustes</span>
-              </span>
-            </button>
+          {/* Mobile: Settings positioned directly below playlists for easy reach */}
+          <div className="pt-3 border-t border-[#241A3D] lg:hidden">
+            {settingsButton}
           </div>
+        </div>
+
+        {/* Desktop: Settings pinned at the bottom of the sidebar */}
+        <div
+          className={`hidden lg:block shrink-0 border-t border-[#241A3D] ${
+            expandedDesktop ? 'p-4' : 'p-3'
+          }`}
+        >
+          {settingsButton}
         </div>
       </aside>
     </>

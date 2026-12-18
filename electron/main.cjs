@@ -5,15 +5,38 @@
 
 const { app, BrowserWindow, dialog, shell } = require('electron');
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const appRoot = path.resolve(__dirname, '..');
+const DESKTOP_HOST = 'localhost';
+const PREFERRED_PORTS = [41737, 41738, 41739, 41740];
+
 process.env.NODE_ENV = 'production';
-process.env.PORT = '0';
-process.env.MELODIX_HOST = '127.0.0.1';
+process.env.MELODIX_HOST = DESKTOP_HOST;
 process.env.MELODIX_ELECTRON = '1';
 process.env.MELODIX_APP_ROOT = appRoot;
+
+function checkPortAvailable(port, host) {
+  return new Promise((resolve) => {
+    const tester = net.createServer();
+    tester.unref();
+    tester.once('error', () => resolve(false));
+    tester.listen(port, host, () => {
+      tester.close(() => resolve(true));
+    });
+  });
+}
+
+async function resolveDesktopPort() {
+  for (const candidate of PREFERRED_PORTS) {
+    if (await checkPortAvailable(candidate, DESKTOP_HOST)) {
+      return candidate;
+    }
+  }
+  return 0;
+}
 
 let mainWindow = null;
 let localServer = null;
@@ -24,13 +47,22 @@ async function createAppWindow() {
     throw new Error(`No se encontró el servidor interno en: ${serverEntry}`);
   }
 
-  const serverModule = await import(pathToFileURL(serverEntry).href);
-  if (typeof serverModule.startServer !== 'function') {
-    throw new Error('El módulo del servidor interno no exporta startServer().');
-  }
+  let port;
+  if (localServer && localServer.listening && localServer.address()) {
+    port = localServer.address().port;
+  } else {
+    const selectedPort = await resolveDesktopPort();
+    process.env.PORT = String(selectedPort);
 
-  const { port, server } = await serverModule.startServer();
-  localServer = server;
+    const serverModule = await import(pathToFileURL(serverEntry).href);
+    if (typeof serverModule.startServer !== 'function') {
+      throw new Error('El módulo del servidor interno no exporta startServer().');
+    }
+
+    const started = await serverModule.startServer();
+    port = started.port;
+    localServer = started.server;
+  }
 
   const iconPath = path.join(appRoot, 'public', 'pwa-512x512.png');
   const windowOptions = {
@@ -38,6 +70,8 @@ async function createAppWindow() {
     height: 820,
     minWidth: 900,
     minHeight: 620,
+    fullscreen: true,
+    fullscreenable: true,
     title: 'MeloDix',
     backgroundColor: '#090611',
     autoHideMenuBar: true,
@@ -51,8 +85,25 @@ async function createAppWindow() {
   }
 
   mainWindow = new BrowserWindow(windowOptions);
+  mainWindow.setMenuBarVisibility(false);
   mainWindow.on('closed', () => {
     mainWindow = null;
+  });
+
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (
+      input.type === 'keyDown' &&
+      input.key === 'F11' &&
+      !input.isAutoRepeat &&
+      !input.control &&
+      !input.alt &&
+      !input.meta
+    ) {
+      event.preventDefault();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setFullScreen(!mainWindow.isFullScreen());
+      }
+    }
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -86,7 +137,7 @@ async function createAppWindow() {
     return { action: 'deny' };
   });
 
-  await mainWindow.loadURL(`http://127.0.0.1:${port}/`);
+  await mainWindow.loadURL(`http://localhost:${port}/`);
 }
 
 function handleStartupError(err) {
@@ -133,6 +184,9 @@ if (!gotLock) {
   app.on('will-quit', () => {
     if (localServer) {
       try {
+        if (typeof localServer.closeAllConnections === 'function') {
+          localServer.closeAllConnections();
+        }
         localServer.close();
       } catch {
         // Ignore shutdown error
