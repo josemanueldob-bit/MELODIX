@@ -3,6 +3,8 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
+import { isCapacitorNative } from '../services/standaloneApi';
+
 export interface AdaptiveRgb {
   r: number;
   g: number;
@@ -26,9 +28,10 @@ export async function extractDominantColor(imageUrl: string | undefined): Promis
   if (cached) return cached;
 
   const isLocal = imageUrl.startsWith('/') && !imageUrl.startsWith('//');
-  const fetchSrc = isLocal
-    ? imageUrl
-    : `/api/music/cover?url=${encodeURIComponent(imageUrl)}`;
+  const fetchSrc =
+    isLocal || isCapacitorNative()
+      ? imageUrl
+      : `/api/music/cover?url=${encodeURIComponent(imageUrl)}`;
 
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {

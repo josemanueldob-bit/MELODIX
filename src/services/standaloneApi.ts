@@ -1,0 +1,1333 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Colaboradores de MeloDix
+ */
+
+import { LATIN_COUNTRY_GROUPS, LATIN_GENRES_20 } from '../../scripts/latinArtistsList.mjs';
+import { normalizeMusicGenre } from '../utils/genre';
+import { isExactTrackMatch, normalizeMatchText, parseDurationText } from '../utils/streamMatching';
+
+interface CapacitorGlobal {
+  isNativePlatform?: () => boolean;
+  Plugins?: {
+    CapacitorHttp?: {
+      request: (opts: {
+        url: string;
+        method?: string;
+        headers?: Record<string, string>;
+        data?: unknown;
+        connectTimeout?: number;
+        readTimeout?: number;
+      }) => Promise<{ data: unknown; status: number }>;
+    };
+  };
+}
+
+interface ApiTrack {
+  id: string;
+  canonicalId?: string;
+  trackNumber?: number;
+  title: string;
+  artist: string;
+  collaborators?: string[];
+  artistBrowseId?: string;
+  album: string;
+  genre: string;
+  durationSec: number;
+  year: number;
+  releaseDate?: string;
+  originallySingle?: boolean;
+  singleReleaseDate?: string;
+  singleTitle?: string;
+  coverUrl?: string;
+  sourceType: 'stream';
+  streamUrl?: string;
+  ytVideoId?: string;
+  streamProvider: 'YouTube Music' | 'JioSaavn' | 'Audius';
+  isPreview: false;
+  formatLabel: string;
+  sampleRateLabel: string;
+}
+
+interface ApiArtistSummary {
+  browseId: string;
+  name: string;
+  subtitle: string;
+  avatarUrl?: string;
+}
+
+interface ApiArtistAlbum {
+  browseId: string;
+  title: string;
+  year: string;
+  releaseDate?: string;
+  typeLabel: string;
+  trackCount?: number;
+  isStandaloneSingle?: boolean;
+  coverUrl?: string;
+}
+
+interface CatalogTrackRecord {
+  id: string;
+  canonicalId: string;
+  trackNumber: number;
+  title: string;
+  artist: string;
+  collaborators: string[];
+  album: string;
+  releaseId: string;
+  releaseType: 'Álbum' | 'EP' | 'Single';
+  releaseDate: string;
+  year: number;
+  durationSec: number;
+  genre: string;
+  coverUrl?: string;
+  originallySingle?: boolean;
+  singleReleaseDate?: string;
+  singleTitle?: string;
+}
+
+interface CatalogReleaseRecord {
+  id: string;
+  title: string;
+  releaseType: 'Álbum' | 'EP' | 'Single';
+  releaseDate: string;
+  year: number;
+  genre: string;
+  coverUrl?: string;
+  trackCount: number;
+  isStandaloneSingle?: boolean;
+  tracks: CatalogTrackRecord[];
+}
+
+interface SpanishArtistRecord {
+  slug: string;
+  name: string;
+  category: 'Urbano y Rap' | 'Pop' | 'Rock' | 'Flamenco';
+  featured: boolean;
+  avatarUrl: string;
+  releaseCount: number;
+  uniqueTrackCount: number;
+  releases: CatalogReleaseRecord[];
+}
+
+interface LatinArtistRecord {
+  slug: string;
+  name: string;
+  country: string;
+  regionGroup: string;
+  primaryGenre: string;
+  genres: string[];
+  featured: boolean;
+  avatarUrl: string;
+  hydrated: boolean;
+  releaseCount: number;
+  uniqueTrackCount: number;
+  releases: CatalogReleaseRecord[];
+}
+
+const USER_AGENT =
+  'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+export function isCapacitorNative(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor;
+  return Boolean(cap?.isNativePlatform?.());
+}
+
+function getOriginalFetch(): typeof window.fetch {
+  const win = window as unknown as { __melodixOrigFetch?: typeof window.fetch };
+  return win.__melodixOrigFetch ?? window.fetch.bind(window);
+}
+
+async function httpJson<T>(
+  url: string,
+  options?: { method?: string; headers?: Record<string, string>; body?: unknown; timeoutMs?: number },
+): Promise<T> {
+  const cap = (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor;
+  const capHttp = cap?.Plugins?.CapacitorHttp;
+  const method = options?.method ?? 'GET';
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'User-Agent': USER_AGENT,
+    ...(options?.headers ?? {}),
+  };
+  const timeoutMs = options?.timeoutMs ?? 6500;
+
+  if (capHttp?.request) {
+    const res = await capHttp.request({
+      url,
+      method,
+      headers,
+      data: options?.body,
+      connectTimeout: timeoutMs,
+      readTimeout: timeoutMs,
+    });
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    if (typeof res.data === 'string') {
+      return JSON.parse(res.data) as T;
+    }
+    return res.data as T;
+  }
+
+  const orig = getOriginalFetch();
+  const res = await orig(url, {
+    method,
+    headers,
+    body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as T;
+}
+
+function normText(input: string): string {
+  return String(input || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normAlbumKey(title: string): string {
+  return String(title || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s*-\s*(single|ep)$/i, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function upgradeYtThumb(url: string | undefined, size = 'w544-h544'): string | undefined {
+  if (!url) return undefined;
+  return url.replace(/w\d+-h\d+/, size);
+}
+
+let spanishCatalogPromise: Promise<{
+  generatedAt: string;
+  artistCount: number;
+  totalReleases: number;
+  totalUniqueTracks: number;
+  artists: SpanishArtistRecord[];
+} | null> | null = null;
+
+let latinCatalogPromise: Promise<{
+  generatedAt: string;
+  artists: LatinArtistRecord[];
+} | null> | null = null;
+
+async function loadSpanishCatalog() {
+  if (!spanishCatalogPromise) {
+    spanishCatalogPromise = getOriginalFetch()('/catalog-data/spanish-catalog.json')
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+  }
+  return spanishCatalogPromise;
+}
+
+async function loadLatinCatalog() {
+  if (!latinCatalogPromise) {
+    latinCatalogPromise = getOriginalFetch()('/catalog-data/latin-catalog.json')
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+  }
+  return latinCatalogPromise;
+}
+
+function mapCatalogTrack(
+  tr: CatalogTrackRecord,
+  artist: SpanishArtistRecord | LatinArtistRecord,
+  isLatin: boolean,
+): ApiTrack {
+  const fallbackGenre = 'primaryGenre' in artist ? artist.primaryGenre : artist.category;
+  return {
+    id: tr.id,
+    canonicalId: tr.canonicalId,
+    trackNumber: tr.trackNumber,
+    title: tr.title,
+    artist: tr.artist,
+    collaborators: tr.collaborators ?? [],
+    artistBrowseId: isLatin ? `lat-cat-${artist.slug}` : `es-cat-${artist.slug}`,
+    album: tr.album,
+    genre: tr.genre || fallbackGenre,
+    durationSec: tr.durationSec > 0 ? tr.durationSec : 180,
+    year: tr.year,
+    releaseDate: tr.releaseDate,
+    originallySingle: tr.originallySingle,
+    singleReleaseDate: tr.singleReleaseDate,
+    singleTitle: tr.singleTitle,
+    coverUrl: tr.coverUrl || artist.avatarUrl,
+    sourceType: 'stream',
+    streamProvider: 'YouTube Music',
+    isPreview: false,
+    formatLabel: 'Audio HD · Completa',
+    sampleRateLabel: isLatin
+      ? `${'country' in artist ? artist.country : 'Latam'} · Completa`
+      : 'Catálogo ES · Completa',
+  };
+}
+
+function dedupeTracks(lists: ApiTrack[][]): ApiTrack[] {
+  const seenKeys = new Set<string>();
+  const seenIds = new Set<string>();
+  const out: ApiTrack[] = [];
+  for (const list of lists) {
+    for (const track of list) {
+      if (seenIds.has(track.id)) continue;
+      const key = `${normalizeMatchText(track.title)}::${normalizeMatchText(track.artist)}`;
+      if (!seenKeys.has(key) && track.durationSec >= 35 && track.durationSec <= 1200) {
+        seenIds.add(track.id);
+        seenKeys.add(key);
+        out.push(track);
+      }
+    }
+  }
+  return out;
+}
+
+const YTM_SEARCH_PARAMS: Record<'songs' | 'videos' | 'all', string | undefined> = {
+  songs: 'EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D',
+  videos: 'EgWKAQIQAWoKEAMQBBAJEAoQBQ%3D%3D',
+  all: undefined,
+};
+
+async function searchYouTubeMusic(
+  query: string,
+  limit = 22,
+  mode: 'songs' | 'videos' | 'all' = 'songs',
+): Promise<ApiTrack[]> {
+  const paramsToken = YTM_SEARCH_PARAMS[mode];
+  const payload = await httpJson<{
+    contents?: {
+      tabbedSearchResultsRenderer?: {
+        tabs?: Array<{
+          tabRenderer?: {
+            content?: {
+              sectionListRenderer?: {
+                contents?: Array<{
+                  musicCardShelfRenderer?: {
+                    title?: { runs?: Array<{ text?: string; navigationEndpoint?: { watchEndpoint?: { videoId?: string } } }> };
+                    subtitle?: { runs?: Array<{ text?: string }> };
+                    thumbnail?: { musicThumbnailRenderer?: { thumbnail?: { thumbnails?: Array<{ url?: string }> } } };
+                  };
+                  musicShelfRenderer?: {
+                    contents?: Array<{
+                      musicResponsiveListItemRenderer?: {
+                        playlistItemData?: { videoId?: string };
+                        thumbnail?: { musicThumbnailRenderer?: { thumbnail?: { thumbnails?: Array<{ url?: string }> } } };
+                        flexColumns?: Array<{
+                          musicResponsiveListItemFlexColumnRenderer?: {
+                            text?: {
+                              runs?: Array<{
+                                text?: string;
+                                navigationEndpoint?: { browseEndpoint?: { browseId?: string } };
+                              }>;
+                            };
+                          };
+                        }>;
+                      };
+                    }>;
+                  };
+                }>;
+              };
+            };
+          };
+        }>;
+      };
+    };
+  }>('https://music.youtube.com/youtubei/v1/search?prettyPrint=false', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: {
+      context: {
+        client: {
+          clientName: 'WEB_REMIX',
+          clientVersion: '1.20250101.01.00',
+          hl: 'es',
+          gl: 'ES',
+        },
+      },
+      query,
+      ...(paramsToken ? { params: paramsToken } : {}),
+    },
+  });
+
+  const shelves =
+    payload.contents?.tabbedSearchResultsRenderer?.tabs?.[0]?.tabRenderer?.content
+      ?.sectionListRenderer?.contents ?? [];
+  const tracks: ApiTrack[] = [];
+  const seenIds = new Set<string>();
+  const currentYear = new Date().getFullYear();
+
+  for (const shelf of shelves) {
+    const card = shelf.musicCardShelfRenderer;
+    const cardVid = card?.title?.runs?.[0]?.navigationEndpoint?.watchEndpoint?.videoId;
+    if (card && cardVid && !seenIds.has(cardVid)) {
+      const cardTitle = (card.title?.runs ?? []).map((r) => r.text ?? '').join('').trim();
+      const cardSub = (card.subtitle?.runs ?? []).map((r) => r.text ?? '').join('').trim();
+      const cardParts = cardSub.split('•').map((s) => s.trim()).filter(Boolean);
+      const dur = parseDurationText(cardParts[cardParts.length - 1]);
+      if (cardTitle && (dur === 0 || (dur >= 35 && dur <= 1200))) {
+        const thumbs = card.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ?? [];
+        const cleanArtist =
+          cardParts.find((p) => !/^(canci[oó]n|v[ií]deo|song|video|\d+:\d+)/i.test(p)) || 'Artista';
+        seenIds.add(cardVid);
+        tracks.push({
+          id: `yt-${cardVid}`,
+          title: cardTitle,
+          artist: cleanArtist,
+          album: cardTitle,
+          genre: normalizeMusicGenre(undefined, { title: cardTitle, artist: cleanArtist }),
+          durationSec: dur > 0 ? dur : 200,
+          year: currentYear,
+          coverUrl: upgradeYtThumb(thumbs[thumbs.length - 1]?.url),
+          sourceType: 'stream',
+          ytVideoId: cardVid,
+          streamProvider: 'YouTube Music',
+          isPreview: false,
+          formatLabel: 'Audio HD · Completa',
+          sampleRateLabel: 'Streaming · Completa',
+        });
+      }
+    }
+
+    for (const row of shelf.musicShelfRenderer?.contents ?? []) {
+      const m = row.musicResponsiveListItemRenderer;
+      const vid = m?.playlistItemData?.videoId;
+      if (!vid || seenIds.has(vid)) continue;
+      const title =
+        m?.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs
+          ?.map((r) => r.text ?? '')
+          .join('')
+          .trim() || '';
+      if (!title) continue;
+      const subRuns = m?.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs ?? [];
+      const subParts = subRuns
+        .map((r) => r.text ?? '')
+        .join('')
+        .trim()
+        .split('•')
+        .map((s) => s.trim())
+        .filter((p) => p && !/^(canci[oó]n|v[ií]deo|song|video)$/i.test(p));
+      const parsedDur = parseDurationText(subParts[subParts.length - 1] ?? '');
+      if (parsedDur > 0 && (parsedDur < 35 || parsedDur > 1200)) continue;
+      const artist = subParts[0] || 'Artista';
+      const artistBrowseId = subRuns.find(
+        (r) => r.navigationEndpoint?.browseEndpoint?.browseId?.startsWith('UC'),
+      )?.navigationEndpoint?.browseEndpoint?.browseId;
+      const albumCandidate = subParts.length >= 3 ? subParts[1] : undefined;
+      const album =
+        albumCandidate && !/^\d[\d\s,.]*([km]\s*)?(reproducciones|views)/i.test(albumCandidate)
+          ? albumCandidate
+          : title;
+      const thumbs = m?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ?? [];
+      seenIds.add(vid);
+      tracks.push({
+        id: `yt-${vid}`,
+        title,
+        artist,
+        artistBrowseId,
+        album,
+        genre: normalizeMusicGenre(undefined, { title, artist, album }),
+        durationSec: parsedDur > 0 ? parsedDur : 210,
+        year: currentYear,
+        coverUrl: upgradeYtThumb(thumbs[thumbs.length - 1]?.url),
+        sourceType: 'stream',
+        ytVideoId: vid,
+        streamProvider: 'YouTube Music',
+        isPreview: false,
+        formatLabel: mode === 'videos' ? 'Video HD · Completa' : 'Audio HD · Completa',
+        sampleRateLabel: 'Streaming · Completa',
+      });
+      if (tracks.length >= limit) return tracks;
+    }
+  }
+  return tracks;
+}
+
+async function fetchYouTubeMusicHome(): Promise<ApiTrack[]> {
+  try {
+    const payload = await httpJson<{
+      contents?: {
+        singleColumnBrowseResultsRenderer?: {
+          tabs?: Array<{
+            tabRenderer?: {
+              content?: {
+                sectionListRenderer?: {
+                  contents?: Array<{
+                    musicCarouselShelfRenderer?: {
+                      contents?: Array<{
+                        musicResponsiveListItemRenderer?: {
+                          playlistItemData?: { videoId?: string };
+                          thumbnail?: { musicThumbnailRenderer?: { thumbnail?: { thumbnails?: Array<{ url?: string }> } } };
+                          flexColumns?: Array<{ musicResponsiveListItemFlexColumnRenderer?: { text?: { runs?: Array<{ text?: string }> } } }>;
+                        };
+                        musicTwoRowItemRenderer?: {
+                          navigationEndpoint?: { watchEndpoint?: { videoId?: string } };
+                          title?: { runs?: Array<{ text?: string }> };
+                          subtitle?: { runs?: Array<{ text?: string }> };
+                          thumbnailRenderer?: { musicThumbnailRenderer?: { thumbnail?: { thumbnails?: Array<{ url?: string }> } } };
+                        };
+                      }>;
+                    };
+                  }>;
+                };
+              };
+            };
+          }>;
+        };
+      };
+    }>('https://music.youtube.com/youtubei/v1/browse?prettyPrint=false', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: {
+        context: {
+          client: {
+            clientName: 'WEB_REMIX',
+            clientVersion: '1.20250101.01.00',
+            hl: 'es',
+            gl: 'ES',
+          },
+        },
+        browseId: 'FEmusic_home',
+      },
+    });
+
+    const sections =
+      payload.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content
+        ?.sectionListRenderer?.contents ?? [];
+    const collected: ApiTrack[] = [];
+    const seen = new Set<string>();
+    const currentYear = new Date().getFullYear();
+
+    for (const sec of sections) {
+      for (const item of sec.musicCarouselShelfRenderer?.contents ?? []) {
+        const list = item.musicResponsiveListItemRenderer;
+        const twoRow = item.musicTwoRowItemRenderer;
+        const vid = list?.playlistItemData?.videoId || twoRow?.navigationEndpoint?.watchEndpoint?.videoId;
+        if (!vid || seen.has(vid)) continue;
+        const title = (
+          list?.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs ??
+          twoRow?.title?.runs ??
+          []
+        )
+          .map((r) => r.text ?? '')
+          .join('')
+          .trim();
+        if (!title) continue;
+        const sub = (
+          list?.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs ??
+          twoRow?.subtitle?.runs ??
+          []
+        )
+          .map((r) => r.text ?? '')
+          .join('')
+          .trim();
+        const artist = sub.split('•')[0]?.trim() || 'Varios artistas';
+        const thumbs =
+          (list?.thumbnail?.musicThumbnailRenderer ?? twoRow?.thumbnailRenderer?.musicThumbnailRenderer)
+            ?.thumbnail?.thumbnails ?? [];
+        seen.add(vid);
+        collected.push({
+          id: `yt-${vid}`,
+          title,
+          artist,
+          album: 'Mixes de canciones',
+          genre: normalizeMusicGenre(undefined, { title, artist }),
+          durationSec: 214,
+          year: currentYear,
+          coverUrl: upgradeYtThumb(thumbs[thumbs.length - 1]?.url),
+          sourceType: 'stream',
+          ytVideoId: vid,
+          streamProvider: 'YouTube Music',
+          isPreview: false,
+          formatLabel: 'Audio HD · Completa',
+          sampleRateLabel: 'Streaming · Completa',
+        });
+      }
+    }
+    return collected;
+  } catch {
+    return [];
+  }
+}
+
+async function searchSaavn(query: string, timeoutMs = 4500): Promise<ApiTrack[]> {
+  try {
+    const params = new URLSearchParams({ query });
+    const payload = await httpJson<{
+      data?: {
+        results?: Array<{
+          id?: string;
+          name?: string;
+          duration?: string | number;
+          year?: string;
+          primaryArtists?: string;
+          album?: { name?: string };
+          image?: { quality?: string; link?: string }[];
+          downloadUrl?: { quality?: string; link?: string }[];
+        }>;
+      };
+    }>(`https://jiosaavn-api-privatecvc2.vercel.app/search/songs?${params.toString()}`, { timeoutMs });
+
+    return (payload.data?.results ?? [])
+      .map((item): ApiTrack | null => {
+        if (!item?.id || !item.name) return null;
+        const durationSec = Number(item.duration) || 0;
+        if (durationSec < 60) return null;
+        const downloads = item.downloadUrl ?? [];
+        const bestAudio =
+          downloads.find((d) => d.quality === '320kbps')?.link ||
+          downloads.find((d) => d.quality === '160kbps')?.link ||
+          downloads[downloads.length - 1]?.link;
+        if (!bestAudio) return null;
+        const images = item.image ?? [];
+        const coverUrl =
+          images.find((i) => i.quality === '500x500')?.link || images[images.length - 1]?.link;
+        const year = item.year && /^\d{4}$/.test(item.year) ? Number(item.year) : new Date().getFullYear();
+        const title = item.name.trim();
+        const artist = (item.primaryArtists || 'Artista').trim();
+        const album = (item.album?.name || 'Catálogo').trim();
+        return {
+          id: `sv-${item.id}`,
+          title,
+          artist,
+          album,
+          genre: normalizeMusicGenre(undefined, { title, artist, album }),
+          durationSec,
+          year,
+          coverUrl,
+          sourceType: 'stream',
+          streamUrl: bestAudio,
+          streamProvider: 'JioSaavn',
+          isPreview: false,
+          formatLabel: 'AAC 320 · Completa',
+          sampleRateLabel: 'Audio HD · Completa',
+        };
+      })
+      .filter((t): t is ApiTrack => Boolean(t));
+  } catch {
+    return [];
+  }
+}
+
+async function fetchAudiusList(endpoint: string): Promise<ApiTrack[]> {
+  try {
+    const payload = await httpJson<{
+      data?: Array<{
+        id?: string;
+        title?: string;
+        duration?: number;
+        genre?: string;
+        release_date?: string;
+        user?: { name?: string };
+        artwork?: { '150x150'?: string; '480x480'?: string };
+      }>;
+    }>(endpoint);
+    return (payload.data ?? [])
+      .map((item): ApiTrack | null => {
+        if (!item?.id || !item.title) return null;
+        const dur = typeof item.duration === 'number' ? Math.round(item.duration) : 180;
+        if (dur < 60) return null;
+        const yearMatch = item.release_date?.slice(0, 4);
+        const year = yearMatch && /^\d{4}$/.test(yearMatch) ? Number(yearMatch) : new Date().getFullYear();
+        const title = item.title.trim();
+        const artist = item.user?.name?.trim() || 'Artista Audius';
+        return {
+          id: `aud-${item.id}`,
+          title,
+          artist,
+          album: 'Audius Streaming',
+          genre: item.genre?.trim() || normalizeMusicGenre(undefined, { title, artist }),
+          durationSec: dur,
+          year,
+          coverUrl: item.artwork?.['480x480'] || item.artwork?.['150x150'],
+          sourceType: 'stream',
+          streamUrl: `https://api.audius.co/v1/tracks/${encodeURIComponent(item.id)}/stream?app_name=MeloDix`,
+          streamProvider: 'Audius',
+          isPreview: false,
+          formatLabel: 'MP3 · Completa',
+          sampleRateLabel: 'Audius · Completa',
+        };
+      })
+      .filter((t): t is ApiTrack => Boolean(t));
+  } catch {
+    return [];
+  }
+}
+
+async function enrichDirect(tracks: ApiTrack[], maxCount = 6): Promise<ApiTrack[]> {
+  const head = tracks.slice(0, maxCount);
+  const tail = tracks.slice(maxCount);
+  const enriched = await Promise.all(
+    head.map(async (track) => {
+      if (track.streamUrl) return track;
+      const cands = await searchSaavn(`${track.title} ${track.artist}`, 2500);
+      const match = cands.find((c) =>
+        isExactTrackMatch({
+          targetTitle: track.title,
+          targetArtist: track.artist,
+          candidateTitle: c.title,
+          candidateArtist: c.artist,
+          candidateDurationSec: c.durationSec,
+        }),
+      );
+      if (match?.streamUrl) {
+        return {
+          ...track,
+          streamUrl: match.streamUrl,
+          durationSec: match.durationSec > 60 ? match.durationSec : track.durationSec,
+          formatLabel: 'AAC 320 · Completa',
+          sampleRateLabel: 'Streaming HD · Completa',
+        };
+      }
+      return track;
+    }),
+  );
+  return [...enriched, ...tail];
+}
+
+function jsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response> {
+  const pathname = url.pathname;
+
+  if (pathname === '/api/music/explore') {
+    const genre = url.searchParams.get('genre') ?? undefined;
+    const audParams = new URLSearchParams({ limit: '16', app_name: 'MeloDix' });
+    if (genre && genre !== 'Todos') audParams.set('genre', genre);
+
+    const [homeRes, urbanRes, popRes, audRes] = await Promise.allSettled([
+      fetchYouTubeMusicHome(),
+      searchYouTubeMusic('éxitos urbanos 2026', 16, 'songs'),
+      searchYouTubeMusic('top hits pop electrónica 2026', 16, 'songs'),
+      fetchAudiusList(`https://api.audius.co/v1/tracks/trending?${audParams.toString()}`),
+    ]);
+
+    const home = homeRes.status === 'fulfilled' ? homeRes.value : [];
+    const urban = urbanRes.status === 'fulfilled' ? urbanRes.value : [];
+    const pop = popRes.status === 'fulfilled' ? popRes.value : [];
+    const audius = audRes.status === 'fulfilled' ? audRes.value : [];
+    const charts = await enrichDirect(dedupeTracks([urban, pop, home]), 8);
+    const mixes = await enrichDirect(dedupeTracks([home, urban, pop]).slice(0, 9), 6);
+
+    return jsonResponse({
+      featured: charts[0] ?? audius[0] ?? null,
+      moreForYou: charts.slice(1, 4),
+      mixes,
+      forgottenFavorites: dedupeTracks([pop.slice(3), urban.slice(4), audius]).slice(0, 8),
+      charts,
+      audius,
+      partialError: charts.length === 0 && audius.length === 0,
+    });
+  }
+
+  if (pathname === '/api/catalog/spanish/artists') {
+    const cat = await loadSpanishCatalog();
+    if (!cat) {
+      return jsonResponse({ generatedAt: '', artistCount: 0, totalReleases: 0, totalUniqueTracks: 0, artists: [] });
+    }
+    const category = url.searchParams.get('category')?.trim();
+    const q = normText(url.searchParams.get('q') ?? '');
+    const artists = cat.artists
+      .filter((a) => {
+        if (a.slug === 'morad' || normText(a.name) === 'morad') return false;
+        if (category && category !== 'Todas' && category !== 'Todos') {
+          if (category === 'Destacados' && !a.featured) return false;
+          if (category !== 'Destacados' && a.category !== category) return false;
+        }
+        if (q) return normText(a.name).includes(q) || a.slug.includes(q);
+        return true;
+      })
+      .map((a) => {
+        let albumCount = 0;
+        let epCount = 0;
+        let singleCount = 0;
+        let latestYear = 0;
+        for (const r of a.releases) {
+          if (r.releaseType === 'Álbum') albumCount += 1;
+          else if (r.releaseType === 'EP') epCount += 1;
+          else singleCount += 1;
+          if (r.year > latestYear) latestYear = r.year;
+        }
+        return {
+          slug: a.slug,
+          name: a.name,
+          category: a.category,
+          featured: a.featured,
+          avatarUrl: a.avatarUrl,
+          releaseCount: a.releaseCount,
+          albumCount,
+          epCount,
+          singleCount,
+          uniqueTrackCount: a.uniqueTrackCount,
+          latestYear,
+        };
+      });
+
+    return jsonResponse({
+      generatedAt: cat.generatedAt,
+      artistCount: cat.artistCount,
+      totalReleases: cat.totalReleases,
+      totalUniqueTracks: cat.totalUniqueTracks,
+      artists,
+    });
+  }
+
+  if (pathname === '/api/catalog/latin/artists') {
+    const cat = await loadLatinCatalog();
+    if (!cat) {
+      return jsonResponse({
+        generatedAt: '',
+        artistCount: 0,
+        hydratedCount: 0,
+        totalReleases: 0,
+        totalUniqueTracks: 0,
+        countries: LATIN_COUNTRY_GROUPS,
+        genres: LATIN_GENRES_20,
+        artists: [],
+      });
+    }
+    const country = url.searchParams.get('country')?.trim();
+    const genre = url.searchParams.get('genre')?.trim();
+    const q = normText(url.searchParams.get('q') ?? '');
+
+    const artists = cat.artists
+      .filter((a) => {
+        if (country && country !== 'Todos' && country !== 'Todas') {
+          if (country === 'Destacados' && !a.featured) return false;
+          if (country !== 'Destacados' && a.country !== country) return false;
+        }
+        if (genre && genre !== 'Todos' && genre !== 'Todas') {
+          if (a.primaryGenre !== genre && !a.genres.includes(genre)) return false;
+        }
+        if (q) {
+          return normText(a.name).includes(q) || a.slug.includes(q) || normText(a.country).includes(q);
+        }
+        return true;
+      })
+      .map((a) => {
+        let albumCount = 0;
+        let epCount = 0;
+        let singleCount = 0;
+        let latestYear = 0;
+        for (const r of a.releases) {
+          if (r.releaseType === 'Álbum') albumCount += 1;
+          else if (r.releaseType === 'EP') epCount += 1;
+          else singleCount += 1;
+          if (r.year > latestYear) latestYear = r.year;
+        }
+        return {
+          slug: a.slug,
+          name: a.name,
+          country: a.country,
+          regionGroup: a.regionGroup,
+          primaryGenre: a.primaryGenre,
+          genres: a.genres,
+          featured: a.featured,
+          avatarUrl: a.avatarUrl,
+          hydrated: a.hydrated,
+          releaseCount: a.releaseCount,
+          albumCount,
+          epCount,
+          singleCount,
+          uniqueTrackCount: a.uniqueTrackCount,
+          latestYear,
+        };
+      });
+
+    return jsonResponse({
+      generatedAt: cat.generatedAt,
+      artistCount: cat.artists.length,
+      hydratedCount: cat.artists.filter((a) => a.hydrated).length,
+      totalReleases: cat.artists.reduce((s, a) => s + a.releaseCount, 0),
+      totalUniqueTracks: cat.artists.reduce((s, a) => s + a.uniqueTrackCount, 0),
+      countries: LATIN_COUNTRY_GROUPS,
+      genres: LATIN_GENRES_20,
+      artists,
+    });
+  }
+
+  if (pathname === '/api/catalog/latin/collaborations') {
+    const cat = await loadLatinCatalog();
+    if (!cat) return jsonResponse({ items: [] });
+    const country = url.searchParams.get('country')?.trim();
+    const genre = url.searchParams.get('genre')?.trim();
+    const q = normText(url.searchParams.get('q') ?? '');
+    const kind = url.searchParams.get('kind') ?? 'all';
+    const limit = Number(url.searchParams.get('limit')) || 60;
+
+    const items: Array<{
+      track: ApiTrack;
+      primaryArtist: string;
+      primaryArtistSlug: string;
+      country: string;
+      releaseType: 'Álbum' | 'EP' | 'Single';
+    }> = [];
+    const seen = new Set<string>();
+
+    for (const a of cat.artists) {
+      if (country && country !== 'Todos' && country !== 'Destacados' && a.country !== country) continue;
+      if (genre && genre !== 'Todos' && a.primaryGenre !== genre && !a.genres.includes(genre)) continue;
+      for (const rel of a.releases) {
+        for (const tr of rel.tracks) {
+          if (seen.has(tr.canonicalId)) continue;
+          const isCollab = tr.collaborators.length > 0;
+          const isSession = /bzrp|music sessions|gallery session|tiny desk/i.test(tr.title);
+          const isSingle = rel.releaseType === 'Single' || Boolean(tr.originallySingle);
+          if (kind === 'collabs' && !isCollab) continue;
+          if (kind === 'singles' && !isSingle) continue;
+          if (kind === 'sessions' && !isSession) continue;
+          if (q) {
+            const hay = normText(`${tr.title} ${tr.artist} ${tr.collaborators.join(' ')} ${rel.title}`);
+            if (!hay.includes(q)) continue;
+          }
+          seen.add(tr.canonicalId);
+          items.push({
+            track: mapCatalogTrack(tr, a, true),
+            primaryArtist: a.name,
+            primaryArtistSlug: a.slug,
+            country: a.country,
+            releaseType: rel.releaseType,
+          });
+          if (items.length >= limit) {
+            return jsonResponse({ items });
+          }
+        }
+      }
+    }
+    return jsonResponse({ items });
+  }
+
+  if (pathname === '/api/catalog/spanish/sync' || pathname === '/api/catalog/latin/sync') {
+    const artist = url.searchParams.get('artist')?.trim() ?? '';
+    return jsonResponse({ slug: normText(artist), name: artist, addedReleases: 0 });
+  }
+
+  if (pathname === '/api/music/resolve') {
+    const title = url.searchParams.get('title')?.trim() ?? '';
+    const artist = url.searchParams.get('artist')?.trim() ?? '';
+    const collab = url.searchParams.get('collab')?.trim() ?? '';
+    if (!title || !artist) return jsonResponse({ error: 'Faltan title o artist' }, 400);
+    const queryText = collab ? `${artist} ${title} ${collab.split(',')[0]}` : `${artist} ${title}`;
+    const ytSongs = await searchYouTubeMusic(queryText, 8, 'songs').catch(() => []);
+    const exact =
+      ytSongs.find((c) =>
+        isExactTrackMatch({
+          targetTitle: title,
+          targetArtist: artist,
+          candidateTitle: c.title,
+          candidateArtist: c.artist,
+          candidateDurationSec: c.durationSec,
+        }),
+      ) ?? ytSongs[0];
+    if (!exact) return jsonResponse({ error: 'No encontrado' }, 404);
+    const [enriched] = await enrichDirect([exact], 1);
+    return jsonResponse({
+      ytVideoId: enriched.ytVideoId,
+      streamUrl: enriched.streamUrl,
+      durationSec: enriched.durationSec,
+      formatLabel: enriched.formatLabel,
+      sampleRateLabel: enriched.sampleRateLabel,
+    });
+  }
+
+  if (pathname === '/api/music/search') {
+    const rawQ = url.searchParams.get('q')?.trim() ?? '';
+    const source = url.searchParams.get('source') ?? 'all';
+    if (!rawQ) return jsonResponse({ tracks: [], artist: null }, 400);
+
+    const normQ = normText(rawQ);
+    const wantYt = source === 'all' || source === 'ytmusic';
+    const wantAudius = source === 'all' || source === 'audius';
+
+    const [esCat, latCat, ytRes, svRes, audRes] = await Promise.all([
+      source !== 'audius' ? loadSpanishCatalog() : Promise.resolve(null),
+      source !== 'audius' ? loadLatinCatalog() : Promise.resolve(null),
+      wantYt ? searchYouTubeMusic(rawQ, 20, 'songs').catch(() => []) : Promise.resolve([]),
+      wantYt ? searchSaavn(rawQ).catch(() => []) : Promise.resolve([]),
+      wantAudius
+        ? fetchAudiusList(`https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(rawQ)}&limit=10&app_name=MeloDix`)
+        : Promise.resolve([]),
+    ]);
+
+    const catalogTracks: ApiTrack[] = [];
+    let artistCard: ApiArtistSummary | null = null;
+
+    if (esCat) {
+      const matched = esCat.artists.find(
+        (a) => a.slug !== 'morad' && (normText(a.name).includes(normQ) || normQ.includes(normText(a.name))),
+      );
+      if (matched) {
+        artistCard = {
+          browseId: `es-cat-${matched.slug}`,
+          name: matched.name,
+          subtitle: `${matched.category} · ${matched.releaseCount} lanzamientos`,
+          avatarUrl: matched.avatarUrl,
+        };
+      }
+      for (const a of esCat.artists) {
+        if (a.slug === 'morad') continue;
+        const aMatch = normText(a.name).includes(normQ);
+        for (const r of a.releases) {
+          for (const tr of r.tracks) {
+            if (aMatch || normText(tr.title).includes(normQ) || normText(tr.album).includes(normQ)) {
+              catalogTracks.push(mapCatalogTrack(tr, a, false));
+              if (catalogTracks.length >= 16) break;
+            }
+          }
+          if (catalogTracks.length >= 16) break;
+        }
+        if (catalogTracks.length >= 16) break;
+      }
+    }
+
+    if (latCat) {
+      const matched = latCat.artists.find(
+        (a) => normText(a.name).includes(normQ) || normQ.includes(normText(a.name)),
+      );
+      if (matched && !artistCard) {
+        artistCard = {
+          browseId: `lat-cat-${matched.slug}`,
+          name: matched.name,
+          subtitle: `${matched.country} · ${matched.primaryGenre}`,
+          avatarUrl: matched.avatarUrl,
+        };
+      }
+      for (const a of latCat.artists) {
+        const aMatch = normText(a.name).includes(normQ);
+        for (const r of a.releases) {
+          for (const tr of r.tracks) {
+            if (aMatch || normText(tr.title).includes(normQ) || normText(tr.album).includes(normQ)) {
+              catalogTracks.push(mapCatalogTrack(tr, a, true));
+              if (catalogTracks.length >= 30) break;
+            }
+          }
+          if (catalogTracks.length >= 30) break;
+        }
+        if (catalogTracks.length >= 30) break;
+      }
+    }
+
+    const mergedYt = ytRes.map((yt) => {
+      const match = svRes.find((sv) =>
+        isExactTrackMatch({
+          targetTitle: yt.title,
+          targetArtist: yt.artist,
+          candidateTitle: sv.title,
+          candidateArtist: sv.artist,
+          candidateDurationSec: sv.durationSec,
+        }),
+      );
+      return match?.streamUrl
+        ? { ...yt, streamUrl: match.streamUrl, durationSec: match.durationSec, formatLabel: 'AAC 320 · Completa' }
+        : yt;
+    });
+
+    const combined =
+      source === 'audius'
+        ? dedupeTracks([audRes])
+        : source === 'ytmusic'
+          ? dedupeTracks([mergedYt, svRes, catalogTracks])
+          : dedupeTracks([mergedYt, catalogTracks, audRes, svRes]);
+
+    return jsonResponse({ artist: artistCard, tracks: combined });
+  }
+
+  if (pathname === '/api/music/artist') {
+    const id = url.searchParams.get('id')?.trim() ?? '';
+    const name = url.searchParams.get('name')?.trim() ?? '';
+    const [esCat, latCat] = await Promise.all([loadSpanishCatalog(), loadLatinCatalog()]);
+
+    const esArtist = esCat?.artists.find(
+      (a) => id === `es-cat-${a.slug}` || a.slug === id || normText(a.name) === normText(name),
+    );
+    if (esArtist) {
+      const albums: ApiArtistAlbum[] = [];
+      const singles: ApiArtistAlbum[] = [];
+      const sample: ApiTrack[] = [];
+      for (const rel of esArtist.releases) {
+        const mapped: ApiArtistAlbum = {
+          browseId: rel.id,
+          title: rel.title,
+          year: String(rel.year),
+          releaseDate: rel.releaseDate,
+          typeLabel: rel.releaseType,
+          trackCount: rel.trackCount,
+          isStandaloneSingle: rel.isStandaloneSingle,
+          coverUrl: rel.coverUrl || esArtist.avatarUrl,
+        };
+        if (rel.releaseType === 'Álbum') albums.push(mapped);
+        else singles.push(mapped);
+        if (sample.length < 24) {
+          for (const tr of rel.tracks.slice(0, rel.releaseType === 'Álbum' ? 3 : 1)) {
+            sample.push(mapCatalogTrack(tr, esArtist, false));
+          }
+        }
+      }
+      const ytSongs = await searchYouTubeMusic(esArtist.name, 12, 'songs').catch(() => []);
+      return jsonResponse({
+        browseId: `es-cat-${esArtist.slug}`,
+        name: esArtist.name,
+        category: esArtist.category,
+        country: 'España',
+        isSpanishCatalog: true,
+        slug: esArtist.slug,
+        releaseCount: esArtist.releaseCount,
+        uniqueTrackCount: esArtist.uniqueTrackCount,
+        description: `Catálogo musical español · ${esArtist.category} · ${esArtist.releaseCount} lanzamientos`,
+        avatarUrl: esArtist.avatarUrl,
+        bannerUrl: albums[0]?.coverUrl || esArtist.avatarUrl,
+        topTracks: dedupeTracks([ytSongs, sample]).slice(0, 24),
+        albums,
+        singles,
+        collaborationTracks: [],
+        relatedArtists: [],
+      });
+    }
+
+    const latArtist = latCat?.artists.find(
+      (a) => id === `lat-cat-${a.slug}` || a.slug === id || normText(a.name) === normText(name),
+    );
+    if (latArtist) {
+      const albums: ApiArtistAlbum[] = [];
+      const singles: ApiArtistAlbum[] = [];
+      const sample: ApiTrack[] = [];
+      for (const rel of latArtist.releases) {
+        const mapped: ApiArtistAlbum = {
+          browseId: rel.id,
+          title: rel.title,
+          year: String(rel.year),
+          releaseDate: rel.releaseDate,
+          typeLabel: rel.releaseType,
+          trackCount: rel.trackCount,
+          isStandaloneSingle: rel.isStandaloneSingle,
+          coverUrl: rel.coverUrl || latArtist.avatarUrl,
+        };
+        if (rel.releaseType === 'Álbum') albums.push(mapped);
+        else singles.push(mapped);
+        if (sample.length < 28) {
+          for (const tr of rel.tracks.slice(0, rel.releaseType === 'Álbum' ? 3 : 1)) {
+            sample.push(mapCatalogTrack(tr, latArtist, true));
+          }
+        }
+      }
+      const ytSongs = await searchYouTubeMusic(latArtist.name, 14, 'songs').catch(() => []);
+      return jsonResponse({
+        browseId: `lat-cat-${latArtist.slug}`,
+        name: latArtist.name,
+        category: latArtist.primaryGenre,
+        country: latArtist.country,
+        regionGroup: latArtist.regionGroup,
+        genres: latArtist.genres,
+        isLatinCatalog: true,
+        slug: latArtist.slug,
+        releaseCount: latArtist.releaseCount,
+        uniqueTrackCount: latArtist.uniqueTrackCount,
+        description: `${latArtist.country} · ${latArtist.genres.join(' · ')}`,
+        avatarUrl: latArtist.avatarUrl || albums[0]?.coverUrl || ytSongs[0]?.coverUrl,
+        bannerUrl: albums[0]?.coverUrl || latArtist.avatarUrl || ytSongs[0]?.coverUrl,
+        topTracks: dedupeTracks([ytSongs, sample]).slice(0, 28),
+        albums,
+        singles,
+        collaborationTracks: [],
+        relatedArtists: [],
+      });
+    }
+
+    const fallbackTracks = await enrichDirect(
+      await searchYouTubeMusic(name || id, 16, 'songs').catch(() => []),
+      6,
+    );
+    return jsonResponse({
+      browseId: id || `search-${encodeURIComponent(name)}`,
+      name: name || 'Artista',
+      description: '',
+      avatarUrl: fallbackTracks[0]?.coverUrl,
+      bannerUrl: fallbackTracks[0]?.coverUrl,
+      topTracks: fallbackTracks,
+      albums: [],
+      singles: [],
+      relatedArtists: [],
+    });
+  }
+
+  if (pathname === '/api/music/album') {
+    const id = url.searchParams.get('id')?.trim() ?? '';
+    const title = url.searchParams.get('title')?.trim() ?? '';
+    const artist = url.searchParams.get('artist')?.trim() ?? '';
+    const [esCat, latCat] = await Promise.all([loadSpanishCatalog(), loadLatinCatalog()]);
+
+    for (const a of esCat?.artists ?? []) {
+      const rel = a.releases.find(
+        (r) => r.id === id || (title && normAlbumKey(r.title) === normAlbumKey(title)),
+      );
+      if (rel) {
+        return jsonResponse({
+          title: rel.title,
+          artistName: a.name,
+          artistId: `es-cat-${a.slug}`,
+          coverUrl: rel.coverUrl || a.avatarUrl,
+          year: String(rel.year),
+          releaseDate: rel.releaseDate,
+          typeLabel: rel.releaseType,
+          genre: rel.genre,
+          isSpanishCatalog: true,
+          tracks: rel.tracks.map((tr) => mapCatalogTrack(tr, a, false)),
+        });
+      }
+    }
+    for (const a of latCat?.artists ?? []) {
+      const rel = a.releases.find(
+        (r) => r.id === id || (title && normAlbumKey(r.title) === normAlbumKey(title)),
+      );
+      if (rel) {
+        return jsonResponse({
+          title: rel.title,
+          artistName: a.name,
+          artistId: `lat-cat-${a.slug}`,
+          coverUrl: rel.coverUrl || a.avatarUrl,
+          year: String(rel.year),
+          releaseDate: rel.releaseDate,
+          typeLabel: rel.releaseType,
+          genre: rel.genre || a.primaryGenre,
+          isLatinCatalog: true,
+          tracks: rel.tracks.map((tr) => mapCatalogTrack(tr, a, true)),
+        });
+      }
+    }
+
+    const fallback = await enrichDirect(
+      await searchYouTubeMusic(`${title} ${artist}`.trim(), 12, 'songs').catch(() => []),
+      6,
+    );
+    return jsonResponse({ title: title || 'Álbum', tracks: fallback });
+  }
+
+  if (pathname === '/api/music/lyrics') {
+    const track = url.searchParams.get('track')?.trim() ?? '';
+    const artist = url.searchParams.get('artist')?.trim() ?? '';
+    if (!track) return jsonResponse({ error: 'Se requiere canción' }, 400);
+
+    try {
+      const params = new URLSearchParams({ track_name: track });
+      if (artist) params.set('artist_name', artist);
+      const candidates = await httpJson<
+        Array<{
+          trackName?: string;
+          artistName?: string;
+          instrumental?: boolean;
+          syncedLyrics?: string | null;
+          plainLyrics?: string | null;
+        }>
+      >(`https://lrclib.net/api/search?${params.toString()}`).catch(() => []);
+      const match =
+        candidates.find((c) => Boolean(c.syncedLyrics)) ??
+        candidates.find((c) => Boolean(c.plainLyrics)) ??
+        candidates[0];
+      if (match && (match.syncedLyrics || match.plainLyrics || match.instrumental)) {
+        return jsonResponse({
+          found: true,
+          instrumental: Boolean(match.instrumental),
+          syncedLyrics: match.syncedLyrics ?? null,
+          plainLyrics: match.plainLyrics ?? null,
+          matchedTrack: match.trackName ?? track,
+          matchedArtist: match.artistName ?? artist,
+          source: 'LRCLIB',
+        });
+      }
+      if (artist) {
+        const ovh = await httpJson<{ lyrics?: string }>(
+          `https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(track)}`,
+          { timeoutMs: 3500 },
+        ).catch(() => null);
+        if (ovh?.lyrics && ovh.lyrics.trim().length > 20) {
+          return jsonResponse({
+            found: true,
+            instrumental: false,
+            syncedLyrics: null,
+            plainLyrics: ovh.lyrics.replace(/\r\n/g, '\n').trim(),
+            matchedTrack: track,
+            matchedArtist: artist,
+            source: 'Lyrics.ovh',
+          });
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+    return jsonResponse({
+      found: false,
+      instrumental: false,
+      syncedLyrics: null,
+      plainLyrics: null,
+      source: 'LRCLIB',
+    });
+  }
+
+  if (pathname === '/api/music/genres/resolve' && init?.method === 'POST') {
+    const resolved: Record<string, string> = {};
+    try {
+      const body = typeof init.body === 'string' ? JSON.parse(init.body) : {};
+      const items = Array.isArray(body?.tracks) ? body.tracks.slice(0, 20) : [];
+      for (const item of items) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as { key?: string; title?: string; artist?: string; album?: string };
+        const key = rec.key ?? `${(rec.artist ?? '').toLowerCase()}::${(rec.title ?? '').toLowerCase()}`;
+        const g = normalizeMusicGenre(undefined, {
+          title: rec.title,
+          artist: rec.artist,
+          album: rec.album,
+        });
+        if (g && g !== 'Música') resolved[key] = g;
+      }
+    } catch {
+      // Ignore malformed body
+    }
+    return jsonResponse({ resolved });
+  }
+
+  if (pathname === '/api/releases/apk-status') {
+    return jsonResponse({
+      available: true,
+      downloadUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix.apk',
+      version: 'v0.4',
+      sizeBytes: null,
+      releasesPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases',
+      actionsPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/actions',
+    });
+  }
+
+  return jsonResponse({ error: 'Ruta no disponible en modo local' }, 404);
+}
+
+export function installStandaloneApiInterceptor(): void {
+  if (typeof window === 'undefined' || !isCapacitorNative()) return;
+  const win = window as unknown as {
+    __melodixOrigFetch?: typeof window.fetch;
+    __melodixInterceptorInstalled?: boolean;
+  };
+  if (win.__melodixInterceptorInstalled) return;
+  win.__melodixOrigFetch = window.fetch.bind(window);
+  win.__melodixInterceptorInstalled = true;
+
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (rawUrl.startsWith('/api/')) {
+      const parsed = new URL(rawUrl, window.location.origin);
+      return handleApiRequest(parsed, init);
+    }
+    return getOriginalFetch()(input, init);
+  };
+}
