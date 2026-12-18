@@ -10,7 +10,10 @@ import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const CATALOG_PATH = path.resolve(__dirname, '../data/spanish-catalog.json');
+const DATA_ROOT = process.env.MELODIX_APP_ROOT
+  ? path.resolve(process.env.MELODIX_APP_ROOT)
+  : path.resolve(__dirname, '..');
+const CATALOG_PATH = path.resolve(DATA_ROOT, 'data/spanish-catalog.json');
 
 export interface CatalogTrackRecord {
   id: string;

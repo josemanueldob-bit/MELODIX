@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Volume2 } from 'lucide-react';
 import { createIntroSoundController, type IntroSoundHandle } from '../audio/introSound';
+import { isCapacitorNative } from '../services/standaloneApi';
 
 interface DesktopStartupSplashProps {
   reducedMotion?: boolean;
@@ -26,12 +27,16 @@ const SPECTRUM_BARS = [
 
 export function DesktopStartupSplash({
   reducedMotion = false,
+  isReady = false,
 }: DesktopStartupSplashProps) {
+  const isMobileOrNative =
+    typeof window !== 'undefined' && (isCapacitorNative() || window.innerWidth < 1024);
   const [mounted, setMounted] = useState(true);
   const [manualExiting, setManualExiting] = useState(false);
   const [audioHintVisible, setAudioHintVisible] = useState(false);
   const exitStartedRef = useRef(false);
   const soundRef = useRef<IntroSoundHandle | null>(null);
+  const mountedAtRef = useRef<number>(Date.now());
 
   const skipIntro = useCallback(() => {
     if (exitStartedRef.current) return;
@@ -40,7 +45,7 @@ export function DesktopStartupSplash({
     soundRef.current?.stop();
     window.setTimeout(() => {
       setMounted(false);
-    }, 240);
+    }, 200);
   }, []);
 
   const unlockAudio = useCallback(() => {
@@ -56,19 +61,23 @@ export function DesktopStartupSplash({
   useEffect(() => {
     if (!mounted) return;
 
-    const controller = createIntroSoundController();
+    // Skip heavy WebAudio ConvolverNode synth on mobile/native to prevent startup audio crackle
+    const shouldPlayIntroSound = !isMobileOrNative && !reducedMotion;
+    const controller = shouldPlayIntroSound ? createIntroSoundController() : null;
     soundRef.current = controller;
 
-    const hintTimer = window.setTimeout(() => {
-      if (controller.isSuspended()) {
-        setAudioHintVisible(true);
-      }
-    }, 180);
+    const hintTimer = controller
+      ? window.setTimeout(() => {
+          if (controller.isSuspended()) {
+            setAudioHintVisible(true);
+          }
+        }, 180)
+      : null;
 
-    const totalMs = reducedMotion ? 950 : 4220;
+    const maxWaitMs = reducedMotion ? 450 : isMobileOrNative ? 950 : 1850;
     const endTimer = window.setTimeout(() => {
-      setMounted(false);
-    }, totalMs);
+      skipIntro();
+    }, maxWaitMs);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
@@ -79,13 +88,24 @@ export function DesktopStartupSplash({
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
-      window.clearTimeout(hintTimer);
+      if (hintTimer !== null) window.clearTimeout(hintTimer);
       window.clearTimeout(endTimer);
       window.removeEventListener('keydown', onKeyDown);
-      controller.stop();
+      controller?.stop();
       soundRef.current = null;
     };
-  }, [mounted, reducedMotion, skipIntro]);
+  }, [mounted, reducedMotion, isMobileOrNative, skipIntro]);
+
+  useEffect(() => {
+    if (!mounted || !isReady || exitStartedRef.current) return;
+    const elapsed = Date.now() - mountedAtRef.current;
+    const minDisplayMs = reducedMotion ? 180 : isMobileOrNative ? 500 : 1050;
+    const remaining = Math.max(0, minDisplayMs - elapsed);
+    const timer = window.setTimeout(() => {
+      skipIntro();
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [mounted, isReady, reducedMotion, isMobileOrNative, skipIntro]);
 
   if (!mounted) return null;
 

@@ -4,6 +4,15 @@
  */
 
 import { EQ_FREQUENCIES } from '../data/catalog';
+import {
+  hasNativeAudioPlayer,
+  nativeAudioPause,
+  nativeAudioPlayStream,
+  nativeAudioResume,
+  nativeAudioSeek,
+  nativeAudioSetRate,
+  nativeAudioSetVolume,
+} from '../services/nativeMedia';
 import type { SynthComposition, Track } from '../types/music';
 
 function midiToFreq(midi: number): number {
@@ -107,7 +116,9 @@ export class SonataAudioEngine {
   private ytReady = false;
   private pendingYtVideoId: string | null = null;
   private pendingYtPlay = false;
-  private activeMode: 'synth' | 'local' | 'remote' | 'youtube' = 'synth';
+  private pendingNativeUrl: string | null = null;
+  private nativeLoadedUrl: string | null = null;
+  private activeMode: 'synth' | 'local' | 'remote' | 'youtube' | 'native' = 'synth';
 
   private currentTrack: Track | null = null;
   private isPlaying = false;
@@ -358,6 +369,8 @@ export class SonataAudioEngine {
     this.currentTimeSec = 0;
     this.synthStepIndex = 0;
     this.synthStepAccumulatorMs = 0;
+    this.pendingNativeUrl = null;
+    this.nativeLoadedUrl = null;
 
     if (this.audioEl) {
       this.audioEl.pause();
@@ -370,19 +383,30 @@ export class SonataAudioEngine {
     if (this.ytPlayer && this.ytReady) {
       this.ytPlayer.pauseVideo();
     }
+    if (hasNativeAudioPlayer()) {
+      nativeAudioPause();
+    }
 
     const mediaUrl = this.getDirectMediaUrl(track);
     if (mediaUrl && (track.sourceType === 'local' || track.sourceType === 'stream')) {
       const isRemote = this.isRemoteAudioTrack(track);
-      this.activeMode = isRemote ? 'remote' : 'local';
-      const el = this.ensureAudioElement(isRemote);
-      if (el) {
-        el.src = mediaUrl;
-        el.playbackRate = this.playbackRate;
+      if (isRemote && hasNativeAudioPlayer()) {
+        this.activeMode = 'native';
+        this.pendingNativeUrl = mediaUrl;
+      } else {
+        this.activeMode = isRemote ? 'remote' : 'local';
+        const el = this.ensureAudioElement(isRemote);
+        if (el) {
+          el.src = mediaUrl;
+          el.playbackRate = this.playbackRate;
+        }
       }
     } else if (track.sourceType === 'stream' && track.ytVideoId) {
       this.activeMode = 'youtube';
-      this.loadYouTubeTrack(track.ytVideoId, autoPlay);
+      // Defer heavy YouTube iframe initialization until user actually starts playback on mobile/native
+      if (autoPlay || !hasNativeAudioPlayer()) {
+        this.loadYouTubeTrack(track.ytVideoId, autoPlay);
+      }
     } else {
       this.activeMode = 'synth';
     }
@@ -398,8 +422,27 @@ export class SonataAudioEngine {
 
   public play(): void {
     if (!this.currentTrack) return;
-    this.ensureContext();
+    if (this.activeMode === 'synth' || this.activeMode === 'local') {
+      this.ensureContext();
+    }
     this.isPlaying = true;
+
+    if (this.activeMode === 'native') {
+      const targetUrl = this.pendingNativeUrl ?? this.getDirectMediaUrl(this.currentTrack);
+      if (targetUrl && this.nativeLoadedUrl === targetUrl) {
+        nativeAudioResume();
+      } else if (targetUrl) {
+        this.nativeLoadedUrl = targetUrl;
+        nativeAudioPlayStream({
+          url: targetUrl,
+          positionSec: this.currentTimeSec,
+          volume: this.muted ? 0 : this.volume,
+          playbackRate: this.playbackRate,
+          autoPlay: true,
+        });
+      }
+      return;
+    }
 
     if (this.activeMode === 'remote' && this.remoteAudioEl) {
       this.remoteAudioEl.playbackRate = this.playbackRate;
@@ -425,6 +468,9 @@ export class SonataAudioEngine {
     this.isPlaying = false;
     this.pendingYtPlay = false;
     this.stopLoop();
+    if (this.activeMode === 'native') {
+      nativeAudioPause();
+    }
     if (this.audioEl) {
       this.audioEl.pause();
     }
@@ -441,7 +487,9 @@ export class SonataAudioEngine {
     const clamped = Math.max(0, Math.min(this.currentTrack.durationSec, seconds));
     this.currentTimeSec = clamped;
 
-    if (this.activeMode === 'remote' && this.remoteAudioEl) {
+    if (this.activeMode === 'native') {
+      nativeAudioSeek(clamped);
+    } else if (this.activeMode === 'remote' && this.remoteAudioEl) {
       this.remoteAudioEl.currentTime = clamped;
     } else if (this.activeMode === 'local' && this.audioEl) {
       this.audioEl.currentTime = clamped;
@@ -458,6 +506,9 @@ export class SonataAudioEngine {
 
   public setVolume(volume: number): void {
     this.volume = Math.max(0, Math.min(1, volume));
+    if (hasNativeAudioPlayer()) {
+      nativeAudioSetVolume(this.muted ? 0 : this.volume);
+    }
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(
         this.muted ? 0 : this.volume,
@@ -485,6 +536,9 @@ export class SonataAudioEngine {
 
   public setPlaybackRate(rate: number): void {
     this.playbackRate = Math.max(0.5, Math.min(2, rate));
+    if (hasNativeAudioPlayer()) {
+      nativeAudioSetRate(this.playbackRate);
+    }
     if (this.audioEl) {
       this.audioEl.playbackRate = this.playbackRate;
     }
@@ -493,6 +547,47 @@ export class SonataAudioEngine {
     }
     if (this.ytPlayer && this.ytReady) {
       this.ytPlayer.setPlaybackRate(this.playbackRate);
+    }
+  }
+
+  public handleNativePlaybackState(positionSec: number, durationSec: number): void {
+    if (this.activeMode !== 'native' || !this.currentTrack) return;
+    if (Number.isFinite(durationSec) && durationSec > 10) {
+      const roundedDur = Math.round(durationSec);
+      if (Math.abs(roundedDur - this.currentTrack.durationSec) > 1) {
+        this.callbacks.onDurationChange?.(this.currentTrack.id, roundedDur);
+      }
+    }
+    if (Number.isFinite(positionSec) && positionSec >= 0) {
+      this.currentTimeSec = positionSec;
+      this.callbacks.onTimeUpdate(positionSec);
+    }
+  }
+
+  public handleNativeEnded(): void {
+    if (this.activeMode !== 'native') return;
+    this.isPlaying = false;
+    this.stopLoop();
+    this.callbacks.onTrackEnded();
+  }
+
+  public handleNativeError(): void {
+    if (this.activeMode !== 'native' || !this.currentTrack) return;
+    this.nativeLoadedUrl = null;
+    if (this.currentTrack.ytVideoId) {
+      this.activeMode = 'youtube';
+      this.loadYouTubeTrack(this.currentTrack.ytVideoId, this.isPlaying);
+      return;
+    }
+    const url = this.getDirectMediaUrl(this.currentTrack);
+    if (url) {
+      this.activeMode = 'remote';
+      const el = this.ensureAudioElement(true);
+      if (el) {
+        el.src = url;
+        el.playbackRate = this.playbackRate;
+        if (this.isPlaying) void el.play().catch(() => {});
+      }
     }
   }
 
@@ -517,6 +612,7 @@ export class SonataAudioEngine {
 
   private startLoop(): void {
     this.stopLoop();
+    if (this.activeMode === 'native') return;
     this.lastTickMs = performance.now();
 
     const tick = () => {

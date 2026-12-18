@@ -13,7 +13,36 @@ export type MediaActionType =
   | 'prev'
   | 'seek'
   | 'favorite'
-  | 'repeat';
+  | 'repeat'
+  | 'ended'
+  | 'nativeError';
+
+export interface NativePlaybackSnapshot {
+  positionSec: number;
+  durationSec: number;
+  isPlaying: boolean;
+}
+
+interface CapacitorMediaPlugin {
+  updateState?: (opts: Record<string, unknown>) => Promise<void>;
+  playStream?: (opts: {
+    url: string;
+    positionSec?: number;
+    volume?: number;
+    playbackRate?: number;
+    autoPlay?: boolean;
+  }) => Promise<void>;
+  pauseAudio?: () => Promise<void>;
+  resumeAudio?: () => Promise<void>;
+  seekAudio?: (opts: { positionSec: number }) => Promise<void>;
+  setVolume?: (opts: { volume: number }) => Promise<void>;
+  setRate?: (opts: { playbackRate: number }) => Promise<void>;
+  stop?: () => Promise<void>;
+  addListener?: (
+    eventName: string,
+    listener: (data: Record<string, unknown>) => void,
+  ) => Promise<{ remove: () => Promise<void> }>;
+}
 
 interface AndroidMediaBridge {
   updateState?: (jsonPayload: string) => void;
@@ -21,38 +50,136 @@ interface AndroidMediaBridge {
 }
 
 type MediaActionHandler = (action: MediaActionType, value?: number) => void;
+type PlaybackStateHandler = (snapshot: NativePlaybackSnapshot) => void;
 
 let activeHandler: MediaActionHandler | null = null;
+let activePlaybackHandler: PlaybackStateHandler | null = null;
 let lastAndroidSyncAt = 0;
 let lastAndroidKey = '';
 
-function getAndroidBridge(): AndroidMediaBridge | null {
+function getNativeMediaPlugin(): CapacitorMediaPlugin | null {
+  if (typeof window === 'undefined') return null;
+  const cap = (window as unknown as {
+    Capacitor?: { Plugins?: { MeloDixMedia?: CapacitorMediaPlugin } };
+  }).Capacitor;
+  return cap?.Plugins?.MeloDixMedia ?? null;
+}
+
+function getLegacyAndroidBridge(): AndroidMediaBridge | null {
   if (typeof window === 'undefined') return null;
   const win = window as unknown as { MeloDixAndroidMedia?: AndroidMediaBridge };
   return win.MeloDixAndroidMedia ?? null;
 }
 
-export function registerNativeMediaHandler(handler: MediaActionHandler): () => void {
+export function hasNativeAudioPlayer(): boolean {
+  const plugin = getNativeMediaPlugin();
+  return Boolean(plugin?.playStream);
+}
+
+export function nativeAudioPlayStream(opts: {
+  url: string;
+  positionSec?: number;
+  volume?: number;
+  playbackRate?: number;
+  autoPlay?: boolean;
+}): void {
+  const plugin = getNativeMediaPlugin();
+  if (!plugin?.playStream) return;
+  void plugin.playStream(opts).catch(() => {
+    activeHandler?.('nativeError');
+  });
+}
+
+export function nativeAudioPause(): void {
+  void getNativeMediaPlugin()?.pauseAudio?.().catch(() => {});
+}
+
+export function nativeAudioResume(): void {
+  void getNativeMediaPlugin()?.resumeAudio?.().catch(() => {});
+}
+
+export function nativeAudioSeek(positionSec: number): void {
+  void getNativeMediaPlugin()?.seekAudio?.({ positionSec }).catch(() => {});
+}
+
+export function nativeAudioSetVolume(volume: number): void {
+  void getNativeMediaPlugin()?.setVolume?.({ volume }).catch(() => {});
+}
+
+export function nativeAudioSetRate(playbackRate: number): void {
+  void getNativeMediaPlugin()?.setRate?.({ playbackRate }).catch(() => {});
+}
+
+export function registerNativeMediaHandler(
+  handler: MediaActionHandler,
+  onPlaybackState?: PlaybackStateHandler,
+): () => void {
   activeHandler = handler;
+  activePlaybackHandler = onPlaybackState ?? null;
+
+  const validActions: MediaActionType[] = [
+    'play',
+    'pause',
+    'toggle',
+    'next',
+    'prev',
+    'seek',
+    'favorite',
+    'repeat',
+    'ended',
+    'nativeError',
+  ];
+
+  const dispatchAction = (action: unknown, value?: unknown) => {
+    if (typeof action === 'string' && validActions.includes(action as MediaActionType)) {
+      activeHandler?.(
+        action as MediaActionType,
+        typeof value === 'number' && Number.isFinite(value) ? value : undefined,
+      );
+    }
+  };
+
   if (typeof window !== 'undefined') {
     const win = window as unknown as {
       __melodixMediaAction?: (action: string, value?: number) => void;
     };
     win.__melodixMediaAction = (action: string, value?: number) => {
-      const valid: MediaActionType[] = [
-        'play',
-        'pause',
-        'toggle',
-        'next',
-        'prev',
-        'seek',
-        'favorite',
-        'repeat',
-      ];
-      if (valid.includes(action as MediaActionType)) {
-        activeHandler?.(action as MediaActionType, value);
-      }
+      dispatchAction(action, value);
     };
+  }
+
+  let removed = false;
+  const handles: Array<{ remove: () => Promise<void> }> = [];
+  const plugin = getNativeMediaPlugin();
+  if (plugin?.addListener) {
+    void plugin
+      .addListener('mediaAction', (data) => {
+        dispatchAction(data?.action, data?.value);
+      })
+      .then((h) => {
+        if (removed) void h.remove();
+        else handles.push(h);
+      })
+      .catch(() => {});
+
+    void plugin
+      .addListener('playbackState', (data) => {
+        const positionSec =
+          typeof data?.positionSec === 'number' && Number.isFinite(data.positionSec)
+            ? data.positionSec
+            : 0;
+        const durationSec =
+          typeof data?.durationSec === 'number' && Number.isFinite(data.durationSec)
+            ? data.durationSec
+            : 0;
+        const isPlaying = Boolean(data?.isPlaying);
+        activePlaybackHandler?.({ positionSec, durationSec, isPlaying });
+      })
+      .then((h) => {
+        if (removed) void h.remove();
+        else handles.push(h);
+      })
+      .catch(() => {});
   }
 
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
@@ -79,7 +206,12 @@ export function registerNativeMediaHandler(handler: MediaActionHandler): () => v
   }
 
   return () => {
+    removed = true;
     activeHandler = null;
+    activePlaybackHandler = null;
+    for (const h of handles) {
+      void h.remove().catch(() => {});
+    }
   };
 }
 
@@ -92,15 +224,15 @@ export function syncNativeMediaSession(params: {
   force?: boolean;
 }): void {
   const { track, isPlaying, currentTimeSec, isFavorite, repeatMode, force } = params;
-  const bridge = getAndroidBridge();
+  const plugin = getNativeMediaPlugin();
+  const legacyBridge = getLegacyAndroidBridge();
 
   if (!track) {
-    if (bridge?.stop) {
-      try {
-        bridge.stop();
-      } catch {
-        // Ignore
-      }
+    void plugin?.stop?.().catch(() => {});
+    try {
+      legacyBridge?.stop?.();
+    } catch {
+      // Ignore
     }
     if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
       navigator.mediaSession.playbackState = 'none';
@@ -114,26 +246,30 @@ export function syncNativeMediaSession(params: {
   const shouldSyncAndroid =
     Boolean(force) || key !== lastAndroidKey || now - lastAndroidSyncAt >= 2000;
 
-  if (bridge?.updateState && shouldSyncAndroid) {
+  if (shouldSyncAndroid && (plugin?.updateState || legacyBridge?.updateState)) {
     lastAndroidKey = key;
     lastAndroidSyncAt = now;
-    try {
-      bridge.updateState(
-        JSON.stringify({
-          id: track.id,
-          title: track.title,
-          artist: track.artist,
-          album: track.album || 'MeloDix',
-          coverUrl: track.coverUrl || '',
-          durationSec: Math.max(0, Math.round(track.durationSec || 0)),
-          positionSec: Math.max(0, Math.round(currentTimeSec || 0)),
-          isPlaying,
-          isFavorite,
-          repeatMode,
-        }),
-      );
-    } catch {
-      // Ignore bridge serialization errors
+    const payload = {
+      id: track.id,
+      title: track.title,
+      artist: track.artist,
+      album: track.album || 'MeloDix',
+      coverUrl: track.coverUrl || '',
+      durationSec: Math.max(0, Math.round(track.durationSec || 0)),
+      positionSec: Math.max(0, Math.round(currentTimeSec || 0)),
+      isPlaying,
+      isFavorite,
+      repeatMode,
+    };
+
+    if (plugin?.updateState) {
+      void plugin.updateState(payload).catch(() => {});
+    } else if (legacyBridge?.updateState) {
+      try {
+        legacyBridge.updateState(JSON.stringify(payload));
+      } catch {
+        // Ignore bridge errors
+      }
     }
   }
 

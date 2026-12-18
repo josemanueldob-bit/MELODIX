@@ -123,18 +123,68 @@ jobs:
           version_name = os.environ["APP_VERSION_NAME"]
           version_code = os.environ["APP_VERSION_CODE"]
 
-          # 1. Update versionCode & versionName in android/app/build.gradle
+          # 1. Update versionCode & versionName and add Media3 ExoPlayer in android/app/build.gradle
           gradle_path = "android/app/build.gradle"
           if os.path.exists(gradle_path):
               with open(gradle_path, "r", encoding="utf-8") as f:
                   gradle = f.read()
               gradle = re.sub(r'versionCode\s+\d+', f'versionCode {version_code}', gradle, count=1)
               gradle = re.sub(r'versionName\s+"[^"]+"', f'versionName "{version_name}"', gradle, count=1)
+              if "androidx.media3:media3-exoplayer" not in gradle:
+                  gradle = re.sub(
+                      r'(dependencies\s*\{)',
+                      r"\1\n    implementation 'androidx.media3:media3-exoplayer:1.5.1'",
+                      gradle,
+                      count=1,
+                  )
               with open(gradle_path, "w", encoding="utf-8") as f:
                   f.write(gradle)
 
-          # 2. Create crisp white MeloDix notification & media control vector drawables
-          drawable_dir = "android/app/src/main/res/drawable"
+          # 2. Configure dark MeloDix colors & opt out of Android 15/16 edge-to-edge overlap in styles.xml / values-v35
+          res_dir = "android/app/src/main/res"
+          values_dir = os.path.join(res_dir, "values")
+          values_v35_dir = os.path.join(res_dir, "values-v35")
+          os.makedirs(values_dir, exist_ok=True)
+          os.makedirs(values_v35_dir, exist_ok=True)
+
+          styles_path = os.path.join(values_dir, "styles.xml")
+          if os.path.exists(styles_path):
+              tree = ET.parse(styles_path)
+              root = tree.getroot()
+              base_items = {
+                  "android:statusBarColor": "#090611",
+                  "android:navigationBarColor": "#090611",
+                  "android:windowBackground": "#090611",
+                  "android:windowLightStatusBar": "false",
+                  "android:windowLightNavigationBar": "false",
+                  "android:fitsSystemWindows": "true",
+              }
+              for style_el in root.findall("style"):
+                  existing = {item.get("name"): item for item in style_el.findall("item")}
+                  for k, v in base_items.items():
+                      if k in existing:
+                          existing[k].text = v
+                      else:
+                          item = ET.SubElement(style_el, "item")
+                          item.set("name", k)
+                          item.text = v
+              tree.write(styles_path, encoding="utf-8", xml_declaration=True)
+
+              v35_tree = ET.parse(styles_path)
+              v35_root = v35_tree.getroot()
+              for style_el in v35_root.findall("style"):
+                  existing = {item.get("name"): item for item in style_el.findall("item")}
+                  opt_key = "android:windowOptOutEdgeToEdgeEnforcement"
+                  if opt_key in existing:
+                      existing[opt_key].text = "true"
+                  else:
+                      item = ET.SubElement(style_el, "item")
+                      item.set("name", opt_key)
+                      item.text = "true"
+              v35_tree.write(os.path.join(values_v35_dir, "styles.xml"), encoding="utf-8", xml_declaration=True)
+
+          # 3. Create crisp white MeloDix notification & media control vector drawables
+          drawable_dir = os.path.join(res_dir, "drawable")
           os.makedirs(drawable_dir, exist_ok=True)
           vectors = {
               "ic_melodix_notif.xml": """\
@@ -202,9 +252,143 @@ jobs:
               with open(os.path.join(drawable_dir, filename), "w", encoding="utf-8") as f:
                   f.write(textwrap.dedent(content))
 
-          # 3. Create MeloDixMediaService.java (ForegroundService + MediaSession + custom notification)
-          service_path = "android/app/src/main/java/com/melodix/app/MeloDixMediaService.java"
-          os.makedirs(os.path.dirname(service_path), exist_ok=True)
+          java_pkg_dir = "android/app/src/main/java/com/melodix/app"
+          os.makedirs(java_pkg_dir, exist_ok=True)
+
+          # 4. Create real Capacitor plugin MeloDixMediaPlugin.java (registered before super.onCreate)
+          plugin_path = os.path.join(java_pkg_dir, "MeloDixMediaPlugin.java")
+          with open(plugin_path, "w", encoding="utf-8") as f:
+              f.write(textwrap.dedent("""\
+                  package com.melodix.app;
+
+                  import android.content.Intent;
+                  import androidx.core.content.ContextCompat;
+                  import com.getcapacitor.JSObject;
+                  import com.getcapacitor.Plugin;
+                  import com.getcapacitor.PluginCall;
+                  import com.getcapacitor.PluginMethod;
+                  import com.getcapacitor.annotation.CapacitorPlugin;
+                  import java.lang.ref.WeakReference;
+
+                  @CapacitorPlugin(name = "MeloDixMedia")
+                  public class MeloDixMediaPlugin extends Plugin {
+                      private static WeakReference<MeloDixMediaPlugin> activePlugin = new WeakReference<>(null);
+
+                      @Override
+                      public void load() {
+                          super.load();
+                          activePlugin = new WeakReference<>(this);
+                      }
+
+                      public static void emitMediaAction(String action, double value) {
+                          MeloDixMediaPlugin plugin = activePlugin.get();
+                          if (plugin != null && plugin.hasListeners("mediaAction")) {
+                              JSObject data = new JSObject();
+                              data.put("action", action);
+                              data.put("value", value);
+                              plugin.notifyListeners("mediaAction", data);
+                          } else {
+                              MainActivity.dispatchMediaAction(action, value);
+                          }
+                      }
+
+                      public static void emitPlaybackState(double positionSec, double durationSec, boolean isPlaying) {
+                          MeloDixMediaPlugin plugin = activePlugin.get();
+                          if (plugin == null) return;
+                          JSObject data = new JSObject();
+                          data.put("positionSec", positionSec);
+                          data.put("durationSec", durationSec);
+                          data.put("isPlaying", isPlaying);
+                          plugin.notifyListeners("playbackState", data);
+                      }
+
+                      @PluginMethod
+                      public void updateState(PluginCall call) {
+                          Intent intent = new Intent(getContext(), MeloDixMediaService.class);
+                          intent.setAction(MeloDixMediaService.ACTION_UPDATE_STATE);
+                          intent.putExtra("payload", call.getData().toString());
+                          ContextCompat.startForegroundService(getContext(), intent);
+                          call.resolve();
+                      }
+
+                      @PluginMethod
+                      public void playStream(PluginCall call) {
+                          String url = call.getString("url", "");
+                          if (url == null || url.isEmpty()) {
+                              call.reject("Missing stream url");
+                              return;
+                          }
+                          Intent intent = new Intent(getContext(), MeloDixMediaService.class);
+                          intent.setAction(MeloDixMediaService.ACTION_PLAY_STREAM);
+                          intent.putExtra("url", url);
+                          Double pos = call.getDouble("positionSec", 0.0);
+                          Double vol = call.getDouble("volume", 1.0);
+                          Double rate = call.getDouble("playbackRate", 1.0);
+                          Boolean autoPlay = call.getBoolean("autoPlay", true);
+                          intent.putExtra("positionSec", pos != null ? pos : 0.0);
+                          intent.putExtra("volume", vol != null ? vol.floatValue() : 1.0f);
+                          intent.putExtra("playbackRate", rate != null ? rate.floatValue() : 1.0f);
+                          intent.putExtra("autoPlay", autoPlay == null || autoPlay);
+                          ContextCompat.startForegroundService(getContext(), intent);
+                          call.resolve();
+                      }
+
+                      @PluginMethod
+                      public void pauseAudio(PluginCall call) {
+                          Intent intent = new Intent(getContext(), MeloDixMediaService.class);
+                          intent.setAction(MeloDixMediaService.ACTION_PAUSE_AUDIO);
+                          ContextCompat.startForegroundService(getContext(), intent);
+                          call.resolve();
+                      }
+
+                      @PluginMethod
+                      public void resumeAudio(PluginCall call) {
+                          Intent intent = new Intent(getContext(), MeloDixMediaService.class);
+                          intent.setAction(MeloDixMediaService.ACTION_RESUME_AUDIO);
+                          ContextCompat.startForegroundService(getContext(), intent);
+                          call.resolve();
+                      }
+
+                      @PluginMethod
+                      public void seekAudio(PluginCall call) {
+                          Double pos = call.getDouble("positionSec", 0.0);
+                          Intent intent = new Intent(getContext(), MeloDixMediaService.class);
+                          intent.setAction(MeloDixMediaService.ACTION_SEEK_AUDIO);
+                          intent.putExtra("positionSec", pos != null ? pos : 0.0);
+                          ContextCompat.startForegroundService(getContext(), intent);
+                          call.resolve();
+                      }
+
+                      @PluginMethod
+                      public void setVolume(PluginCall call) {
+                          Double vol = call.getDouble("volume", 1.0);
+                          Intent intent = new Intent(getContext(), MeloDixMediaService.class);
+                          intent.setAction(MeloDixMediaService.ACTION_SET_VOLUME);
+                          intent.putExtra("volume", vol != null ? vol.floatValue() : 1.0f);
+                          ContextCompat.startForegroundService(getContext(), intent);
+                          call.resolve();
+                      }
+
+                      @PluginMethod
+                      public void setRate(PluginCall call) {
+                          Double rate = call.getDouble("playbackRate", 1.0);
+                          Intent intent = new Intent(getContext(), MeloDixMediaService.class);
+                          intent.setAction(MeloDixMediaService.ACTION_SET_RATE);
+                          intent.putExtra("playbackRate", rate != null ? rate.floatValue() : 1.0f);
+                          ContextCompat.startForegroundService(getContext(), intent);
+                          call.resolve();
+                      }
+
+                      @PluginMethod
+                      public void stop(PluginCall call) {
+                          getContext().stopService(new Intent(getContext(), MeloDixMediaService.class));
+                          call.resolve();
+                      }
+                  }
+              """))
+
+          # 5. Create MeloDixMediaService.java (Media3 ExoPlayer + ForegroundService + MediaSession + custom notification)
+          service_path = os.path.join(java_pkg_dir, "MeloDixMediaService.java")
           with open(service_path, "w", encoding="utf-8") as f:
               f.write(textwrap.dedent("""\
                   package com.melodix.app;
@@ -226,8 +410,19 @@ jobs:
                   import android.media.session.PlaybackState;
                   import android.os.Build;
                   import android.os.Bundle;
+                  import android.os.Handler;
                   import android.os.IBinder;
+                  import android.os.Looper;
                   import android.os.PowerManager;
+                  import androidx.media3.common.AudioAttributes;
+                  import androidx.media3.common.C;
+                  import androidx.media3.common.MediaItem;
+                  import androidx.media3.common.PlaybackException;
+                  import androidx.media3.common.PlaybackParameters;
+                  import androidx.media3.common.Player;
+                  import androidx.media3.datasource.DefaultHttpDataSource;
+                  import androidx.media3.exoplayer.ExoPlayer;
+                  import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
                   import java.io.InputStream;
                   import java.net.HttpURLConnection;
                   import java.net.URL;
@@ -238,15 +433,29 @@ jobs:
                   public class MeloDixMediaService extends Service {
                       public static final String ACTION_UPDATE_STATE = "com.melodix.app.UPDATE_STATE";
                       public static final String ACTION_MEDIA_COMMAND = "com.melodix.app.MEDIA_COMMAND";
+                      public static final String ACTION_PLAY_STREAM = "com.melodix.app.PLAY_STREAM";
+                      public static final String ACTION_PAUSE_AUDIO = "com.melodix.app.PAUSE_AUDIO";
+                      public static final String ACTION_RESUME_AUDIO = "com.melodix.app.RESUME_AUDIO";
+                      public static final String ACTION_SEEK_AUDIO = "com.melodix.app.SEEK_AUDIO";
+                      public static final String ACTION_SET_VOLUME = "com.melodix.app.SET_VOLUME";
+                      public static final String ACTION_SET_RATE = "com.melodix.app.SET_RATE";
+
                       private static final String CHANNEL_ID = "melodix_playback";
                       private static final int NOTIF_ID = 4102;
+                      private static final String ANDROID_VR_UA =
+                          "com.google.android.apps.youtube.vr.oculus/1.57.29 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
 
                       private static volatile boolean currentlyPlaying = false;
 
                       private MediaSession mediaSession;
                       private NotificationManager notificationManager;
                       private PowerManager.WakeLock wakeLock;
+                      private ExoPlayer exoPlayer;
                       private final ExecutorService artExecutor = Executors.newSingleThreadExecutor();
+                      private final Handler mainHandler = new Handler(Looper.getMainLooper());
+                      private boolean foregroundStarted = false;
+                      private boolean nativeStreamActive = false;
+                      private long lastSessionSyncMs = 0;
 
                       private String currentTitle = "MeloDix";
                       private String currentArtist = "Reproductor musical";
@@ -258,6 +467,35 @@ jobs:
                       private boolean isPlaying = false;
                       private boolean isFavorite = false;
                       private String repeatMode = "off";
+
+                      private final Runnable progressTicker = new Runnable() {
+                          @Override
+                          public void run() {
+                              if (!nativeStreamActive || exoPlayer == null) return;
+                              long pos = Math.max(0, exoPlayer.getCurrentPosition());
+                              long dur = exoPlayer.getDuration();
+                              if (dur > 0 && dur != C.TIME_UNSET) {
+                                  durationMs = dur;
+                              }
+                              positionMs = pos;
+                              boolean playingNow = exoPlayer.isPlaying();
+                              MeloDixMediaPlugin.emitPlaybackState(
+                                  pos / 1000.0,
+                                  durationMs / 1000.0,
+                                  playingNow
+                              );
+
+                              long now = System.currentTimeMillis();
+                              if (now - lastSessionSyncMs >= 1000) {
+                                  lastSessionSyncMs = now;
+                                  updateMediaSessionState();
+                              }
+
+                              if (playingNow || exoPlayer.getPlaybackState() == Player.STATE_BUFFERING) {
+                                  mainHandler.postDelayed(this, 250);
+                              }
+                          }
+                      };
 
                       public static boolean isCurrentlyPlaying() {
                           return currentlyPlaying;
@@ -275,41 +513,150 @@ jobs:
                               wakeLock.setReferenceCounted(false);
                           }
 
+                          DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+                              .setAllowCrossProtocolRedirects(true)
+                              .setConnectTimeoutMs(8000)
+                              .setReadTimeoutMs(12000)
+                              .setUserAgent(ANDROID_VR_UA);
+
+                          AudioAttributes audioAttributes = new AudioAttributes.Builder()
+                              .setUsage(C.USAGE_MEDIA)
+                              .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                              .build();
+
+                          exoPlayer = new ExoPlayer.Builder(this)
+                              .setMediaSourceFactory(new DefaultMediaSourceFactory(httpFactory))
+                              .setAudioAttributes(audioAttributes, true)
+                              .setHandleAudioBecomingNoisy(true)
+                              .setWakeMode(C.WAKE_MODE_NETWORK)
+                              .build();
+
+                          exoPlayer.addListener(new Player.Listener() {
+                              @Override
+                              public void onPlaybackStateChanged(int playbackState) {
+                                  if (!nativeStreamActive || exoPlayer == null) return;
+                                  if (playbackState == Player.STATE_READY) {
+                                      long dur = exoPlayer.getDuration();
+                                      if (dur > 0 && dur != C.TIME_UNSET) {
+                                          durationMs = dur;
+                                      }
+                                      positionMs = Math.max(0, exoPlayer.getCurrentPosition());
+                                      updateMediaSessionState();
+                                      refreshForegroundNotification();
+                                  } else if (playbackState == Player.STATE_ENDED) {
+                                      mainHandler.removeCallbacks(progressTicker);
+                                      nativeStreamActive = false;
+                                      isPlaying = false;
+                                      currentlyPlaying = false;
+                                      updateWakeLock(false);
+                                      updateMediaSessionState();
+                                      refreshForegroundNotification();
+                                      MeloDixMediaPlugin.emitMediaAction("ended", 0);
+                                  }
+                              }
+
+                              @Override
+                              public void onIsPlayingChanged(boolean playing) {
+                                  if (!nativeStreamActive || exoPlayer == null) return;
+                                  isPlaying = playing;
+                                  currentlyPlaying = playing;
+                                  positionMs = Math.max(0, exoPlayer.getCurrentPosition());
+                                  updateWakeLock(playing);
+                                  updateMediaSessionState();
+                                  refreshForegroundNotification();
+                                  mainHandler.removeCallbacks(progressTicker);
+                                  if (playing) {
+                                      mainHandler.post(progressTicker);
+                                  }
+                              }
+
+                              @Override
+                              public void onPlayerError(PlaybackException error) {
+                                  mainHandler.removeCallbacks(progressTicker);
+                                  nativeStreamActive = false;
+                                  isPlaying = false;
+                                  currentlyPlaying = false;
+                                  updateWakeLock(false);
+                                  MeloDixMediaPlugin.emitMediaAction("nativeError", 0);
+                              }
+                          });
+
                           mediaSession = new MediaSession(this, "MeloDixMediaSession");
                           mediaSession.setCallback(new MediaSession.Callback() {
                               @Override
                               public void onPlay() {
-                                  MainActivity.dispatchMediaAction("play", 0);
+                                  if (nativeStreamActive && exoPlayer != null) {
+                                      exoPlayer.play();
+                                  }
+                                  MeloDixMediaPlugin.emitMediaAction("play", 0);
                               }
 
                               @Override
                               public void onPause() {
-                                  MainActivity.dispatchMediaAction("pause", 0);
+                                  if (nativeStreamActive && exoPlayer != null) {
+                                      exoPlayer.pause();
+                                  }
+                                  MeloDixMediaPlugin.emitMediaAction("pause", 0);
                               }
 
                               @Override
                               public void onSkipToNext() {
-                                  MainActivity.dispatchMediaAction("next", 0);
+                                  MeloDixMediaPlugin.emitMediaAction("next", 0);
                               }
 
                               @Override
                               public void onSkipToPrevious() {
-                                  MainActivity.dispatchMediaAction("prev", 0);
+                                  MeloDixMediaPlugin.emitMediaAction("prev", 0);
                               }
 
                               @Override
                               public void onSeekTo(long pos) {
-                                  MainActivity.dispatchMediaAction("seek", pos / 1000.0);
+                                  long clamped = Math.max(0, pos);
+                                  if (nativeStreamActive && exoPlayer != null) {
+                                      exoPlayer.seekTo(clamped);
+                                      positionMs = clamped;
+                                      updateMediaSessionState();
+                                  }
+                                  MeloDixMediaPlugin.emitMediaAction("seek", clamped / 1000.0);
                               }
 
                               @Override
                               public void onCustomAction(String action, Bundle extras) {
                                   if ("favorite".equals(action) || "repeat".equals(action)) {
-                                      MainActivity.dispatchMediaAction(action, 0);
+                                      MeloDixMediaPlugin.emitMediaAction(action, 0);
                                   }
                               }
                           });
                           mediaSession.setActive(true);
+                      }
+
+                      private void ensureForegroundStarted() {
+                          if (!foregroundStarted) {
+                              refreshForegroundNotification();
+                          }
+                      }
+
+                      private void refreshForegroundNotification() {
+                          Notification notif = buildNotification();
+                          if (!foregroundStarted || isPlaying) {
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                  startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                              } else {
+                                  startForeground(NOTIF_ID, notif);
+                              }
+                              foregroundStarted = true;
+                          } else if (notificationManager != null) {
+                              notificationManager.notify(NOTIF_ID, notif);
+                          }
+                      }
+
+                      private void updateWakeLock(boolean active) {
+                          if (wakeLock == null) return;
+                          if (active && !wakeLock.isHeld()) {
+                              wakeLock.acquire(4 * 60 * 60 * 1000L);
+                          } else if (!active && wakeLock.isHeld()) {
+                              wakeLock.release();
+                          }
                       }
 
                       @Override
@@ -318,12 +665,102 @@ jobs:
                               return START_NOT_STICKY;
                           }
 
+                          ensureForegroundStarted();
                           String action = intent.getAction();
+
                           if (ACTION_MEDIA_COMMAND.equals(action)) {
                               String cmd = intent.getStringExtra("cmd");
                               if (cmd != null && !cmd.isEmpty()) {
-                                  MainActivity.dispatchMediaAction(cmd, 0);
+                                  if ("toggle".equals(cmd) && nativeStreamActive && exoPlayer != null) {
+                                      if (exoPlayer.isPlaying()) {
+                                          exoPlayer.pause();
+                                          MeloDixMediaPlugin.emitMediaAction("pause", 0);
+                                      } else {
+                                          exoPlayer.play();
+                                          MeloDixMediaPlugin.emitMediaAction("play", 0);
+                                      }
+                                  } else {
+                                      MeloDixMediaPlugin.emitMediaAction(cmd, 0);
+                                  }
                               }
+                              return START_STICKY;
+                          }
+
+                          if (ACTION_PLAY_STREAM.equals(action) && exoPlayer != null) {
+                              String url = intent.getStringExtra("url");
+                              if (url != null && !url.isEmpty()) {
+                                  double posSec = intent.getDoubleExtra("positionSec", 0.0);
+                                  float vol = intent.getFloatExtra("volume", 1.0f);
+                                  float rate = intent.getFloatExtra("playbackRate", 1.0f);
+                                  boolean autoPlay = intent.getBooleanExtra("autoPlay", true);
+
+                                  nativeStreamActive = true;
+                                  exoPlayer.setVolume(Math.max(0f, Math.min(1f, vol)));
+                                  exoPlayer.setPlaybackParameters(new PlaybackParameters(Math.max(0.5f, Math.min(2f, rate))));
+                                  exoPlayer.setMediaItem(MediaItem.fromUri(url));
+                                  exoPlayer.prepare();
+                                  if (posSec > 0.25) {
+                                      exoPlayer.seekTo((long) (posSec * 1000.0));
+                                  }
+                                  exoPlayer.setPlayWhenReady(autoPlay);
+                                  isPlaying = autoPlay;
+                                  currentlyPlaying = autoPlay;
+                                  updateWakeLock(autoPlay);
+                                  updateMediaSessionState();
+                                  refreshForegroundNotification();
+                                  mainHandler.removeCallbacks(progressTicker);
+                                  if (autoPlay) {
+                                      mainHandler.post(progressTicker);
+                                  }
+                              }
+                              return START_STICKY;
+                          }
+
+                          if (ACTION_PAUSE_AUDIO.equals(action) && exoPlayer != null) {
+                              if (nativeStreamActive) {
+                                  exoPlayer.pause();
+                                  isPlaying = false;
+                                  currentlyPlaying = false;
+                                  updateWakeLock(false);
+                                  updateMediaSessionState();
+                                  refreshForegroundNotification();
+                              }
+                              return START_STICKY;
+                          }
+
+                          if (ACTION_RESUME_AUDIO.equals(action) && exoPlayer != null) {
+                              if (nativeStreamActive) {
+                                  exoPlayer.play();
+                                  isPlaying = true;
+                                  currentlyPlaying = true;
+                                  updateWakeLock(true);
+                                  updateMediaSessionState();
+                                  refreshForegroundNotification();
+                                  mainHandler.removeCallbacks(progressTicker);
+                                  mainHandler.post(progressTicker);
+                              }
+                              return START_STICKY;
+                          }
+
+                          if (ACTION_SEEK_AUDIO.equals(action) && exoPlayer != null) {
+                              if (nativeStreamActive) {
+                                  long pos = Math.max(0, (long) (intent.getDoubleExtra("positionSec", 0.0) * 1000.0));
+                                  exoPlayer.seekTo(pos);
+                                  positionMs = pos;
+                                  updateMediaSessionState();
+                              }
+                              return START_STICKY;
+                          }
+
+                          if (ACTION_SET_VOLUME.equals(action) && exoPlayer != null) {
+                              float vol = Math.max(0f, Math.min(1f, intent.getFloatExtra("volume", 1.0f)));
+                              exoPlayer.setVolume(vol);
+                              return START_STICKY;
+                          }
+
+                          if (ACTION_SET_RATE.equals(action) && exoPlayer != null) {
+                              float rate = Math.max(0.5f, Math.min(2f, intent.getFloatExtra("playbackRate", 1.0f)));
+                              exoPlayer.setPlaybackParameters(new PlaybackParameters(rate));
                               return START_STICKY;
                           }
 
@@ -343,20 +780,18 @@ jobs:
                               currentArtist = obj.optString("artist", "MeloDix");
                               currentAlbum = obj.optString("album", "MeloDix");
                               String nextCover = obj.optString("coverUrl", "");
-                              durationMs = Math.max(0, obj.optLong("durationSec", 0) * 1000L);
-                              positionMs = Math.max(0, obj.optLong("positionSec", 0) * 1000L);
-                              isPlaying = obj.optBoolean("isPlaying", false);
+                              long incomingDurMs = Math.max(0, obj.optLong("durationSec", 0) * 1000L);
+                              if (!nativeStreamActive) {
+                                  durationMs = incomingDurMs;
+                                  positionMs = Math.max(0, obj.optLong("positionSec", 0) * 1000L);
+                                  isPlaying = obj.optBoolean("isPlaying", false);
+                                  currentlyPlaying = isPlaying;
+                                  updateWakeLock(isPlaying);
+                              } else if (durationMs <= 0 && incomingDurMs > 0) {
+                                  durationMs = incomingDurMs;
+                              }
                               isFavorite = obj.optBoolean("isFavorite", false);
                               repeatMode = obj.optString("repeatMode", "off");
-                              currentlyPlaying = isPlaying;
-
-                              if (wakeLock != null) {
-                                  if (isPlaying && !wakeLock.isHeld()) {
-                                      wakeLock.acquire(4 * 60 * 60 * 1000L);
-                                  } else if (!isPlaying && wakeLock.isHeld()) {
-                                      wakeLock.release();
-                                  }
-                              }
 
                               if (!nextCover.equals(currentCoverUrl)) {
                                   currentCoverUrl = nextCover;
@@ -367,12 +802,7 @@ jobs:
                               }
 
                               updateMediaSessionState();
-                              Notification notif = buildNotification();
-                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                  startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-                              } else {
-                                  startForeground(NOTIF_ID, notif);
-                              }
+                              refreshForegroundNotification();
                           } catch (Exception ignored) {
                           }
                       }
@@ -389,10 +819,12 @@ jobs:
                                           Bitmap bmp = BitmapFactory.decodeStream(is);
                                           if (bmp != null && urlStr.equals(currentCoverUrl)) {
                                               currentArtwork = bmp;
-                                              updateMediaSessionState();
-                                              if (notificationManager != null) {
-                                                  notificationManager.notify(NOTIF_ID, buildNotification());
-                                              }
+                                              mainHandler.post(() -> {
+                                                  updateMediaSessionState();
+                                                  if (notificationManager != null) {
+                                                      notificationManager.notify(NOTIF_ID, buildNotification());
+                                                  }
+                                              });
                                           }
                                       }
                                   }
@@ -560,7 +992,13 @@ jobs:
 
                       @Override
                       public void onDestroy() {
+                          mainHandler.removeCallbacks(progressTicker);
                           currentlyPlaying = false;
+                          nativeStreamActive = false;
+                          if (exoPlayer != null) {
+                              exoPlayer.release();
+                              exoPlayer = null;
+                          }
                           if (wakeLock != null && wakeLock.isHeld()) {
                               wakeLock.release();
                           }
@@ -579,9 +1017,8 @@ jobs:
                   }
               """))
 
-          # 4. Update MainActivity.java with WindowInsets safe areas, background WebView support, POST_NOTIFICATIONS, and JS-to-MediaService bridge
-          main_activity_path = "android/app/src/main/java/com/melodix/app/MainActivity.java"
-          os.makedirs(os.path.dirname(main_activity_path), exist_ok=True)
+          # 6. Update MainActivity.java: registerPlugin before super.onCreate, enforce WebView MarginLayoutParams safe areas, background audio support, and POST_NOTIFICATIONS
+          main_activity_path = os.path.join(java_pkg_dir, "MainActivity.java")
           with open(main_activity_path, "w", encoding="utf-8") as f:
               f.write(textwrap.dedent("""\
                   package com.melodix.app;
@@ -593,7 +1030,7 @@ jobs:
                   import android.os.Build;
                   import android.os.Bundle;
                   import android.view.View;
-                  import android.webkit.JavascriptInterface;
+                  import android.view.ViewGroup;
                   import android.webkit.WebView;
                   import androidx.core.app.ActivityCompat;
                   import androidx.core.content.ContextCompat;
@@ -622,29 +1059,10 @@ jobs:
                           });
                       }
 
-                      private class MeloDixMediaBridge {
-                          @JavascriptInterface
-                          public void updateState(String jsonPayload) {
-                              Intent intent = new Intent(MainActivity.this, MeloDixMediaService.class);
-                              intent.setAction(MeloDixMediaService.ACTION_UPDATE_STATE);
-                              intent.putExtra("payload", jsonPayload);
-                              ContextCompat.startForegroundService(MainActivity.this, intent);
-                          }
-
-                          @JavascriptInterface
-                          public void stop() {
-                              stopService(new Intent(MainActivity.this, MeloDixMediaService.class));
-                          }
-                      }
-
-                      @Override
                       @SuppressWarnings("deprecation")
-                      protected void onCreate(Bundle savedInstanceState) {
-                          super.onCreate(savedInstanceState);
-                          activeInstance = new WeakReference<>(this);
-
+                      private void applySystemBarInsets() {
                           int bg = Color.parseColor("#090611");
-                          WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+                          WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
                           getWindow().setStatusBarColor(bg);
                           getWindow().setNavigationBarColor(bg);
 
@@ -659,23 +1077,47 @@ jobs:
                           View contentView = findViewById(android.R.id.content);
                           if (contentView != null) {
                               contentView.setBackgroundColor(bg);
-                              ViewCompat.setOnApplyWindowInsetsListener(contentView, (v, windowInsets) -> {
-                                  Insets insets = windowInsets.getInsets(
-                                      WindowInsetsCompat.Type.systemBars()
-                                          | WindowInsetsCompat.Type.displayCutout()
-                                          | WindowInsetsCompat.Type.ime()
-                                  );
-                                  v.setPadding(insets.left, insets.top, insets.right, insets.bottom);
-                                  return WindowInsetsCompat.CONSUMED;
-                              });
-                              ViewCompat.requestApplyInsets(contentView);
                           }
 
                           if (this.getBridge() != null && this.getBridge().getWebView() != null) {
                               WebView webView = this.getBridge().getWebView();
                               webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
-                              webView.addJavascriptInterface(new MeloDixMediaBridge(), "MeloDixAndroidMedia");
+                              webView.setBackgroundColor(bg);
+                              if (webView.getParent() instanceof View) {
+                                  ((View) webView.getParent()).setBackgroundColor(bg);
+                              }
+                              ViewCompat.setOnApplyWindowInsetsListener(webView, (v, windowInsets) -> {
+                                  Insets insets = windowInsets.getInsets(
+                                      WindowInsetsCompat.Type.systemBars()
+                                          | WindowInsetsCompat.Type.displayCutout()
+                                          | WindowInsetsCompat.Type.ime()
+                                  );
+                                  ViewGroup.LayoutParams rawLp = v.getLayoutParams();
+                                  if (rawLp instanceof ViewGroup.MarginLayoutParams) {
+                                      ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) rawLp;
+                                      if (lp.leftMargin != insets.left
+                                          || lp.topMargin != insets.top
+                                          || lp.rightMargin != insets.right
+                                          || lp.bottomMargin != insets.bottom) {
+                                          lp.leftMargin = insets.left;
+                                          lp.topMargin = insets.top;
+                                          lp.rightMargin = insets.right;
+                                          lp.bottomMargin = insets.bottom;
+                                          v.setLayoutParams(lp);
+                                      }
+                                  }
+                                  return WindowInsetsCompat.CONSUMED;
+                              });
+                              ViewCompat.requestApplyInsets(webView);
                           }
+                      }
+
+                      @Override
+                      protected void onCreate(Bundle savedInstanceState) {
+                          registerPlugin(MeloDixMediaPlugin.class);
+                          super.onCreate(savedInstanceState);
+                          activeInstance = new WeakReference<>(this);
+                          applySystemBarInsets();
 
                           if (Build.VERSION.SDK_INT >= 33) {
                               if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -687,6 +1129,18 @@ jobs:
                                   );
                               }
                           }
+                      }
+
+                      @Override
+                      public void onStart() {
+                          super.onStart();
+                          applySystemBarInsets();
+                      }
+
+                      @Override
+                      public void onResume() {
+                          super.onResume();
+                          applySystemBarInsets();
                       }
 
                       @Override
@@ -715,10 +1169,9 @@ jobs:
                   }
               """))
 
-          # 5. Copy MeloDix app icons
+          # 7. Copy MeloDix app icons
           icon_512 = "public/pwa-512x512.png"
           icon_192 = "public/pwa-192x192.png"
-          res_dir = "android/app/src/main/res"
           for density in ["mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"]:
               target_dir = os.path.join(res_dir, density)
               if os.path.isdir(target_dir):
@@ -728,7 +1181,7 @@ jobs:
                       shutil.copyfile(src, os.path.join(target_dir, "ic_launcher_round.png"))
                       shutil.copyfile(src, os.path.join(target_dir, "ic_launcher_foreground.png"))
 
-          # 6. Ensure background audio permissions and MeloDixMediaService in AndroidManifest.xml
+          # 8. Ensure background audio permissions and MeloDixMediaService in AndroidManifest.xml
           manifest_path = "android/app/src/main/AndroidManifest.xml"
           if os.path.exists(manifest_path):
               ET.register_namespace('android', 'http://schemas.android.com/apk/res/android')
@@ -784,12 +1237,15 @@ jobs:
       - name: Publish APK to GitHub Releases (latest)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.app_version.outputs.version }}-android
-          name: MeloDix v${{ steps.app_version.outputs.version }} Android APK
+          tag_name: v${{ steps.app_version.outputs.version }}
+          name: MeloDix v${{ steps.app_version.outputs.version }}
           make_latest: true
           body: |
-            Compilación universal **v${{ steps.app_version.outputs.version }}** de **MeloDix** para Android 8.0+.
-            Descarga e instala `MeloDix.apk` directamente en tu dispositivo.
+            Compilaciones oficiales **v${{ steps.app_version.outputs.version }}** de **MeloDix**:
+            - **Android**: `MeloDix.apk`
+            - **Windows (Instalador)**: `MeloDix-Windows-Setup.exe`
+            - **Windows (Portable)**: `MeloDix-Windows-Portable.exe`
+            - **Linux**: `MeloDix-Linux.AppImage`
           files: |
             release-artifacts/MeloDix.apk
             release-artifacts/MeloDix-v${{ steps.app_version.outputs.version }}-universal.apk

@@ -112,7 +112,39 @@ const STORAGE_KEY = 'melodix_state_v1';
 const LEGACY_STORAGE_KEY = 'sonata_libre_state_v1';
 const PREFS_KEY = 'melodix_prefs_v1';
 const LISTENING_STORAGE_KEY = 'melodix_listening_v1';
+const HOME_FEED_CACHE_KEY = 'melodix:homeFeedCache:v1';
 const FALLBACK_ART = '/assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png';
+
+function loadCachedHomeFeed(): HomeFeedData | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(HOME_FEED_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<HomeFeedData> | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const charts = Array.isArray(parsed.charts) ? parsed.charts : [];
+    const moreForYou = Array.isArray(parsed.moreForYou) ? parsed.moreForYou : [];
+    const mixes = Array.isArray(parsed.mixes) ? parsed.mixes : [];
+    const audius = Array.isArray(parsed.audius) ? parsed.audius : [];
+    const forgottenFavorites = Array.isArray(parsed.forgottenFavorites)
+      ? parsed.forgottenFavorites
+      : [];
+    const featured = parsed.featured ?? null;
+    if (!featured && charts.length === 0 && moreForYou.length === 0 && audius.length === 0) {
+      return null;
+    }
+    return {
+      featured,
+      moreForYou,
+      mixes,
+      forgottenFavorites,
+      charts,
+      audius,
+    };
+  } catch {
+    return null;
+  }
+}
 
 const DEFAULT_PERSISTED: PersistedLibraryState = {
   favoriteIds: [],
@@ -253,11 +285,31 @@ function loadInitialListeningEvents(): ListeningEvent[] {
 export default function App() {
   const initialPersisted = useMemo(() => loadInitialState(), []);
   const initialPrefs = useMemo(() => loadInitialPreferences(), []);
+  const [initialCachedFeed] = useState<HomeFeedData | null>(() => loadCachedHomeFeed());
+  const initialCueTrack = useMemo(() => {
+    if (!initialCachedFeed) return null;
+    return (
+      initialCachedFeed.featured ??
+      initialCachedFeed.charts[0] ??
+      initialCachedFeed.moreForYou[0] ??
+      initialCachedFeed.mixes[0] ??
+      null
+    );
+  }, [initialCachedFeed]);
 
   const [savedStreamTracks, setSavedStreamTracks] = useState<Track[]>(
     initialPersisted.savedStreamTracks ?? [],
   );
-  const [streamSessionTracks, setStreamSessionTracks] = useState<Track[]>([]);
+  const [streamSessionTracks, setStreamSessionTracks] = useState<Track[]>(() => {
+    if (!initialCachedFeed) return [];
+    return initialCachedFeed.charts.length > 0
+      ? initialCachedFeed.charts
+      : [
+          ...(initialCachedFeed.featured ? [initialCachedFeed.featured] : []),
+          ...initialCachedFeed.moreForYou,
+          ...initialCachedFeed.mixes,
+        ];
+  });
   const [favoriteIds, setFavoriteIds] = useState<string[]>(initialPersisted.favoriteIds);
   const [playlists, setPlaylists] = useState<Playlist[]>(initialPersisted.playlists);
   const [volume, setVolume] = useState<number>(initialPersisted.volume);
@@ -295,12 +347,15 @@ export default function App() {
   const [librarySearchQuery, setLibrarySearchQuery] = useState('');
   const [selectedGenre, setSelectedGenre] = useState('Todos');
 
-  const [homeFeed, setHomeFeed] = useState<HomeFeedData | null>(null);
-  const [feedLoading, setFeedLoading] = useState(true);
+  const [homeFeed, setHomeFeed] = useState<HomeFeedData | null>(initialCachedFeed);
+  const hasHomeFeedRef = useRef<boolean>(Boolean(initialCachedFeed));
+  const [feedLoading, setFeedLoading] = useState<boolean>(() => !initialCachedFeed);
   const [feedError, setFeedError] = useState('');
 
-  const [currentTrackId, setCurrentTrackId] = useState<string | null>(null);
-  const currentTrackIdRef = useRef<string | null>(null);
+  const [currentTrackId, setCurrentTrackId] = useState<string | null>(
+    () => initialCueTrack?.id ?? null,
+  );
+  const currentTrackIdRef = useRef<string | null>(initialCueTrack?.id ?? null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [shuffle, setShuffle] = useState(false);
@@ -451,7 +506,9 @@ export default function App() {
   const canGoForward = historyIndex < viewHistory.length - 1;
 
   const loadFeed = useCallback(async () => {
-    setFeedLoading(true);
+    if (!hasHomeFeedRef.current) {
+      setFeedLoading(true);
+    }
     setFeedError('');
     try {
       const res = await fetch('/api/music/explore');
@@ -466,6 +523,20 @@ export default function App() {
         audius: Array.isArray(data.audius) ? data.audius : [],
       };
       setHomeFeed(parsedFeed);
+      hasHomeFeedRef.current = true;
+
+      const hasContent =
+        Boolean(parsedFeed.featured) ||
+        parsedFeed.charts.length > 0 ||
+        parsedFeed.moreForYou.length > 0 ||
+        parsedFeed.audius.length > 0;
+      if (hasContent) {
+        try {
+          window.localStorage.setItem(HOME_FEED_CACHE_KEY, JSON.stringify(parsedFeed));
+        } catch {
+          // Ignore storage quota issues
+        }
+      }
 
       const initialPool =
         parsedFeed.charts.length > 0
@@ -486,11 +557,13 @@ export default function App() {
         engineRef.current?.loadTrack(cueTrack, false);
       }
 
-      if (data.partialError) {
+      if (data.partialError && !hasContent) {
         setFeedError('No se pudo conectar con los catálogos externos.');
       }
     } catch {
-      setFeedError('Error al cargar música en tiempo real.');
+      if (!hasHomeFeedRef.current) {
+        setFeedError('Error al cargar música en tiempo real.');
+      }
     } finally {
       setFeedLoading(false);
     }
@@ -990,11 +1063,37 @@ export default function App() {
     engine.setPlaybackRate(playbackRate);
     engineRef.current = engine;
 
+    if (initialCueTrack && currentTrackIdRef.current === initialCueTrack.id) {
+      engine.loadTrack(initialCueTrack, false);
+    }
+
     return () => {
       engine.dispose();
       engineRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const patchTrackEverywhere = useCallback((patched: Track) => {
+    setStreamSessionTracks((prev) =>
+      prev.map((t) => (t.id === patched.id ? patched : t)),
+    );
+    setSavedStreamTracks((prev) =>
+      prev.map((t) => (t.id === patched.id ? patched : t)),
+    );
+    setHomeFeed((prev) => {
+      if (!prev) return prev;
+      const mapFn = (t: Track) => (t.id === patched.id ? patched : t);
+      return {
+        ...prev,
+        featured: prev.featured ? mapFn(prev.featured) : null,
+        moreForYou: prev.moreForYou.map(mapFn),
+        mixes: prev.mixes.map(mapFn),
+        forgottenFavorites: prev.forgottenFavorites.map(mapFn),
+        charts: prev.charts.map(mapFn),
+        audius: prev.audius.map(mapFn),
+      };
+    });
   }, []);
 
   const resolveAndLoadTrack = useCallback((track: Track, autoPlay: boolean) => {
@@ -1028,9 +1127,7 @@ export default function App() {
             setStreamSessionTracks((prev) =>
               prev.map((t) => (t.id === track.id ? patched : t)),
             );
-            setSavedStreamTracks((prev) =>
-              prev.map((t) => (t.id === track.id ? patched : t)),
-            );
+            patchTrackEverywhere(patched);
             engineRef.current?.loadTrack(patched, autoPlay);
           } else {
             engineRef.current?.loadTrack(track, autoPlay);
@@ -1077,12 +1174,7 @@ export default function App() {
             sampleRateLabel: resolved.sampleRateLabel ?? track.sampleRateLabel,
           };
 
-          setStreamSessionTracks((prev) =>
-            prev.map((t) => (t.id === track.id ? patched : t)),
-          );
-          setSavedStreamTracks((prev) =>
-            prev.map((t) => (t.id === track.id ? patched : t)),
-          );
+          patchTrackEverywhere(patched);
 
           if (currentTrackIdRef.current === track.id) {
             engineRef.current?.loadTrack(patched, autoPlay);
@@ -1090,7 +1182,7 @@ export default function App() {
         },
       )
       .catch(() => {});
-  }, []);
+  }, [patchTrackEverywhere]);
 
   const playSpecificTrack = useCallback(
     (track: Track, customQueue?: Track[], openLyrics = false) => {
@@ -1105,11 +1197,19 @@ export default function App() {
         );
       }
 
+      const startCurrentTrack = () => {
+        if (isCapacitorNative() && track.sourceType === 'stream' && !track.streamUrl) {
+          resolveAndLoadTrack(track, true);
+        } else {
+          engine.play();
+        }
+        setIsPlaying(true);
+      };
+
       if (track.id === currentTrackId) {
         if (openLyrics) {
           if (!isPlaying) {
-            engine.play();
-            setIsPlaying(true);
+            startCurrentTrack();
           }
           if (autoOpenLyricsOnPlay) {
             navigateTo({ type: 'lyrics' });
@@ -1120,8 +1220,7 @@ export default function App() {
           engine.pause();
           setIsPlaying(false);
         } else {
-          engine.play();
-          setIsPlaying(true);
+          startCurrentTrack();
         }
         return;
       }
@@ -1499,7 +1598,11 @@ export default function App() {
       engine.pause();
       setIsPlaying(false);
     } else {
-      engine.play();
+      if (isCapacitorNative() && currentTrack.sourceType === 'stream' && !currentTrack.streamUrl) {
+        resolveAndLoadTrack(currentTrack, true);
+      } else {
+        engine.play();
+      }
       setIsPlaying(true);
     }
   };
@@ -1550,8 +1653,13 @@ export default function App() {
         if (!isPlayingRef.current) handleSyncedTogglePlay();
         return;
       }
-      if (!currentTrackRef.current) return;
-      engineRef.current?.play();
+      const tr = currentTrackRef.current;
+      if (!tr) return;
+      if (isCapacitorNative() && tr.sourceType === 'stream' && !tr.streamUrl) {
+        resolveAndLoadTrack(tr, true);
+      } else {
+        engineRef.current?.play();
+      }
       setIsPlaying(true);
     },
     pause: () => {
@@ -1568,12 +1676,17 @@ export default function App() {
         return;
       }
       const engine = engineRef.current;
-      if (!engine || !currentTrackRef.current) return;
+      const tr = currentTrackRef.current;
+      if (!engine || !tr) return;
       if (isPlayingRef.current) {
         engine.pause();
         setIsPlaying(false);
       } else {
-        engine.play();
+        if (isCapacitorNative() && tr.sourceType === 'stream' && !tr.streamUrl) {
+          resolveAndLoadTrack(tr, true);
+        } else {
+          engine.play();
+        }
         setIsPlaying(true);
       }
     },
@@ -1596,17 +1709,24 @@ export default function App() {
   };
 
   useEffect(() => {
-    return registerNativeMediaHandler((action, value) => {
-      const ctrl = mediaControlsRef.current;
-      if (action === 'play') ctrl.play();
-      else if (action === 'pause') ctrl.pause();
-      else if (action === 'toggle') ctrl.toggle();
-      else if (action === 'next') ctrl.next();
-      else if (action === 'prev') ctrl.prev();
-      else if (action === 'seek' && typeof value === 'number') ctrl.seek(value);
-      else if (action === 'favorite') ctrl.favorite();
-      else if (action === 'repeat') ctrl.repeat();
-    });
+    return registerNativeMediaHandler(
+      (action, value) => {
+        const ctrl = mediaControlsRef.current;
+        if (action === 'play') ctrl.play();
+        else if (action === 'pause') ctrl.pause();
+        else if (action === 'toggle') ctrl.toggle();
+        else if (action === 'next') ctrl.next();
+        else if (action === 'prev') ctrl.prev();
+        else if (action === 'seek' && typeof value === 'number') ctrl.seek(value);
+        else if (action === 'favorite') ctrl.favorite();
+        else if (action === 'repeat') ctrl.repeat();
+        else if (action === 'ended') engineRef.current?.handleNativeEnded();
+        else if (action === 'nativeError') engineRef.current?.handleNativeError();
+      },
+      ({ positionSec, durationSec }) => {
+        engineRef.current?.handleNativePlaybackState(positionSec, durationSec);
+      },
+    );
   }, []);
 
   useEffect(() => {

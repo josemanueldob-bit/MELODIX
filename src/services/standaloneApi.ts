@@ -774,18 +774,26 @@ function jsonResponse(data: unknown, status = 200): Response {
   });
 }
 
+const exploreCache = new Map<string, { payload: unknown; expiresAt: number }>();
+
 async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response> {
   const pathname = url.pathname;
 
   if (pathname === '/api/music/explore') {
     const genre = url.searchParams.get('genre') ?? undefined;
+    const cacheKey = genre || 'all';
+    const cached = exploreCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return jsonResponse(cached.payload);
+    }
+
     const audParams = new URLSearchParams({ limit: '16', app_name: 'MeloDix' });
     if (genre && genre !== 'Todos') audParams.set('genre', genre);
 
     const [homeRes, urbanRes, popRes, audRes] = await Promise.allSettled([
       fetchYouTubeMusicHome(),
-      searchYouTubeMusic('éxitos urbanos 2026', 16, 'songs'),
-      searchYouTubeMusic('top hits pop electrónica 2026', 16, 'songs'),
+      searchYouTubeMusic('éxitos urbanos 2026', 14, 'songs'),
+      searchYouTubeMusic('top hits pop electrónica 2026', 14, 'songs'),
       fetchAudiusList(`https://api.audius.co/v1/tracks/trending?${audParams.toString()}`),
     ]);
 
@@ -793,10 +801,10 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     const urban = urbanRes.status === 'fulfilled' ? urbanRes.value : [];
     const pop = popRes.status === 'fulfilled' ? popRes.value : [];
     const audius = audRes.status === 'fulfilled' ? audRes.value : [];
-    const charts = await enrichDirect(dedupeTracks([urban, pop, home]), 8);
-    const mixes = await enrichDirect(dedupeTracks([home, urban, pop]).slice(0, 9), 6);
+    const charts = dedupeTracks([urban, pop, home]);
+    const mixes = dedupeTracks([home, urban, pop]).slice(0, 9);
 
-    return jsonResponse({
+    const payload = {
       featured: charts[0] ?? audius[0] ?? null,
       moreForYou: charts.slice(1, 4),
       mixes,
@@ -804,7 +812,16 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
       charts,
       audius,
       partialError: charts.length === 0 && audius.length === 0,
-    });
+    };
+
+    if (!payload.partialError) {
+      exploreCache.set(cacheKey, {
+        payload,
+        expiresAt: Date.now() + 5 * 60 * 1000,
+      });
+    }
+
+    return jsonResponse(payload);
   }
 
   if (pathname === '/api/catalog/spanish/artists') {
@@ -1400,6 +1417,10 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
       sizeBytes: null,
       releasesPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases',
       actionsPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/actions',
+      desktopAvailable: true,
+      desktopWindowsUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix-Windows-Setup.exe',
+      desktopPortableUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix-Windows-Portable.exe',
+      desktopLinuxUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix-Linux.AppImage',
     });
   }
 

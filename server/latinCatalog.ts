@@ -16,7 +16,10 @@ import type { CatalogReleaseRecord, CatalogTrackRecord } from './spanishCatalog.
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const LATIN_CATALOG_PATH = path.resolve(__dirname, '../data/latin-catalog.json');
+const DATA_ROOT = process.env.MELODIX_APP_ROOT
+  ? path.resolve(process.env.MELODIX_APP_ROOT)
+  : path.resolve(__dirname, '..');
+const LATIN_CATALOG_PATH = path.resolve(DATA_ROOT, 'data/latin-catalog.json');
 
 export interface LatinArtistRegistryEntry {
   slug: string;

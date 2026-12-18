@@ -7,3 +7,7 @@ coverage/
 .env*
 !.env.example
 public/catalog-data/
+dist-electron/
+release-desktop/
+build-assets/
+electron-builder.json

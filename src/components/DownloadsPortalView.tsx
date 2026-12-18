@@ -31,15 +31,23 @@ interface ApkReleaseStatus {
   sizeBytes: number | null;
   releasesPageUrl: string;
   actionsPageUrl: string;
+  desktopAvailable?: boolean;
+  desktopWindowsUrl?: string;
+  desktopPortableUrl?: string;
+  desktopLinuxUrl?: string;
 }
 
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix.apk',
-  version: 'v0.4',
+  version: 'v1.0.1',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/actions',
+  desktopAvailable: false,
+  desktopWindowsUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix-Windows-Setup.exe',
+  desktopPortableUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix-Windows-Portable.exe',
+  desktopLinuxUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix-Linux.AppImage',
 };
 
 const METRICS = [
@@ -241,7 +249,7 @@ export function DownloadsPortalView({ onNavigate }: DownloadsPortalViewProps) {
           El reproductor musical de código abierto con catálogo global, letras sincronizadas ampliadas, ecualizador de 5 bandas y salas en grupo.
         </p>
 
-        <div className="pt-2 flex flex-col items-center gap-3">
+        <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
             onClick={() => void handleDownloadApk()}
@@ -253,10 +261,22 @@ export function DownloadsPortalView({ onNavigate }: DownloadsPortalViewProps) {
             </span>
           </button>
 
-          <p className="text-xs text-[#9E91BF]">
-            Android 8.0+ · Windows · macOS · Web · GPL-3.0
-          </p>
+          {apkStatus.desktopAvailable && apkStatus.desktopWindowsUrl && (
+            <a
+              href={apkStatus.desktopWindowsUrl}
+              download="MeloDix-Windows-Setup.exe"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 px-5 py-3.5 rounded-full border border-[#432D75] bg-[#160F2A] hover:bg-[#221640] text-sm font-semibold text-white transition-all whitespace-nowrap"
+            >
+              <Laptop className="h-4 w-4 text-[#C084FC]" aria-hidden="true" />
+              <span>Descargar para Windows (.exe)</span>
+            </a>
+          )}
         </div>
+
+        <p className="text-xs text-[#9E91BF]">
+          Android 8.0+ · Windows (.exe) · Linux (.AppImage) · Web · GPL-3.0
+        </p>
 
         {/* 4 Metric Tiles */}
         <div className="mt-4 w-full grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -348,39 +368,73 @@ export function DownloadsPortalView({ onNavigate }: DownloadsPortalViewProps) {
 
           {/* 3x2 Secondary Platform Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            <button
-              type="button"
-              onClick={handleDownloadWindowsBat}
-              className="text-left rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] p-4 flex flex-col gap-1.5 transition-colors"
-            >
-              <span className="font-mono text-[11px] uppercase tracking-wider text-[#C084FC] flex items-center gap-1.5">
-                <Laptop className="h-3.5 w-3.5" aria-hidden="true" />
-                Escritorio
-              </span>
-              <span className="font-display text-sm font-bold text-white">
-                Windows (.bat)
-              </span>
-              <span className="text-xs text-[#A79EC4] leading-relaxed">
-                Descarga directa para abrir MeloDix como aplicación nativa sin barras.
-              </span>
-            </button>
+            {apkStatus.desktopAvailable && apkStatus.desktopWindowsUrl ? (
+              <a
+                href={apkStatus.desktopWindowsUrl}
+                download="MeloDix-Windows-Setup.exe"
+                rel="noopener noreferrer"
+                className="text-left rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] p-4 flex flex-col gap-1.5 transition-colors"
+              >
+                <span className="font-mono text-[11px] uppercase tracking-wider text-[#C084FC] flex items-center gap-1.5">
+                  <Laptop className="h-3.5 w-3.5" aria-hidden="true" />
+                  Escritorio Windows
+                </span>
+                <span className="font-display text-sm font-bold text-white">
+                  Instalador Windows (.exe)
+                </span>
+                <span className="text-xs text-[#A79EC4] leading-relaxed">
+                  App nativa de escritorio para Windows 10 y 11 sin depender del navegador.
+                </span>
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={handleDownloadWindowsBat}
+                className="text-left rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] p-4 flex flex-col gap-1.5 transition-colors"
+              >
+                <span className="font-mono text-[11px] uppercase tracking-wider text-[#C084FC] flex items-center gap-1.5">
+                  <Laptop className="h-3.5 w-3.5" aria-hidden="true" />
+                  Escritorio Windows
+                </span>
+                <span className="font-display text-sm font-bold text-white">
+                  Windows (.bat / .exe en GitHub)
+                </span>
+                <span className="text-xs text-[#A79EC4] leading-relaxed">
+                  Ejecuta Build Desktop Apps en GitHub Actions para obtener el .exe o usa este acceso directo.
+                </span>
+              </button>
+            )}
 
             <a
-              href={apkStatus.available ? apkStatus.downloadUrl : apkStatus.releasesPageUrl}
-              target={apkStatus.available ? undefined : '_blank'}
+              href={
+                apkStatus.desktopAvailable && apkStatus.desktopPortableUrl
+                  ? apkStatus.desktopPortableUrl
+                  : apkStatus.available
+                    ? apkStatus.downloadUrl
+                    : apkStatus.releasesPageUrl
+              }
+              target={apkStatus.desktopAvailable || apkStatus.available ? undefined : '_blank'}
               rel="noopener noreferrer"
-              download={apkStatus.available ? 'MeloDix.apk' : undefined}
+              download={
+                apkStatus.desktopAvailable
+                  ? 'MeloDix-Windows-Portable.exe'
+                  : apkStatus.available
+                    ? 'MeloDix.apk'
+                    : undefined
+              }
               className="rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] p-4 flex flex-col gap-1.5 transition-colors"
             >
               <span className="font-mono text-[11px] uppercase tracking-wider text-[#C084FC] flex items-center gap-1.5">
                 <Tv className="h-3.5 w-3.5" aria-hidden="true" />
-                Android TV y Tablet
+                {apkStatus.desktopAvailable ? 'Windows Portable' : 'Android TV y Tablet'}
               </span>
               <span className="font-display text-sm font-bold text-white">
-                APK Universal adaptable
+                {apkStatus.desktopAvailable ? 'Windows Portable (.exe)' : 'APK Universal adaptable'}
               </span>
               <span className="text-xs text-[#A79EC4] leading-relaxed">
-                Compatible con pantallas panorámicas, móviles y tablets Android.
+                {apkStatus.desktopAvailable
+                  ? 'Versión sin instalación: descarga el ejecutable, haz doble clic y escucha.'
+                  : 'Compatible con pantallas panorámicas, móviles y tablets Android.'}
               </span>
             </a>
 
@@ -412,26 +466,33 @@ export function DownloadsPortalView({ onNavigate }: DownloadsPortalViewProps) {
                 Desarrolladores
               </span>
               <span className="font-display text-sm font-bold text-white">
-                GitHub Actions APK
+                GitHub Actions (APK & Escritorio)
               </span>
               <span className="text-xs text-[#A79EC4] leading-relaxed">
-                Workflow Capacitor listo para generar y publicar nuevas versiones .apk.
+                Flujos automáticos para compilar MeloDix.apk, Windows (.exe) y Linux (.AppImage).
               </span>
             </a>
 
             <a
-              href="/"
+              href={
+                apkStatus.desktopAvailable && apkStatus.desktopLinuxUrl
+                  ? apkStatus.desktopLinuxUrl
+                  : '/'
+              }
+              download={apkStatus.desktopAvailable ? 'MeloDix-Linux.AppImage' : undefined}
               className="rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] p-4 flex flex-col gap-1.5 transition-colors"
             >
               <span className="font-mono text-[11px] uppercase tracking-wider text-[#C084FC] flex items-center gap-1.5">
                 <Monitor className="h-3.5 w-3.5" aria-hidden="true" />
-                macOS · Linux · Web
+                Linux · macOS · Web
               </span>
               <span className="font-display text-sm font-bold text-white">
-                Reproductor en navegador
+                {apkStatus.desktopAvailable ? 'Linux (.AppImage)' : 'Reproductor en navegador'}
               </span>
               <span className="text-xs text-[#A79EC4] leading-relaxed">
-                Ejecuta MeloDix al instante desde cualquier sistema operativo.
+                {apkStatus.desktopAvailable
+                  ? 'Paquete universal AppImage para distribuciones Linux de 64 bits.'
+                  : 'Ejecuta MeloDix al instante desde cualquier sistema operativo.'}
               </span>
             </a>
 

@@ -1,0 +1,207 @@
+name: Build Desktop Apps (Windows & Linux)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'src/**'
+      - 'server/**'
+      - 'server.ts'
+      - 'electron/**'
+      - 'public/**'
+      - 'package.json'
+      - '.github/workflows/build-desktop.yml'
+  workflow_dispatch:
+    inputs:
+      app_version:
+        description: 'Optional version override (e.g. 1.0.2). Leave empty to use package.json version.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win
+            artifact_name: MeloDix-Desktop-Windows
+          - os: ubuntu-latest
+            platform: linux
+            artifact_name: MeloDix-Desktop-Linux
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Resolve MeloDix Desktop version
+        id: app_version
+        env:
+          VERSION_OVERRIDE: ${{ github.event.inputs.app_version || '' }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            const raw = (process.env.VERSION_OVERRIDE || pkg.version || '1.0.1').trim().replace(/^v/i, '');
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + raw + '\n');
+            console.log('Resolved Desktop version:', raw);
+          "
+
+      - name: Install dependencies and build web + server bundle
+        shell: bash
+        run: |
+          npm install --legacy-peer-deps
+          npm run build
+          mkdir -p dist-electron
+          npx esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-electron/server.mjs
+
+      - name: Prepare desktop icons & electron-builder config
+        shell: bash
+        env:
+          APP_VERSION: ${{ steps.app_version.outputs.version }}
+        run: |
+          python3 - <<'PY' || python - <<'PY'
+          import json, os, subprocess, sys
+
+          # Ensure Pillow is available to generate Windows .ico cleanly
+          try:
+              from PIL import Image
+          except ImportError:
+              subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "pillow"])
+              from PIL import Image
+
+          os.makedirs("build-assets", exist_ok=True)
+          src_png = "public/pwa-512x512.png"
+          if os.path.exists(src_png):
+              img = Image.open(src_png).convert("RGBA")
+              img.save("build-assets/icon.png")
+              img.save(
+                  "build-assets/icon.ico",
+                  format="ICO",
+                  sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)],
+              )
+
+          cfg = {
+              "appId": "com.melodix.desktop",
+              "productName": "MeloDix",
+              "extraMetadata": {
+                  "name": "melodix",
+                  "version": os.environ["APP_VERSION"],
+                  "main": "electron/main.cjs",
+              },
+              "asar": False,
+              "directories": {
+                  "output": "release-desktop",
+                  "buildResources": "build-assets",
+              },
+              "files": [
+                  "electron/**/*",
+                  "dist/**/*",
+                  "dist-electron/**/*",
+                  "data/*.json",
+                  "public/pwa-512x512.png",
+                  "public/pwa-192x192.png",
+                  "public/descargas.html",
+                  "package.json",
+              ],
+              "win": {
+                  "target": [
+                      {"target": "nsis", "arch": ["x64"]},
+                      {"target": "portable", "arch": ["x64"]},
+                  ],
+                  "icon": "build-assets/icon.ico",
+              },
+              "nsis": {
+                  "oneClick": False,
+                  "allowToChangeInstallationDirectory": True,
+                  "createDesktopShortcut": True,
+                  "createStartMenuShortcut": True,
+                  "artifactName": "MeloDix-Windows-Setup.exe",
+              },
+              "portable": {
+                  "artifactName": "MeloDix-Windows-Portable.exe",
+              },
+              "linux": {
+                  "target": ["AppImage"],
+                  "category": "AudioVideo;Music;",
+                  "icon": "build-assets/icon.png",
+                  "artifactName": "MeloDix-Linux.AppImage",
+              },
+          }
+          with open("electron-builder.json", "w", encoding="utf-8") as f:
+              json.dump(cfg, f, indent=2)
+          PY
+
+      - name: Install Electron tooling and package desktop app
+        shell: bash
+        run: |
+          npm install --no-save --legacy-peer-deps electron@^35.0.0 electron-builder@^25.1.8
+          npx electron-builder --config electron-builder.json --${{ matrix.platform }} --publish never
+
+      - name: Stage desktop release artifacts
+        shell: bash
+        run: |
+          mkdir -p staged-desktop
+          if [ "${{ matrix.platform }}" = "win" ]; then
+            cp release-desktop/MeloDix-Windows-Setup.exe staged-desktop/
+            cp release-desktop/MeloDix-Windows-Portable.exe staged-desktop/
+          else
+            cp release-desktop/MeloDix-Linux.AppImage staged-desktop/
+          fi
+
+      - name: Upload desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: staged-desktop/*
+
+  publish-desktop-release:
+    needs: build-desktop
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve MeloDix Desktop version
+        id: app_version
+        env:
+          VERSION_OVERRIDE: ${{ github.event.inputs.app_version || '' }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            const raw = (process.env.VERSION_OVERRIDE || pkg.version || '1.0.1').trim().replace(/^v/i, '');
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + raw + '\n');
+          "
+
+      - name: Download built Windows & Linux packages
+        uses: actions/download-artifact@v4
+        with:
+          path: desktop-downloads
+          merge-multiple: true
+
+      - name: Publish Desktop installers to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.app_version.outputs.version }}
+          name: MeloDix v${{ steps.app_version.outputs.version }}
+          make_latest: true
+          body: |
+            Compilaciones oficiales **v${{ steps.app_version.outputs.version }}** de **MeloDix**:
+            - **Android**: `MeloDix.apk`
+            - **Windows (Instalador)**: `MeloDix-Windows-Setup.exe`
+            - **Windows (Portable)**: `MeloDix-Windows-Portable.exe`
+            - **Linux**: `MeloDix-Linux.AppImage`
+          files: desktop-downloads/*

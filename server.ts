@@ -7,9 +7,9 @@ import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import fs from 'node:fs';
 import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer as createViteServer } from 'vite';
 import {
   normalizeCatalogText,
   spanishCatalogStore,
@@ -25,7 +25,11 @@ import { normalizeMusicGenre } from './src/utils/genre.ts';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = process.env.PORT !== undefined && process.env.PORT !== '' ? Number(process.env.PORT) : 3000;
+const HOST = process.env.MELODIX_HOST || '0.0.0.0';
+const APP_ROOT = process.env.MELODIX_APP_ROOT
+  ? path.resolve(process.env.MELODIX_APP_ROOT)
+  : __dirname;
 const FETCH_TIMEOUT_MS = 6500;
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -2351,11 +2355,18 @@ async function startServer() {
     sizeBytes: number | null;
     releasesPageUrl: string;
     actionsPageUrl: string;
+    desktopAvailable?: boolean;
+    desktopWindowsUrl?: string;
+    desktopPortableUrl?: string;
+    desktopLinuxUrl?: string;
   } | null = null;
 
   app.get('/api/releases/apk-status', async (_req: Request, res: Response) => {
     const repoSlug = 'josemanueldob-bit/MeloDix0.5';
     const fallbackUrl = `https://github.com/${repoSlug}/releases/latest/download/MeloDix.apk`;
+    const fallbackWinUrl = `https://github.com/${repoSlug}/releases/latest/download/MeloDix-Windows-Setup.exe`;
+    const fallbackWinPortableUrl = `https://github.com/${repoSlug}/releases/latest/download/MeloDix-Windows-Portable.exe`;
+    const fallbackLinuxUrl = `https://github.com/${repoSlug}/releases/latest/download/MeloDix-Linux.AppImage`;
     const releasesPageUrl = `https://github.com/${repoSlug}/releases`;
     const actionsPageUrl = `https://github.com/${repoSlug}/actions`;
 
@@ -2383,18 +2394,31 @@ async function startServer() {
             size?: number;
           }>;
         };
-        const apkAsset = (release.assets ?? []).find((a) =>
-          (a.name ?? '').toLowerCase().endsWith('.apk'),
+        const assets = release.assets ?? [];
+        const apkAsset = assets.find((a) => (a.name ?? '').toLowerCase().endsWith('.apk'));
+        const winSetupAsset = assets.find((a) =>
+          (a.name ?? '').toLowerCase().includes('setup') && (a.name ?? '').toLowerCase().endsWith('.exe'),
         );
-        if (apkAsset?.browser_download_url) {
+        const winPortableAsset = assets.find((a) =>
+          (a.name ?? '').toLowerCase().includes('portable') && (a.name ?? '').toLowerCase().endsWith('.exe'),
+        );
+        const linuxAsset = assets.find((a) => (a.name ?? '').toLowerCase().endsWith('.appimage'));
+
+        if (apkAsset?.browser_download_url || winSetupAsset?.browser_download_url || linuxAsset?.browser_download_url) {
           apkStatusCache = {
             checkedAt: Date.now(),
-            available: true,
-            downloadUrl: apkAsset.browser_download_url,
-            version: release.tag_name || 'v0.4',
-            sizeBytes: typeof apkAsset.size === 'number' ? apkAsset.size : null,
+            available: Boolean(apkAsset?.browser_download_url),
+            downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
+            version: release.tag_name || 'v1.0.1',
+            sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
             releasesPageUrl: release.html_url || releasesPageUrl,
             actionsPageUrl,
+            desktopAvailable: Boolean(
+              winSetupAsset?.browser_download_url || winPortableAsset?.browser_download_url || linuxAsset?.browser_download_url,
+            ),
+            desktopWindowsUrl: winSetupAsset?.browser_download_url || fallbackWinUrl,
+            desktopPortableUrl: winPortableAsset?.browser_download_url || fallbackWinPortableUrl,
+            desktopLinuxUrl: linuxAsset?.browser_download_url || fallbackLinuxUrl,
           };
           res.json(apkStatusCache);
           return;
@@ -2408,17 +2432,21 @@ async function startServer() {
       checkedAt: Date.now(),
       available: false,
       downloadUrl: fallbackUrl,
-      version: 'v0.4',
+      version: 'v1.0.1',
       sizeBytes: null,
       releasesPageUrl,
       actionsPageUrl,
+      desktopAvailable: false,
+      desktopWindowsUrl: fallbackWinUrl,
+      desktopPortableUrl: fallbackWinPortableUrl,
+      desktopLinuxUrl: fallbackLinuxUrl,
     };
     res.json(apkStatusCache);
   });
 
   const portalCandidates = [
-    path.resolve(__dirname, 'public/descargas.html'),
-    path.resolve(__dirname, 'dist/descargas.html'),
+    path.resolve(APP_ROOT, 'public/descargas.html'),
+    path.resolve(APP_ROOT, 'dist/descargas.html'),
   ];
   const servePortalPage = (_req: Request, res: Response) => {
     const target = portalCandidates.find((p) => fs.existsSync(p));
@@ -2434,6 +2462,7 @@ async function startServer() {
   const httpServer = http.createServer(app);
 
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: hmrDisabled
@@ -2443,7 +2472,7 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(__dirname, 'dist');
+    const distPath = path.resolve(APP_ROOT, 'dist');
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
       const indexFile = path.join(distPath, 'index.html');
@@ -2455,9 +2484,16 @@ async function startServer() {
     });
   }
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`MeloDix server listening on http://localhost:${PORT}`);
+  return await new Promise<{ port: number; server: http.Server }>((resolve) => {
+    httpServer.listen(PORT, HOST, () => {
+      const addr = httpServer.address() as AddressInfo | null;
+      const boundPort = addr?.port ?? PORT;
+      console.log(`MeloDix server listening on http://localhost:${boundPort}`);
+      resolve({ port: boundPort, server: httpServer });
+    });
   });
 }
 
-void startServer();
+if (process.env.MELODIX_ELECTRON !== '1') {
+  void startServer();
+}
