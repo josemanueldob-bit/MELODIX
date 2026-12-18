@@ -17,7 +17,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { NavView, Playlist } from '../types/music';
+import type { AppLanguage, NavView, Playlist } from '../types/music';
+import { getTranslations } from '../utils/i18n';
 import { getActiveWrappedYear, isWrappedSeasonActive } from '../utils/wrappedStats';
 
 interface SidebarProps {
@@ -33,6 +34,7 @@ interface SidebarProps {
   onDeletePlaylist: (playlistId: string) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  language?: AppLanguage;
 }
 
 export function Sidebar({
@@ -48,7 +50,9 @@ export function Sidebar({
   onDeletePlaylist,
   mobileOpen,
   onCloseMobile,
+  language = 'es',
 }: SidebarProps) {
+  const t = getTranslations(language).sidebar;
   const handleSelect = (view: NavView) => {
     onSelectView(view);
     onCloseMobile();
@@ -64,8 +68,8 @@ export function Sidebar({
     badge?: string | number;
     view: NavView;
   }> = [
-    { key: 'home', label: 'Inicio', icon: Home, view: { type: 'home' } },
-    { key: 'stats', label: 'Estadísticas', icon: BarChart2, view: { type: 'stats' } },
+    { key: 'home', label: t.home, icon: Home, view: { type: 'home' } },
+    { key: 'stats', label: t.stats, icon: BarChart2, view: { type: 'stats' } },
     ...(wrappedActive
       ? [
           {
@@ -76,16 +80,16 @@ export function Sidebar({
           },
         ]
       : []),
-    { key: 'explore', label: 'Explorar', icon: Compass, view: { type: 'explore' } },
+    { key: 'explore', label: t.explore, icon: Compass, view: { type: 'explore' } },
     {
       key: 'together',
-      label: 'MeloDix Together',
+      label: t.together,
       icon: Users,
       ...(togetherPendingCount > 0 ? { badge: togetherPendingCount } : {}),
       view: { type: 'together' },
     },
-    { key: 'library', label: 'Biblioteca', icon: Disc3, badge: totalCount, view: { type: 'library' } },
-    { key: 'favorites', label: 'Favoritos', icon: Heart, badge: favoriteCount, view: { type: 'favorites' } },
+    { key: 'library', label: t.library, icon: Disc3, badge: totalCount, view: { type: 'library' } },
+    { key: 'favorites', label: t.favorites, icon: Heart, badge: favoriteCount, view: { type: 'favorites' } },
   ];
 
   const isSettingsActive = activeView.type === 'settings';
@@ -94,8 +98,8 @@ export function Sidebar({
     <button
       type="button"
       onClick={() => handleSelect({ type: 'settings' })}
-      title="Ajustes y licencias"
-      aria-label="Ajustes"
+      title={t.settingsTitle}
+      aria-label={t.settings}
       aria-current={isSettingsActive ? 'page' : undefined}
       className={`w-full flex items-center rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
         expandedDesktop || mobileOpen
@@ -109,7 +113,7 @@ export function Sidebar({
     >
       <span className="flex items-center gap-2.5">
         <Settings className="h-[18px] w-[18px] text-[#C084FC] shrink-0" aria-hidden="true" />
-        <span className={expandedDesktop ? 'inline' : 'lg:hidden'}>Ajustes</span>
+        <span className={expandedDesktop ? 'inline' : 'lg:hidden'}>{t.settings}</span>
       </span>
     </button>
   );
@@ -127,10 +131,10 @@ export function Sidebar({
         className={`fixed inset-y-0 left-0 z-50 shrink-0 bg-[#0A0713] border-r border-[#241A3D] flex flex-col transition-all duration-200 lg:static lg:translate-x-0 ${
           mobileOpen ? 'translate-x-0 w-64' : '-translate-x-full'
         } ${expandedDesktop ? 'lg:w-60' : 'lg:w-[68px]'}`}
-        aria-label="Navegación principal"
+        aria-label={t.mainNavLabel}
       >
         <div
-          className={`px-3 pt-[calc(0.75rem+var(--safe-top))] pb-[calc(2rem+var(--safe-bottom))] flex flex-col gap-4 overflow-y-auto lg:flex-1 lg:min-h-0 lg:pt-3 lg:pb-4 ${
+          className={`px-3 pt-[calc(0.5rem+var(--safe-top))] pb-[calc(0.75rem+var(--safe-bottom))] flex flex-col gap-4 overflow-y-auto lg:flex-1 lg:min-h-0 lg:pt-3 lg:pb-4 ${
             expandedDesktop ? 'lg:p-4' : ''
           }`}
         >
@@ -154,14 +158,14 @@ export function Sidebar({
             <button
               type="button"
               onClick={onCloseMobile}
-              aria-label="Cerrar menú lateral"
+              aria-label={t.closeMobile}
               className="p-1.5 rounded-md text-[#A79EC4] hover:text-[#F5F3FF] hover:bg-[#1D1433]"
             >
               <X className="h-5 w-5" />
             </button>
           </div>
 
-          <nav className="flex flex-col gap-1.5" aria-label="Biblioteca musical">
+          <nav className="flex flex-col gap-1.5" aria-label={t.libraryNavLabel}>
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeView.type === item.key;
@@ -213,13 +217,13 @@ export function Sidebar({
                   expandedDesktop ? 'block' : 'hidden lg:hidden'
                 } ${mobileOpen ? '!block' : ''}`}
               >
-                Listas
+                {t.playlists}
               </h2>
               <button
                 type="button"
                 onClick={onOpenNewPlaylist}
-                title="Crear nueva lista de reproducción"
-                aria-label="Crear nueva lista de reproducción"
+                title={t.newPlaylist}
+                aria-label={t.newPlaylist}
                 className="p-2 rounded-lg text-[#9687BC] hover:text-[#C084FC] hover:bg-[#1A1130] transition-colors"
               >
                 <Plus className="h-4 w-4" />
@@ -265,7 +269,7 @@ export function Sidebar({
                       <button
                         type="button"
                         onClick={() => onDeletePlaylist(pl.id)}
-                        aria-label={`Eliminar lista "${pl.name}"`}
+                        aria-label={t.deletePlaylist(pl.name)}
                         className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1.5 rounded-md text-[#8B7FA8] hover:text-[#F87171] transition-opacity shrink-0"
                       >
                         <Trash2 className="h-3.5 w-3.5" />

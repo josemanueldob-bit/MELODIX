@@ -246,7 +246,7 @@ export function LyricsView({
 
   if (stageTab === 'stats') {
     return (
-      <div className="flex flex-col gap-5 px-3 pt-[calc(1.75rem+var(--safe-top))] pb-[calc(1.25rem+var(--safe-bottom))] sm:px-4 sm:pt-[calc(1.75rem+var(--safe-top))] lg:p-0">
+      <div className="flex flex-col gap-5 px-3 pt-[calc(0.5rem+var(--safe-top))] pb-[calc(0.75rem+var(--safe-bottom))] sm:px-4 sm:pt-[calc(0.75rem+var(--safe-top))] lg:p-0">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div
             className="inline-flex items-center gap-1 rounded-full border border-[#322359] bg-[#130C21]/90 p-1 max-w-full overflow-x-auto no-scrollbar"
@@ -432,7 +432,7 @@ export function LyricsView({
       />
 
       {/* ===================== MOBILE SPOTIFY-STYLE NOW PLAYING ===================== */}
-      <div className="lg:hidden relative z-10 flex-1 min-h-0 flex flex-col px-5 pt-[calc(1.75rem+var(--safe-top))] pb-[calc(1.25rem+var(--safe-bottom))] gap-4 max-w-md w-full mx-auto">
+      <div className="lg:hidden relative z-10 flex-1 min-h-0 flex flex-col px-5 pt-[calc(0.5rem+var(--safe-top))] pb-[calc(0.75rem+var(--safe-bottom))] gap-4 max-w-md w-full mx-auto">
         {/* Top Bar: Collapse (v) · Reproduciendo · Options (⋮) */}
         <div className="flex items-center justify-between gap-3 h-10 shrink-0">
           <button
@@ -873,7 +873,7 @@ export function LyricsView({
       {/* ===================== SHARED FLOATING OPTIONS MENU (Desktop Top-Right + Mobile Dropdown) ===================== */}
       <div
         ref={menuRef}
-        className="absolute top-[calc(4.5rem+var(--safe-top))] right-4 lg:top-5 lg:right-6 z-30 flex items-center gap-2"
+        className="absolute top-[calc(3.25rem+var(--safe-top))] right-4 lg:top-5 lg:right-6 z-30 flex items-center gap-2"
       >
         <button
           type="button"

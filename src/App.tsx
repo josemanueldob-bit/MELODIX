@@ -113,6 +113,11 @@ import {
   DEFAULT_ACCENT_THEME,
   isValidAccentTheme,
 } from './utils/accentTheme';
+import {
+  DEFAULT_LANGUAGE,
+  getTranslations,
+  isValidLanguage,
+} from './utils/i18n';
 
 const STORAGE_KEY = 'melodix_state_v1';
 const LEGACY_STORAGE_KEY = 'sonata_libre_state_v1';
@@ -195,6 +200,7 @@ const DEFAULT_PREFERENCES: AppPreferences = {
   crossfadeVisualGlow: true,
   compactCards: false,
   accentTheme: DEFAULT_ACCENT_THEME,
+  language: DEFAULT_LANGUAGE,
 };
 
 function loadInitialPreferences(): AppPreferences {
@@ -259,6 +265,9 @@ function loadInitialPreferences(): AppPreferences {
       accentTheme: isValidAccentTheme(p.accentTheme)
         ? p.accentTheme
         : DEFAULT_PREFERENCES.accentTheme,
+      language: isValidLanguage(p.language)
+        ? p.language
+        : DEFAULT_PREFERENCES.language,
     };
   } catch {
     return DEFAULT_PREFERENCES;
@@ -396,6 +405,9 @@ export default function App() {
 
   const topSearchInputRef = useRef<HTMLInputElement | null>(null);
   const engineRef = useRef<SonataAudioEngine | null>(null);
+  const resolvedTrackCacheRef = useRef<Map<string, Partial<Track>>>(new Map());
+  const resolveInFlightRef = useRef<Map<string, Promise<Track | null>>>(new Map());
+  const nativeRetryTriedRef = useRef<Set<string>>(new Set());
   const cloudHydratedUidRef = useRef<string | null>(null);
   const currentUserRef = useRef<User | null>(null);
   const playlistsRef = useRef<Playlist[]>(playlists);
@@ -441,6 +453,14 @@ export default function App() {
   useEffect(() => {
     applyAccentTheme(preferences.accentTheme);
   }, [preferences.accentTheme]);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = preferences.language;
+    }
+  }, [preferences.language]);
+
+  const i18n = useMemo(() => getTranslations(preferences.language), [preferences.language]);
 
   const navigateTo = useCallback(
     (nextView: NavView) => {
@@ -1089,6 +1109,82 @@ export default function App() {
           };
         });
       },
+      onNativeStreamError: (failedTrack) => {
+        if (!isCapacitorNative() || currentTrackIdRef.current !== failedTrack.id) {
+          engineRef.current?.fallbackNativeToWeb(failedTrack);
+          return;
+        }
+        if (nativeRetryTriedRef.current.has(failedTrack.id)) {
+          engineRef.current?.fallbackNativeToWeb(failedTrack);
+          return;
+        }
+        nativeRetryTriedRef.current.add(failedTrack.id);
+        resolvedTrackCacheRef.current.delete(failedTrack.id);
+
+        const failedUrl = failedTrack.streamUrl ?? '';
+        const wasSaavn = failedUrl.includes('saavncdn');
+        const retryUrl = failedTrack.ytVideoId
+          ? `/api/music/yt-stream?${new URLSearchParams({
+              videoId: failedTrack.ytVideoId,
+              title: failedTrack.title,
+              artist: failedTrack.artist,
+              force: '1',
+              prefer: wasSaavn ? 'yt' : 'saavn',
+            }).toString()}`
+          : `/api/music/resolve?${new URLSearchParams({
+              title: failedTrack.title,
+              artist: failedTrack.artist,
+              force: '1',
+            }).toString()}`;
+
+        void fetch(retryUrl)
+          .then((res) => (res.ok ? res.json() : null))
+          .then(
+            (
+              alt: {
+                streamUrl?: string;
+                streamUserAgent?: string;
+                ytVideoId?: string;
+                durationSec?: number;
+                formatLabel?: string;
+                sampleRateLabel?: string;
+              } | null,
+            ) => {
+              if (currentTrackIdRef.current !== failedTrack.id) return;
+              if (alt?.streamUrl && alt.streamUrl !== failedTrack.streamUrl) {
+                const patched: Track = {
+                  ...failedTrack,
+                  streamUrl: alt.streamUrl,
+                  streamUserAgent: alt.streamUserAgent,
+                  ytVideoId: alt.ytVideoId ?? failedTrack.ytVideoId,
+                  durationSec:
+                    alt.durationSec && alt.durationSec > 45
+                      ? alt.durationSec
+                      : failedTrack.durationSec,
+                  formatLabel: alt.formatLabel ?? failedTrack.formatLabel,
+                  sampleRateLabel: alt.sampleRateLabel ?? failedTrack.sampleRateLabel,
+                };
+                resolvedTrackCacheRef.current.set(failedTrack.id, {
+                  streamUrl: patched.streamUrl,
+                  streamUserAgent: patched.streamUserAgent,
+                  ytVideoId: patched.ytVideoId,
+                  durationSec: patched.durationSec,
+                  formatLabel: patched.formatLabel,
+                  sampleRateLabel: patched.sampleRateLabel,
+                });
+                patchTrackEverywhere(patched);
+                engineRef.current?.loadTrack(patched, true);
+              } else {
+                engineRef.current?.fallbackNativeToWeb(failedTrack);
+              }
+            },
+          )
+          .catch(() => {
+            if (currentTrackIdRef.current === failedTrack.id) {
+              engineRef.current?.fallbackNativeToWeb(failedTrack);
+            }
+          });
+      },
     });
     engine.setVolume(volume);
     engine.setEqGains(eqGains);
@@ -1099,7 +1195,17 @@ export default function App() {
       engine.loadTrack(initialCueTrack, false);
     }
 
+    // Pre-warm YouTube IFrame API on desktop/web so the first song starts without iframe boot lag
+    const prewarmTimer = !isCapacitorNative()
+      ? window.setTimeout(() => {
+          engineRef.current?.prewarmYouTube();
+        }, 700)
+      : null;
+
     return () => {
+      if (prewarmTimer !== null) {
+        window.clearTimeout(prewarmTimer);
+      }
       engine.dispose();
       engineRef.current = null;
     };
@@ -1128,93 +1234,190 @@ export default function App() {
     });
   }, []);
 
-  const resolveAndLoadTrack = useCallback((track: Track, autoPlay: boolean) => {
-    const engine = engineRef.current;
-    if (!engine) return;
+  const fetchResolvedTrackPatch = useCallback(
+    (track: Track): Promise<Track | null> => {
+      if (track.sourceType !== 'stream') return Promise.resolve(track);
+      const native = isCapacitorNative();
+      if (track.streamUrl) return Promise.resolve(track);
+      if (!native && track.ytVideoId) return Promise.resolve(track);
 
-    if (track.sourceType !== 'stream' || track.streamUrl) {
-      engine.loadTrack(track, autoPlay);
-      return;
-    }
+      const cachedPatch = resolvedTrackCacheRef.current.get(track.id);
+      if (cachedPatch) {
+        const merged: Track = { ...track, ...cachedPatch };
+        if (merged.streamUrl || (!native && merged.ytVideoId)) {
+          return Promise.resolve(merged);
+        }
+      }
 
-    if (track.ytVideoId) {
-      if (!isCapacitorNative()) {
-        engine.loadTrack(track, autoPlay);
+      const existing = resolveInFlightRef.current.get(track.id);
+      if (existing) return existing;
+
+      let requestPromise: Promise<Track | null>;
+      if (track.ytVideoId && native) {
+        const ytParams = new URLSearchParams({
+          videoId: track.ytVideoId,
+          title: track.title,
+          artist: track.artist,
+        });
+        requestPromise = fetch(`/api/music/yt-stream?${ytParams.toString()}`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then(
+            (
+              data: {
+                streamUrl?: string;
+                streamUserAgent?: string;
+                durationSec?: number;
+                formatLabel?: string;
+                sampleRateLabel?: string;
+              } | null,
+            ) => {
+              if (!data?.streamUrl) return null;
+              const patch: Partial<Track> = {
+                streamUrl: data.streamUrl,
+                streamUserAgent: data.streamUserAgent,
+                durationSec:
+                  data.durationSec && data.durationSec > 45
+                    ? data.durationSec
+                    : track.durationSec,
+                formatLabel: data.formatLabel ?? track.formatLabel,
+                sampleRateLabel: data.sampleRateLabel ?? track.sampleRateLabel,
+              };
+              const patched: Track = { ...track, ...patch };
+              resolvedTrackCacheRef.current.set(track.id, patch);
+              patchTrackEverywhere(patched);
+              return patched;
+            },
+          )
+          .catch(() => null);
+      } else {
+        const params = new URLSearchParams({
+          title: track.title,
+          artist: track.artist,
+        });
+        if (track.collaborators && track.collaborators.length > 0) {
+          params.set('collab', track.collaborators.join(','));
+        }
+        requestPromise = fetch(`/api/music/resolve?${params.toString()}`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then(
+            (
+              resolved: {
+                ytVideoId?: string;
+                streamUrl?: string;
+                streamUserAgent?: string;
+                durationSec?: number;
+                formatLabel?: string;
+                sampleRateLabel?: string;
+              } | null,
+            ) => {
+              if (!resolved || (!resolved.ytVideoId && !resolved.streamUrl)) return null;
+              const patch: Partial<Track> = {
+                ytVideoId: resolved.ytVideoId ?? track.ytVideoId,
+                streamUrl: resolved.streamUrl ?? track.streamUrl,
+                streamUserAgent: resolved.streamUserAgent ?? track.streamUserAgent,
+                durationSec:
+                  resolved.durationSec && resolved.durationSec > 45
+                    ? resolved.durationSec
+                    : track.durationSec,
+                formatLabel: resolved.formatLabel ?? track.formatLabel,
+                sampleRateLabel: resolved.sampleRateLabel ?? track.sampleRateLabel,
+              };
+              const patched: Track = { ...track, ...patch };
+              resolvedTrackCacheRef.current.set(track.id, patch);
+              patchTrackEverywhere(patched);
+              return patched;
+            },
+          )
+          .catch(() => null);
+      }
+
+      const wrapped = requestPromise.finally(() => {
+        resolveInFlightRef.current.delete(track.id);
+      });
+      resolveInFlightRef.current.set(track.id, wrapped);
+      return wrapped;
+    },
+    [patchTrackEverywhere],
+  );
+
+  const resolveAndLoadTrack = useCallback(
+    (track: Track, autoPlay: boolean) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+
+      const native = isCapacitorNative();
+      const cachedPatch = resolvedTrackCacheRef.current.get(track.id);
+      const effectiveTrack: Track = cachedPatch ? { ...track, ...cachedPatch } : track;
+
+      if (effectiveTrack.sourceType !== 'stream' || effectiveTrack.streamUrl) {
+        engine.loadTrack(effectiveTrack, autoPlay);
         return;
       }
 
-      void fetch(`/api/music/yt-stream?videoId=${encodeURIComponent(track.ytVideoId)}`)
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data: { streamUrl?: string; durationSec?: number } | null) => {
-          if (currentTrackIdRef.current !== track.id) return;
-          if (data?.streamUrl) {
-            const patched: Track = {
-              ...track,
-              streamUrl: data.streamUrl,
-              durationSec:
-                data.durationSec && data.durationSec > 45
-                  ? data.durationSec
-                  : track.durationSec,
-            };
-            setStreamSessionTracks((prev) =>
-              prev.map((t) => (t.id === track.id ? patched : t)),
-            );
-            patchTrackEverywhere(patched);
-            engineRef.current?.loadTrack(patched, autoPlay);
-          } else {
-            engineRef.current?.loadTrack(track, autoPlay);
-          }
-        })
-        .catch(() => {
-          if (currentTrackIdRef.current === track.id) {
-            engineRef.current?.loadTrack(track, autoPlay);
-          }
-        });
-      return;
-    }
+      if (effectiveTrack.ytVideoId && !native) {
+        engine.loadTrack(effectiveTrack, autoPlay);
+        return;
+      }
 
-    const params = new URLSearchParams({
-      title: track.title,
-      artist: track.artist,
-    });
-    if (track.collaborators && track.collaborators.length > 0) {
-      params.set('collab', track.collaborators.join(','));
-    }
+      // Pause stale audio from the previous track immediately while resolving the new stream
+      if (native) {
+        engine.pause();
+      }
 
-    void fetch(`/api/music/resolve?${params.toString()}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (
-          resolved: {
-            ytVideoId?: string;
-            streamUrl?: string;
-            durationSec?: number;
-            formatLabel?: string;
-            sampleRateLabel?: string;
-          } | null,
-        ) => {
-          if (!resolved || (!resolved.ytVideoId && !resolved.streamUrl)) return;
-          const patched: Track = {
-            ...track,
-            ytVideoId: resolved.ytVideoId ?? track.ytVideoId,
-            streamUrl: resolved.streamUrl ?? track.streamUrl,
-            durationSec:
-              resolved.durationSec && resolved.durationSec > 45
-                ? resolved.durationSec
-                : track.durationSec,
-            formatLabel: resolved.formatLabel ?? track.formatLabel,
-            sampleRateLabel: resolved.sampleRateLabel ?? track.sampleRateLabel,
-          };
+      void fetchResolvedTrackPatch(effectiveTrack).then((patched) => {
+        if (currentTrackIdRef.current !== track.id) return;
+        if (patched) {
+          engineRef.current?.loadTrack(patched, autoPlay);
+        } else if (effectiveTrack.ytVideoId) {
+          engineRef.current?.loadTrack(effectiveTrack, autoPlay);
+        }
+      });
+    },
+    [fetchResolvedTrackPatch],
+  );
 
-          patchTrackEverywhere(patched);
+  // Gently prefetch top visible home tracks on mobile so the first tap plays right away
+  useEffect(() => {
+    if (!homeFeed || !isCapacitorNative()) return;
+    const candidates = [
+      ...(homeFeed.featured ? [homeFeed.featured] : []),
+      ...homeFeed.moreForYou.slice(0, 3),
+    ].filter((t) => t.sourceType === 'stream' && !t.streamUrl);
+    if (candidates.length === 0) return;
 
-          if (currentTrackIdRef.current === track.id) {
-            engineRef.current?.loadTrack(patched, autoPlay);
-          }
-        },
-      )
-      .catch(() => {});
-  }, [patchTrackEverywhere]);
+    const timer = window.setTimeout(() => {
+      void Promise.allSettled(
+        candidates.slice(0, 4).map((t) => fetchResolvedTrackPatch(t)),
+      );
+    }, 650);
+
+    return () => window.clearTimeout(timer);
+  }, [homeFeed, fetchResolvedTrackPatch]);
+
+  // Prefetch the next 2 tracks in the active queue so Next / auto-advance starts instantly
+  useEffect(() => {
+    if (!currentTrackId || !isPlaying) return;
+    const queue = streamSessionTracks.length > 0 ? streamSessionTracks : libraryTracks;
+    const idx = queue.findIndex((t) => t.id === currentTrackId);
+    if (idx < 0) return;
+    const native = isCapacitorNative();
+    const upcoming = [queue[idx + 1], queue[idx + 2]].filter(
+      (t): t is Track =>
+        Boolean(t) &&
+        t.sourceType === 'stream' &&
+        !t.streamUrl &&
+        (native || !t.ytVideoId),
+    );
+    if (upcoming.length === 0) return;
+
+    const timer = window.setTimeout(() => {
+      for (const nextItem of upcoming) {
+        void fetchResolvedTrackPatch(nextItem);
+      }
+    }, 900);
+
+    return () => window.clearTimeout(timer);
+  }, [currentTrackId, isPlaying, streamSessionTracks, libraryTracks, fetchResolvedTrackPatch]);
 
   const playSpecificTrack = useCallback(
     (track: Track, customQueue?: Track[], openLyrics = false) => {
@@ -1257,6 +1460,7 @@ export default function App() {
         return;
       }
 
+      nativeRetryTriedRef.current.delete(track.id);
       currentTrackIdRef.current = track.id;
       setCurrentTrackId(track.id);
       setCurrentTimeSec(0);
@@ -2000,7 +2204,7 @@ export default function App() {
       <header
         className={`${
           isMobileNowPlayingFullscreen ? 'hidden lg:flex ' : 'flex '
-        }shrink-0 border-b border-[#241A3D] bg-[#0A0713] px-3 pt-[calc(1.5rem+var(--safe-top))] pb-2.5 lg:pt-0 lg:pb-0 lg:h-12 lg:px-4 items-center justify-between gap-3`}
+        }shrink-0 border-b border-[#241A3D] bg-[#0A0713] px-3 pt-[calc(0.5rem+var(--safe-top))] pb-2 lg:pt-0 lg:pb-0 lg:h-12 lg:px-4 items-center justify-between gap-3`}
       >
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <button
@@ -2012,7 +2216,7 @@ export default function App() {
                 setMobileSidebarOpen(true);
               }
             }}
-            aria-label="Alternar barra lateral"
+            aria-label={i18n.header.toggleSidebar}
             className="p-2 rounded-lg text-[#B6A9D6] hover:text-[#F5F3FF] hover:bg-[#19112E] transition-colors shrink-0"
           >
             <Menu className="h-4 w-4" />
@@ -2023,7 +2227,7 @@ export default function App() {
               type="button"
               disabled={!canGoBack}
               onClick={() => setHistoryIndex((i) => Math.max(0, i - 1))}
-              aria-label="Vista anterior"
+              aria-label={i18n.header.back}
               className="p-1.5 rounded-md text-[#9687BC] hover:text-[#F5F3FF] disabled:opacity-30 transition-colors"
             >
               <ChevronLeft className="h-4 w-4" />
@@ -2032,7 +2236,7 @@ export default function App() {
               type="button"
               disabled={!canGoForward}
               onClick={() => setHistoryIndex((i) => Math.min(viewHistory.length - 1, i + 1))}
-              aria-label="Vista siguiente"
+              aria-label={i18n.header.forward}
               className="p-1.5 rounded-md text-[#9687BC] hover:text-[#F5F3FF] disabled:opacity-30 transition-colors"
             >
               <ChevronRight className="h-4 w-4" />
@@ -2058,8 +2262,8 @@ export default function App() {
                   setLibrarySearchQuery(e.target.value);
                 }
               }}
-              placeholder="Buscar canciones, artistas..."
-              aria-label="Buscar en MeloDix"
+              placeholder={i18n.header.searchPlaceholder}
+              aria-label={i18n.header.searchLabel}
               className="w-full rounded-lg border border-[#2C204A] bg-[#140E24] pl-8 pr-8 sm:pr-14 py-1.5 text-xs text-[#F5F3FF] placeholder:text-[#8B7FA8] focus:border-[#A855F7] focus:outline-none"
             />
             {globalSearchInput ? (
@@ -2069,7 +2273,7 @@ export default function App() {
                   setGlobalSearchInput('');
                   setLibrarySearchQuery('');
                 }}
-                aria-label="Limpiar búsqueda rápida"
+                aria-label={i18n.header.clearSearch}
                 className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-[#8B7FA8] hover:text-[#F5F3FF]"
               >
                 <X className="h-3.5 w-3.5" />
@@ -2086,7 +2290,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setAuthModalOpen(true)}
-            aria-label={currentUser ? 'Gestionar cuenta sincronizada' : 'Iniciar sesión o crear cuenta'}
+            aria-label={currentUser ? i18n.header.manageAccount : i18n.header.signInOrCreate}
             className={`inline-flex items-center gap-2 px-2 sm:px-2.5 ${
               isAdmin ? 'py-1' : 'py-1.5'
             } rounded-lg border border-[#2F2352] bg-[#140E24] hover:bg-[#1E1538] text-xs font-medium text-[#E9D5FF] transition-colors whitespace-nowrap`}
@@ -2108,24 +2312,24 @@ export default function App() {
                 )}
                 <span className="hidden sm:flex flex-col items-start text-left leading-tight">
                   <span className="max-w-[125px] truncate">
-                    {currentUser.displayName || currentUser.email?.split('@')[0] || 'Mi cuenta'}
+                    {currentUser.displayName || currentUser.email?.split('@')[0] || i18n.header.myAccount}
                   </span>
                   {isAdmin && (
                     <span className="text-[10px] font-semibold text-[#FACC15] leading-none">
-                      Administrador
+                      {i18n.header.admin}
                     </span>
                   )}
                 </span>
                 {isAdmin && (
                   <span className="sm:hidden text-[10px] font-semibold text-[#FACC15] leading-none">
-                    Admin
+                    {i18n.header.adminShort}
                   </span>
                 )}
               </>
             ) : (
               <>
                 <UserIcon className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
-                <span className="hidden sm:inline">Cuenta</span>
+                <span className="hidden sm:inline">{i18n.header.account}</span>
               </>
             )}
           </button>
@@ -2133,7 +2337,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => navigateTo({ type: 'about' })}
-            aria-label="Sobre nosotros — Información del proyecto MeloDix"
+            aria-label={i18n.header.aboutAria}
             className="hidden lg:flex items-center gap-2 pl-1 pr-2 py-1 rounded-lg hover:bg-[#19112E] transition-colors"
           >
             <img
@@ -2162,6 +2366,7 @@ export default function App() {
           onDeletePlaylist={handleDeletePlaylist}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
+          language={preferences.language}
         />
 
         <main
@@ -2184,6 +2389,8 @@ export default function App() {
                 favoriteIds={favoriteIds}
                 userName={currentUser?.displayName ?? currentUser?.email?.split('@')[0] ?? null}
                 isAdmin={isAdmin}
+                language={preferences.language}
+                listeningEvents={listeningEvents}
                 onRetry={loadFeed}
                 onPlayTrack={playSpecificTrack}
                 onToggleFavorite={handleToggleFavoriteTrack}
@@ -2429,7 +2636,7 @@ export default function App() {
               <>
                 {currentTrack && (
                   <section
-                    aria-label="Pista en reproducción"
+                    aria-label={i18n.libraryHero.sectionAria}
                     className="rounded-xl border border-[#2C204A] bg-[#140E24] p-3 sm:p-5 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 sm:gap-5 overflow-hidden"
                   >
                     <div className="w-full md:w-auto flex flex-row items-center gap-3.5 sm:gap-5 min-w-0">
@@ -2505,12 +2712,12 @@ export default function App() {
                             {isPlaying ? (
                               <>
                                 <Pause className="h-3.5 w-3.5 fill-current" />
-                                <span>Pausar</span>
+                                <span>{i18n.libraryHero.pause}</span>
                               </>
                             ) : (
                               <>
                                 <Play className="h-3.5 w-3.5 fill-current" />
-                                <span>Reproducir</span>
+                                <span>{i18n.libraryHero.play}</span>
                               </>
                             )}
                           </button>
@@ -2525,12 +2732,12 @@ export default function App() {
                             {playlists.some((p) => p.trackIds.includes(currentTrack.id)) ? (
                               <>
                                 <Check className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
-                                <span>En tu lista</span>
+                                <span>{i18n.libraryHero.inPlaylist}</span>
                               </>
                             ) : (
                               <>
                                 <ListPlus className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
-                                <span>Añadir a mi lista</span>
+                                <span>{i18n.libraryHero.addToPlaylist}</span>
                               </>
                             )}
                           </button>
@@ -2583,7 +2790,7 @@ export default function App() {
                   </div>
 
                   <p className="shrink-0 font-mono text-xs tabular-nums text-[#A79EC4]">
-                    {filteredTracks.length} {filteredTracks.length === 1 ? 'pista' : 'pistas'}
+                    {i18n.home.tracksCount(filteredTracks.length)}
                   </p>
                 </div>
 
@@ -2680,6 +2887,7 @@ export default function App() {
         }}
         onOpenArtist={openArtist}
         hideOnMobile={isMobileNowPlayingFullscreen}
+        language={preferences.language}
       />
 
       <NewPlaylistModal
@@ -2709,6 +2917,7 @@ export default function App() {
         syncing={cloudSyncing}
         syncError={cloudSyncError}
         onClose={() => setAuthModalOpen(false)}
+        language={preferences.language}
       />
 
       <LicenseModal open={licenseOpen} onClose={() => setLicenseOpen(false)} />

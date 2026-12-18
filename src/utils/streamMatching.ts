@@ -23,8 +23,35 @@ export function normalizeMatchText(input: string): string {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\((feat\.?|ft\.?|con|with|official.*|audio.*|video.*|lyric.*|remix.*|remastered.*)\)/gi, '')
+    .replace(/\((?:feat\.?|ft\.?|con|with)\b[^)]*\)/gi, '')
+    .replace(/\((?:official|video|audio|lyric|lyrics|visualizer|hd|hq|mv|remix|remaster(?:ed)?)\b[^)]*\)/gi, '')
     .replace(/\[.*?\]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function buildCleanStreamQuery(title: string, artist: string): string {
+  const cleanTitle = normalizeMatchText(title);
+  const cleanArtist = artist
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\((?:feat\.?|ft\.?|con|with)\b[^)]*\)/gi, ' ')
+    .replace(/\[.*?\]/g, ' ')
+    .replace(/\b(?:feat\.?|ft\.?|con|with|and|y|x)\b/gi, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return `${cleanTitle} ${cleanArtist}`.replace(/\s+/g, ' ').trim();
+}
+
+export function extractPrimaryArtistToken(artist: string): string {
+  const firstPart = artist.split(/\s*(?:,|&|\by\b|\bx\b|\bfeat\.?\b|\bft\.?\b|\bcon\b|\band\b)\s*/i)[0] ?? artist;
+  return firstPart
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -62,21 +89,40 @@ export function isExactTrackMatch(params: {
 
   const normTargetArtist = normalizeMatchText(targetArtist);
   const normCandArtist = normalizeMatchText(candidateArtist);
-  if (!normTargetArtist || !normCandArtist) return false;
+  // Also extract featured artists embedded in candidateTitle (e.g. "LAMINE YAMAL (feat. La Pantera)")
+  const rawCandCombined = `${candidateArtist} ${candidateTitle}`
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!normTargetArtist || (!normCandArtist && !rawCandCombined)) return false;
 
   if (
-    normCandArtist.includes(normTargetArtist) ||
-    normTargetArtist.includes(normCandArtist)
+    (normCandArtist && (normCandArtist.includes(normTargetArtist) || normTargetArtist.includes(normCandArtist))) ||
+    rawCandCombined.includes(normTargetArtist)
   ) {
     return true;
   }
 
-  const targetTokens = normTargetArtist.split(' ').filter((t) => t.length >= 3);
-  const candTokens = new Set(normCandArtist.split(' ').filter((t) => t.length >= 3));
+  const ignoredTokens = new Set(['feat', 'with', 'con', 'and', 'the', 'los', 'las', 'del']);
+  const targetTokens = normTargetArtist
+    .split(' ')
+    .filter((t) => t.length >= 3 && !ignoredTokens.has(t));
+  const candTokens = new Set(
+    rawCandCombined.split(' ').filter((t) => t.length >= 3 && !ignoredTokens.has(t)),
+  );
   return targetTokens.some((tok) => candTokens.has(tok));
 }
 
-export function getGreetingByHour(hour: number): string {
+export function getGreetingByHour(hour: number, lang: 'es' | 'en' = 'es'): string {
+  if (lang === 'en') {
+    if (hour >= 5 && hour < 12) return 'Good morning';
+    if (hour >= 12 && hour < 19) return 'Good afternoon';
+    return 'Good evening';
+  }
   if (hour >= 6 && hour < 13) return 'Buenos días';
   if (hour >= 13 && hour < 20) return 'Buenas tardes';
   return 'Buenas noches';

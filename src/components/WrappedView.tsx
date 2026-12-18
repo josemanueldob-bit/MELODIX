@@ -1836,7 +1836,7 @@ export function WrappedView({
         />
 
         {/* Top Desktop Chrome: Brand + Segmented Progress Bar + Keyboard Hint & Actions */}
-        <header className="relative z-30 w-full px-3.5 pt-[calc(0.65rem+var(--safe-top))] sm:px-8 sm:pt-[calc(1.25rem+var(--safe-top))] flex flex-col gap-2 sm:gap-3 shrink-0">
+        <header className="relative z-30 w-full px-3.5 pt-[calc(0.5rem+var(--safe-top))] sm:px-8 sm:pt-[calc(0.75rem+var(--safe-top))] flex flex-col gap-2 sm:gap-3 shrink-0">
           {/* Segmented Progress Bar (like desktop Wrapped story) */}
           <div
             className="w-full max-w-[900px] mx-auto flex items-center gap-1.5 sm:gap-2"
@@ -1970,7 +1970,7 @@ export function WrappedView({
         </header>
 
         {/* Main Center Stage + Lateral Chevrons */}
-        <div className="relative z-20 flex-1 min-h-0 flex items-center justify-center w-full pb-[calc(1.25rem+var(--safe-bottom))] sm:pb-[calc(1.5rem+var(--safe-bottom))]">
+        <div className="relative z-20 flex-1 min-h-0 flex items-center justify-center w-full pb-[calc(0.75rem+var(--safe-bottom))] sm:pb-[calc(1rem+var(--safe-bottom))]">
           <button
             type="button"
             disabled={slideIndex === 0}

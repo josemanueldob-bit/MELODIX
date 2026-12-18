@@ -40,7 +40,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix.apk',
-  version: 'v1.2',
+  version: 'v1.3',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/actions',
@@ -58,6 +58,17 @@ const METRICS = [
 ];
 
 const RELEASE_NOTES = [
+  {
+    version: 'v1.3 · Idioma Inglés, Recomendaciones y Mejoras PC/Android',
+    date: 'Diciembre 2026',
+    title: 'Soporte de idioma inglés, recomendaciones personalizadas en Inicio y estabilidad reforzada',
+    bullets: [
+      'Nuevo selector de idioma Español / English disponible en Ajustes → General con guardado automático.',
+      'Nueva sección en Inicio con las canciones más recomendadas y mejores para ti según tu historial, favoritos y tendencias en vivo.',
+      'Escritorio: inicio en pantalla completa con atajo F11, inicio de sesión persistente entre reinicios y dominio localhost compatible con Google.',
+      'Android: corrección de ForegroundServiceDidNotStartInTimeException al iniciar o cerrar la reproducción en segundo plano.',
+    ],
+  },
   {
     version: 'v1.2 · Reproductor Móvil, Favoritos y Wrapped Ajustado',
     date: 'Diciembre 2026',

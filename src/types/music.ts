@@ -36,6 +36,7 @@ export type LyricsFontSize = 'normal' | 'large' | 'cinema';
 export type StartupView = 'home' | 'explore' | 'library';
 export type PreferredSource = 'all' | 'ytmusic' | 'audius';
 export type AccentTheme = 'purple' | 'blue' | 'green' | 'rose' | 'pink';
+export type AppLanguage = 'es' | 'en';
 
 export interface AppPreferences {
   autoOpenLyricsOnPlay: boolean;
@@ -51,6 +52,7 @@ export interface AppPreferences {
   crossfadeVisualGlow: boolean;
   compactCards: boolean;
   accentTheme: AccentTheme;
+  language: AppLanguage;
 }
 
 export type StatsRange = 'today' | '7d' | '30d' | '90d' | '12m' | 'all';
@@ -103,6 +105,7 @@ export interface Track {
   sourceType: 'synth' | 'local' | 'stream';
   objectUrl?: string;
   streamUrl?: string;
+  streamUserAgent?: string;
   ytVideoId?: string;
   streamProvider?: 'YouTube Music' | 'JioSaavn' | 'Audius';
   isPreview?: boolean;

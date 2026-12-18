@@ -171,6 +171,7 @@ export async function linkPasswordToCurrentUser(newPassword: string): Promise<Us
 export function mapAuthErrorMessage(error: unknown): {
   message: string;
   needsEmailProviderEnable?: boolean;
+  unauthorizedDomainUrl?: string;
 } {
   const code =
     typeof error === 'object' && error !== null && 'code' in error
@@ -236,8 +237,10 @@ export function mapAuthErrorMessage(error: unknown): {
   }
   if (code === 'auth/unauthorized-domain') {
     const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    const domain = host || 'localhost';
     return {
-      message: `El dominio (${host || 'actual'}) debe añadirse en Firebase Console → Authentication → Settings → Authorized domains.`,
+      unauthorizedDomainUrl: `https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`,
+      message: `El dominio (${domain}) debe añadirse en Firebase Console → Authentication → Settings → Authorized domains.`,
     };
   }
   if (code === 'auth/network-request-failed') {

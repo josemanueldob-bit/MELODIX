@@ -21,6 +21,12 @@ import {
   type LatinArtistRecord,
 } from './server/latinCatalog.ts';
 import { normalizeMusicGenre } from './src/utils/genre.ts';
+import {
+  buildCleanStreamQuery,
+  extractPrimaryArtistToken,
+  isExactTrackMatch,
+  normalizeMatchText,
+} from './src/utils/streamMatching.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -94,6 +100,7 @@ interface SaavnSongRaw {
   duration?: string | number;
   year?: string;
   primaryArtists?: string;
+  featuredArtists?: string;
   album?: { name?: string };
   image?: { quality?: string; link?: string }[];
   downloadUrl?: { quality?: string; link?: string }[];
@@ -129,51 +136,6 @@ function parseDurationText(raw: string | undefined | null): number {
   if (parts.length === 2) return parts[0] * 60 + parts[1];
   if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
   return 0;
-}
-
-function normalizeMatchText(input: string): string {
-  return input
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\((feat\.?|ft\.?|con|with|official.*|audio.*|video.*|lyric.*|remix.*|remastered.*)\)/gi, '')
-    .replace(/\[.*?\]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function isExactTrackMatch(params: {
-  targetTitle: string;
-  targetArtist: string;
-  candidateTitle: string;
-  candidateArtist: string;
-  candidateDurationSec: number;
-}): boolean {
-  const { targetTitle, targetArtist, candidateTitle, candidateArtist, candidateDurationSec } = params;
-  if (!Number.isFinite(candidateDurationSec) || candidateDurationSec < 60) return false;
-
-  const normTargetTitle = normalizeMatchText(targetTitle);
-  const normCandTitle = normalizeMatchText(candidateTitle);
-  if (!normTargetTitle || !normCandTitle) return false;
-
-  const titleMatches =
-    normTargetTitle === normCandTitle ||
-    (normTargetTitle.length >= 4 && normCandTitle.includes(normTargetTitle)) ||
-    (normCandTitle.length >= 4 && normTargetTitle.includes(normCandTitle));
-  if (!titleMatches) return false;
-
-  const normTargetArtist = normalizeMatchText(targetArtist);
-  const normCandArtist = normalizeMatchText(candidateArtist);
-  if (!normTargetArtist || !normCandArtist) return false;
-
-  if (normCandArtist.includes(normTargetArtist) || normTargetArtist.includes(normCandArtist)) {
-    return true;
-  }
-
-  const targetTokens = normTargetArtist.split(' ').filter((t) => t.length >= 3);
-  const candTokens = new Set(normCandArtist.split(' ').filter((t) => t.length >= 3));
-  return targetTokens.some((tok) => candTokens.has(tok));
 }
 
 async function fetchJson<T>(url: string, init?: RequestInit, timeoutMs = FETCH_TIMEOUT_MS): Promise<T> {
@@ -369,7 +331,12 @@ function mapSaavnSong(item: SaavnSongRaw): ApiTrack | null {
 
   const year = item.year && /^\d{4}$/.test(item.year) ? Number(item.year) : new Date().getFullYear();
   const title = decodeHtmlEntities(item.name);
-  const artist = decodeHtmlEntities(item.primaryArtists || 'Artista');
+  const artistParts = [item.primaryArtists, item.featuredArtists]
+    .flatMap((part) => (part ? decodeHtmlEntities(part).split(',') : []))
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const dedupedArtists = Array.from(new Set(artistParts));
+  const artist = dedupedArtists.length > 0 ? dedupedArtists.join(', ') : 'Artista';
   const album = decodeHtmlEntities(item.album?.name || 'Catálogo');
 
   return {
@@ -1031,8 +998,9 @@ async function enrichTracksWithDirectStream(tracks: ApiTrack[], maxToEnrich = 8)
     head.map(async (track) => {
       if (track.streamUrl) return track;
       try {
-        const candidates = await searchSaavn(`${track.title} ${track.artist}`, 2500);
-        const match = candidates.find((cand) =>
+        const primaryQuery = buildCleanStreamQuery(track.title, track.artist) || `${track.title} ${track.artist}`;
+        let candidates = await searchSaavn(primaryQuery, 2500);
+        let match = candidates.find((cand) =>
           isExactTrackMatch({
             targetTitle: track.title,
             targetArtist: track.artist,
@@ -1041,6 +1009,21 @@ async function enrichTracksWithDirectStream(tracks: ApiTrack[], maxToEnrich = 8)
             candidateDurationSec: cand.durationSec,
           }),
         );
+        if (!match) {
+          const fallbackQuery = `${normalizeMatchText(track.title)} ${extractPrimaryArtistToken(track.artist)}`.trim();
+          if (fallbackQuery && fallbackQuery !== primaryQuery) {
+            candidates = await searchSaavn(fallbackQuery, 2200);
+            match = candidates.find((cand) =>
+              isExactTrackMatch({
+                targetTitle: track.title,
+                targetArtist: track.artist,
+                candidateTitle: cand.title,
+                candidateArtist: cand.artist,
+                candidateDurationSec: cand.durationSec,
+              }),
+            );
+          }
+        }
         if (match?.streamUrl) {
           return {
             ...track,
@@ -1121,6 +1104,7 @@ interface ResolvedStreamMedia {
 }
 
 const resolvedMediaCache = new Map<string, ResolvedStreamMedia>();
+const resolvedMediaInFlight = new Map<string, Promise<ResolvedStreamMedia | null>>();
 
 function dedupeTracks(lists: ApiTrack[][]): ApiTrack[] {
   const seenKeys = new Set<string>();
@@ -1181,12 +1165,21 @@ export async function startServer() {
     const audius = audiusRes.status === 'fulfilled' ? audiusRes.value : [];
 
     const combinedCharts = dedupeTracks([urbanHits, globalHits, homeTracks]);
-    const enrichedCharts = await enrichTracksWithDirectStream(combinedCharts, 10);
+    const rawMixes = dedupeTracks([homeTracks, urbanHits, globalHits]).slice(0, 9);
+
+    // Enrich unique union of top charts and mixes in one parallel pass instead of two sequential calls
+    const toEnrich = dedupeTracks([combinedCharts.slice(0, 10), rawMixes]);
+    const enrichedUnion = await enrichTracksWithDirectStream(toEnrich, toEnrich.length);
+    const streamById = new Map<string, ApiTrack>();
+    for (const item of enrichedUnion) {
+      if (item.streamUrl) streamById.set(item.id, item);
+    }
+    const applyStream = (t: ApiTrack): ApiTrack => streamById.get(t.id) ?? t;
+    const enrichedCharts = combinedCharts.map(applyStream);
+    const enrichedMixes = rawMixes.map(applyStream);
 
     const featured = enrichedCharts[0] ?? audius[0] ?? null;
     const moreForYou = enrichedCharts.slice(1, 4);
-    const mixes = dedupeTracks([homeTracks, urbanHits, globalHits]).slice(0, 9);
-    const enrichedMixes = await enrichTracksWithDirectStream(mixes, 9);
     const forgottenFavorites = dedupeTracks([globalHits.slice(3), urbanHits.slice(4), audius]).slice(0, 8);
 
     res.json({
@@ -1293,43 +1286,92 @@ export async function startServer() {
       return;
     }
 
-    const queryText = collab ? `${artist} ${title} ${collab.split(',')[0]}` : `${artist} ${title}`;
-    try {
-      const [ytSongs, ytWeb] = await Promise.all([
-        searchYouTubeMusic(`${artist} ${title}`, 8, 'songs').catch(() => []),
-        searchYouTubeWeb(queryText, 6).catch(() => []),
-      ]);
-      const candidates = dedupeTracks([ytSongs, ytWeb]);
-      const exact =
-        candidates.find((c) =>
-          isExactTrackMatch({
-            targetTitle: title,
-            targetArtist: artist,
-            candidateTitle: c.title,
-            candidateArtist: c.artist,
-            candidateDurationSec: c.durationSec,
-          }),
-        ) ?? candidates[0];
-
-      if (!exact) {
+    const existing = resolvedMediaInFlight.get(cacheKey);
+    if (existing) {
+      const resolved = await existing;
+      if (!resolved) {
         res.status(404).json({ error: 'No se encontró una fuente reproducible para esta canción.' });
         return;
       }
+      res.json(resolved);
+      return;
+    }
 
-      const [enriched] = await enrichTracksWithDirectStream([exact], 1);
-      const resolved: ResolvedStreamMedia = {
-        ytVideoId: enriched.ytVideoId,
-        streamUrl: enriched.streamUrl,
-        durationSec: enriched.durationSec,
-        formatLabel: enriched.formatLabel,
-        sampleRateLabel: enriched.sampleRateLabel,
-      };
-      if (resolved.ytVideoId || resolved.streamUrl) {
-        if (resolvedMediaCache.size > 1000) {
-          const firstKey = resolvedMediaCache.keys().next().value;
-          if (firstKey) resolvedMediaCache.delete(firstKey);
+    const cleanSaavnQuery = buildCleanStreamQuery(title, artist) || `${title} ${artist}`;
+    const queryText = collab ? `${cleanSaavnQuery} ${collab.split(',')[0]}` : cleanSaavnQuery;
+    const task = (async (): Promise<ResolvedStreamMedia | null> => {
+      try {
+        // Run fast YouTube Music search and JioSaavn direct audio lookup concurrently
+        const [ytSongs, saavnCandidates] = await Promise.all([
+          searchYouTubeMusic(`${artist} ${title}`, 8, 'songs').catch(() => []),
+          searchSaavn(cleanSaavnQuery, 2400).catch(() => []),
+        ]);
+
+        let candidates = dedupeTracks([ytSongs]);
+        if (candidates.length === 0) {
+          const ytWeb = await searchYouTubeWeb(queryText, 6).catch(() => []);
+          candidates = dedupeTracks([ytWeb]);
         }
-        resolvedMediaCache.set(cacheKey, resolved);
+
+        const exactYt =
+          candidates.find((c) =>
+            isExactTrackMatch({
+              targetTitle: title,
+              targetArtist: artist,
+              candidateTitle: c.title,
+              candidateArtist: c.artist,
+              candidateDurationSec: c.durationSec,
+            }),
+          ) ?? candidates[0];
+
+        const exactSaavn = saavnCandidates.find((cand) =>
+          isExactTrackMatch({
+            targetTitle: title,
+            targetArtist: artist,
+            candidateTitle: cand.title,
+            candidateArtist: cand.artist,
+            candidateDurationSec: cand.durationSec,
+          }),
+        );
+
+        if (!exactYt && !exactSaavn) {
+          return null;
+        }
+
+        const resolved: ResolvedStreamMedia = {
+          ytVideoId: exactYt?.ytVideoId,
+          streamUrl: exactSaavn?.streamUrl ?? exactYt?.streamUrl,
+          durationSec:
+            exactSaavn && exactSaavn.durationSec > 60
+              ? exactSaavn.durationSec
+              : exactYt?.durationSec,
+          formatLabel: exactSaavn?.streamUrl
+            ? 'AAC 320 · Completa'
+            : exactYt?.formatLabel,
+          sampleRateLabel: exactSaavn?.streamUrl
+            ? 'Streaming HD · Completa'
+            : exactYt?.sampleRateLabel,
+        };
+
+        if (resolved.ytVideoId || resolved.streamUrl) {
+          if (resolvedMediaCache.size > 1000) {
+            const firstKey = resolvedMediaCache.keys().next().value;
+            if (firstKey) resolvedMediaCache.delete(firstKey);
+          }
+          resolvedMediaCache.set(cacheKey, resolved);
+        }
+        return resolved;
+      } finally {
+        resolvedMediaInFlight.delete(cacheKey);
+      }
+    })();
+
+    resolvedMediaInFlight.set(cacheKey, task);
+    try {
+      const resolved = await task;
+      if (!resolved) {
+        res.status(404).json({ error: 'No se encontró una fuente reproducible para esta canción.' });
+        return;
       }
       res.json(resolved);
     } catch {
@@ -2419,7 +2461,7 @@ export async function startServer() {
             checkedAt: Date.now(),
             available: Boolean(apkAsset?.browser_download_url),
             downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-            version: release.tag_name || 'v1.2',
+            version: release.tag_name || 'v1.3',
             sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
             releasesPageUrl: release.html_url || releasesPageUrl,
             actionsPageUrl,
@@ -2444,7 +2486,7 @@ export async function startServer() {
       checkedAt: Date.now(),
       available: false,
       downloadUrl: fallbackUrl,
-      version: 'v1.2',
+      version: 'v1.3',
       sizeBytes: null,
       releasesPageUrl,
       actionsPageUrl,

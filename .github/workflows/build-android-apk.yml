@@ -157,7 +157,7 @@ jobs:
                   "android:windowBackground": "#090611",
                   "android:windowLightStatusBar": "false",
                   "android:windowLightNavigationBar": "false",
-                  "android:fitsSystemWindows": "true",
+                  "android:fitsSystemWindows": "false",
               }
               for style_el in root.findall("style"):
                   existing = {item.get("name"): item for item in style_el.findall("item")}
@@ -350,6 +350,10 @@ jobs:
                           Intent intent = new Intent(getContext(), MeloDixMediaService.class);
                           intent.setAction(MeloDixMediaService.ACTION_PLAY_STREAM);
                           intent.putExtra("url", url);
+                          String userAgent = call.getString("userAgent", "");
+                          if (userAgent != null && !userAgent.isEmpty()) {
+                              intent.putExtra("userAgent", userAgent);
+                          }
                           Double pos = call.getDouble("positionSec", 0.0);
                           Double vol = call.getDouble("volume", 1.0);
                           Double rate = call.getDouble("playbackRate", 1.0);
@@ -485,6 +489,7 @@ jobs:
                   import androidx.media3.common.PlaybackParameters;
                   import androidx.media3.common.Player;
                   import androidx.media3.datasource.DefaultHttpDataSource;
+                  import androidx.media3.exoplayer.DefaultLoadControl;
                   import androidx.media3.exoplayer.ExoPlayer;
                   import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
                   import java.io.InputStream;
@@ -508,7 +513,9 @@ jobs:
                       private static final String CHANNEL_ID = "melodix_playback";
                       private static final int NOTIF_ID = 4102;
                       private static final String ANDROID_VR_UA =
-                          "com.google.android.apps.youtube.vr.oculus/1.57.29 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
+                          "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
+                      private static final String CHROME_UA =
+                          "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
                       private static volatile boolean currentlyPlaying = false;
                       private static volatile boolean serviceRunning = false;
@@ -638,15 +645,31 @@ jobs:
                           mediaSession.setActive(true);
                       }
 
+                      private DefaultMediaSourceFactory createMediaSourceFactory(String url, String requestedUa) {
+                          String resolvedUa;
+                          if (requestedUa != null && !requestedUa.isEmpty()) {
+                              resolvedUa = requestedUa;
+                          } else if (url != null && (url.contains("googlevideo.com") || url.contains("youtube.com"))) {
+                              resolvedUa = ANDROID_VR_UA;
+                          } else {
+                              resolvedUa = CHROME_UA;
+                          }
+                          DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+                              .setAllowCrossProtocolRedirects(true)
+                              .setConnectTimeoutMs(6000)
+                              .setReadTimeoutMs(12000)
+                              .setUserAgent(resolvedUa);
+                          return new DefaultMediaSourceFactory(httpFactory);
+                      }
+
                       private ExoPlayer ensureExoPlayer() {
                           if (exoPlayer != null) {
                               return exoPlayer;
                           }
-                          DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
-                              .setAllowCrossProtocolRedirects(true)
-                              .setConnectTimeoutMs(8000)
-                              .setReadTimeoutMs(12000)
-                              .setUserAgent(ANDROID_VR_UA);
+                          DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+                              .setBufferDurationsMs(10000, 30000, 400, 1200)
+                              .setPrioritizeTimeOverSizeThresholds(true)
+                              .build();
 
                           AudioAttributes audioAttributes = new AudioAttributes.Builder()
                               .setUsage(C.USAGE_MEDIA)
@@ -654,7 +677,8 @@ jobs:
                               .build();
 
                           exoPlayer = new ExoPlayer.Builder(this)
-                              .setMediaSourceFactory(new DefaultMediaSourceFactory(httpFactory))
+                              .setMediaSourceFactory(createMediaSourceFactory("", CHROME_UA))
+                              .setLoadControl(loadControl)
                               .setAudioAttributes(audioAttributes, true)
                               .setHandleAudioBecomingNoisy(true)
                               .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -693,11 +717,12 @@ jobs:
                                   isPlaying = playing;
                                   currentlyPlaying = playing;
                                   positionMs = Math.max(0, exoPlayer.getCurrentPosition());
-                                  updateWakeLock(playing);
+                                  boolean keepAwake = playing || exoPlayer.getPlaybackState() == Player.STATE_BUFFERING;
+                                  updateWakeLock(keepAwake);
                                   updateMediaSessionState();
                                   refreshForegroundNotification();
                                   mainHandler.removeCallbacks(progressTicker);
-                                  if (playing) {
+                                  if (playing || exoPlayer.getPlaybackState() == Player.STATE_BUFFERING) {
                                       mainHandler.post(progressTicker);
                                   }
                               }
@@ -829,6 +854,7 @@ jobs:
                               String url = intent.getStringExtra("url");
                               if (url != null && !url.isEmpty()) {
                                   ExoPlayer player = ensureExoPlayer();
+                                  String requestedUa = intent.getStringExtra("userAgent");
                                   double posSec = intent.getDoubleExtra("positionSec", 0.0);
                                   float vol = Math.max(0f, Math.min(1f, intent.getFloatExtra("volume", pendingVolume)));
                                   float rate = Math.max(0.5f, Math.min(2f, intent.getFloatExtra("playbackRate", pendingRate)));
@@ -839,12 +865,16 @@ jobs:
                                   nativeStreamActive = true;
                                   player.setVolume(vol);
                                   player.setPlaybackParameters(new PlaybackParameters(rate));
-                                  player.setMediaItem(MediaItem.fromUri(url));
-                                  player.prepare();
-                                  if (posSec > 0.25) {
-                                      player.seekTo((long) (posSec * 1000.0));
-                                  }
                                   player.setPlayWhenReady(autoPlay);
+                                  androidx.media3.exoplayer.source.MediaSource mediaSource =
+                                      createMediaSourceFactory(url, requestedUa)
+                                          .createMediaSource(MediaItem.fromUri(url));
+                                  if (posSec > 0.25) {
+                                      player.setMediaSource(mediaSource, (long) (posSec * 1000.0));
+                                  } else {
+                                      player.setMediaSource(mediaSource);
+                                  }
+                                  player.prepare();
                                   isPlaying = autoPlay;
                                   currentlyPlaying = autoPlay;
                                   updateWakeLock(autoPlay);
@@ -1231,7 +1261,7 @@ jobs:
                       @SuppressWarnings("deprecation")
                       private void applySystemBarInsets() {
                           int bg = Color.parseColor("#090611");
-                          WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
+                          WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
                           getWindow().setStatusBarColor(bg);
                           getWindow().setNavigationBarColor(bg);
 
@@ -1246,6 +1276,22 @@ jobs:
                           View contentView = findViewById(android.R.id.content);
                           if (contentView != null) {
                               contentView.setBackgroundColor(bg);
+                              contentView.setFitsSystemWindows(false);
+                              ViewCompat.setOnApplyWindowInsetsListener(contentView, (v, windowInsets) -> {
+                                  Insets insets = windowInsets.getInsets(
+                                      WindowInsetsCompat.Type.systemBars()
+                                          | WindowInsetsCompat.Type.displayCutout()
+                                          | WindowInsetsCompat.Type.ime()
+                                  );
+                                  if (v.getPaddingLeft() != insets.left
+                                      || v.getPaddingTop() != insets.top
+                                      || v.getPaddingRight() != insets.right
+                                      || v.getPaddingBottom() != insets.bottom) {
+                                      v.setPadding(insets.left, insets.top, insets.right, insets.bottom);
+                                  }
+                                  return WindowInsetsCompat.CONSUMED;
+                              });
+                              ViewCompat.requestApplyInsets(contentView);
                           }
 
                           if (this.getBridge() != null && this.getBridge().getWebView() != null) {
@@ -1255,29 +1301,14 @@ jobs:
                               if (webView.getParent() instanceof View) {
                                   ((View) webView.getParent()).setBackgroundColor(bg);
                               }
-                              ViewCompat.setOnApplyWindowInsetsListener(webView, (v, windowInsets) -> {
-                                  Insets insets = windowInsets.getInsets(
-                                      WindowInsetsCompat.Type.systemBars()
-                                          | WindowInsetsCompat.Type.displayCutout()
-                                          | WindowInsetsCompat.Type.ime()
-                                  );
-                                  ViewGroup.LayoutParams rawLp = v.getLayoutParams();
-                                  if (rawLp instanceof ViewGroup.MarginLayoutParams) {
-                                      ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) rawLp;
-                                      if (lp.leftMargin != insets.left
-                                          || lp.topMargin != insets.top
-                                          || lp.rightMargin != insets.right
-                                          || lp.bottomMargin != insets.bottom) {
-                                          lp.leftMargin = insets.left;
-                                          lp.topMargin = insets.top;
-                                          lp.rightMargin = insets.right;
-                                          lp.bottomMargin = insets.bottom;
-                                          v.setLayoutParams(lp);
-                                      }
+                              ViewGroup.LayoutParams rawLp = webView.getLayoutParams();
+                              if (rawLp instanceof ViewGroup.MarginLayoutParams) {
+                                  ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) rawLp;
+                                  if (lp.leftMargin != 0 || lp.topMargin != 0 || lp.rightMargin != 0 || lp.bottomMargin != 0) {
+                                      lp.setMargins(0, 0, 0, 0);
+                                      webView.setLayoutParams(lp);
                                   }
-                                  return WindowInsetsCompat.CONSUMED;
-                              });
-                              ViewCompat.requestApplyInsets(webView);
+                              }
                           }
                       }
 

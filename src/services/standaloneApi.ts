@@ -5,7 +5,13 @@
 
 import { LATIN_COUNTRY_GROUPS, LATIN_GENRES_20 } from '../../scripts/latinArtistsList.mjs';
 import { normalizeMusicGenre } from '../utils/genre';
-import { isExactTrackMatch, normalizeMatchText, parseDurationText } from '../utils/streamMatching';
+import {
+  buildCleanStreamQuery,
+  extractPrimaryArtistToken,
+  isExactTrackMatch,
+  normalizeMatchText,
+  parseDurationText,
+} from '../utils/streamMatching';
 
 interface CapacitorGlobal {
   isNativePlatform?: () => boolean;
@@ -597,6 +603,7 @@ async function searchSaavn(query: string, timeoutMs = 4500): Promise<ApiTrack[]>
           duration?: string | number;
           year?: string;
           primaryArtists?: string;
+          featuredArtists?: string;
           album?: { name?: string };
           image?: { quality?: string; link?: string }[];
           downloadUrl?: { quality?: string; link?: string }[];
@@ -620,7 +627,12 @@ async function searchSaavn(query: string, timeoutMs = 4500): Promise<ApiTrack[]>
           images.find((i) => i.quality === '500x500')?.link || images[images.length - 1]?.link;
         const year = item.year && /^\d{4}$/.test(item.year) ? Number(item.year) : new Date().getFullYear();
         const title = item.name.trim();
-        const artist = (item.primaryArtists || 'Artista').trim();
+        const artistParts = [item.primaryArtists, item.featuredArtists]
+          .flatMap((part) => (part ? part.split(',') : []))
+          .map((part) => part.trim())
+          .filter(Boolean);
+        const dedupedArtists = Array.from(new Set(artistParts));
+        const artist = dedupedArtists.length > 0 ? dedupedArtists.join(', ') : 'Artista';
         const album = (item.album?.name || 'Catálogo').trim();
         return {
           id: `sv-${item.id}`,
@@ -696,7 +708,8 @@ async function enrichDirect(tracks: ApiTrack[], maxCount = 6): Promise<ApiTrack[
   const enriched = await Promise.all(
     head.map(async (track) => {
       if (track.streamUrl) return track;
-      const cands = await searchSaavn(`${track.title} ${track.artist}`, 2500);
+      const cleanQuery = buildCleanStreamQuery(track.title, track.artist) || `${track.title} ${track.artist}`;
+      const cands = await searchSaavn(cleanQuery, 2500);
       const match = cands.find((c) =>
         isExactTrackMatch({
           targetTitle: track.title,
@@ -721,18 +734,204 @@ async function enrichDirect(tracks: ApiTrack[], maxCount = 6): Promise<ApiTrack[
   return [...enriched, ...tail];
 }
 
-const ytStreamCache = new Map<string, { url: string; durationSec?: number; expiresAt: number }>();
+interface ResolvedStreamResult {
+  url: string;
+  userAgent?: string;
+  durationSec?: number;
+  formatLabel?: string;
+  sampleRateLabel?: string;
+}
 
-async function resolveYouTubeAudioStream(
-  videoId: string,
-): Promise<{ url: string; durationSec?: number } | null> {
-  const cleanId = videoId.trim();
-  if (!cleanId) return null;
-  const cached = ytStreamCache.get(cleanId);
-  if (cached && cached.expiresAt > Date.now()) {
-    return { url: cached.url, durationSec: cached.durationSec };
+const MOBILE_CHROME_UA =
+  'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+const ytStreamCache = new Map<string, { result: ResolvedStreamResult; expiresAt: number }>();
+const ytStreamInFlight = new Map<string, Promise<ResolvedStreamResult | null>>();
+const saavnResolveCache = new Map<
+  string,
+  { url: string; durationSec?: number; formatLabel?: string; sampleRateLabel?: string; expiresAt: number } | null
+>();
+const saavnResolveInFlight = new Map<
+  string,
+  Promise<{ url: string; durationSec?: number; formatLabel?: string; sampleRateLabel?: string } | null>
+>();
+const resolveApiCache = new Map<string, { payload: unknown; expiresAt: number }>();
+const resolveApiInFlight = new Map<string, Promise<unknown>>();
+
+function firstNonNull<T>(promises: Array<Promise<T | null>>): Promise<T | null> {
+  if (promises.length === 0) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let remaining = promises.length;
+    let settled = false;
+    for (const p of promises) {
+      p.then(
+        (value) => {
+          if (settled) return;
+          if (value !== null) {
+            settled = true;
+            resolve(value);
+            return;
+          }
+          remaining -= 1;
+          if (remaining === 0) resolve(null);
+        },
+        () => {
+          if (settled) return;
+          remaining -= 1;
+          if (remaining === 0) resolve(null);
+        },
+      );
+    }
+  });
+}
+
+async function findExactSaavnStream(
+  title: string,
+  artist: string,
+  timeoutMs = 2800,
+  force = false,
+): Promise<ResolvedStreamResult | null> {
+  const cleanTitle = title.trim();
+  const cleanArtist = artist.trim();
+  if (!cleanTitle || !cleanArtist) return null;
+  const cacheKey = `${normText(cleanArtist)}::${normText(cleanTitle)}`;
+  if (!force) {
+    const cached = saavnResolveCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return {
+        url: cached.url,
+        userAgent: MOBILE_CHROME_UA,
+        durationSec: cached.durationSec,
+        formatLabel: cached.formatLabel,
+        sampleRateLabel: cached.sampleRateLabel,
+      };
+    }
+    const existing = saavnResolveInFlight.get(cacheKey);
+    if (existing) return existing;
   }
 
+  const findMatch = (cands: ApiTrack[]) =>
+    cands.find((c) =>
+      isExactTrackMatch({
+        targetTitle: cleanTitle,
+        targetArtist: cleanArtist,
+        candidateTitle: c.title,
+        candidateArtist: c.artist,
+        candidateDurationSec: c.durationSec,
+      }),
+    );
+
+  const task = (async (): Promise<ResolvedStreamResult | null> => {
+    try {
+      const primaryQuery = buildCleanStreamQuery(cleanTitle, cleanArtist) || `${cleanTitle} ${cleanArtist}`;
+      const cands = await searchSaavn(primaryQuery, timeoutMs);
+      let match = findMatch(cands);
+
+      if (!match) {
+        // Fallback for multi-artist Spanish titles like "La Pantera y Quevedo" or featured tracks
+        const shortTitle = normalizeMatchText(cleanTitle);
+        const firstArtist = extractPrimaryArtistToken(cleanArtist);
+        const fallbackQuery = `${shortTitle} ${firstArtist}`.trim();
+        if (fallbackQuery && fallbackQuery !== primaryQuery) {
+          const retryCands = await searchSaavn(fallbackQuery, timeoutMs);
+          match = findMatch(retryCands);
+        }
+      }
+
+      if (!match?.streamUrl) {
+        return null;
+      }
+      const result: ResolvedStreamResult = {
+        url: match.streamUrl,
+        userAgent: MOBILE_CHROME_UA,
+        durationSec: match.durationSec > 60 ? match.durationSec : undefined,
+        formatLabel: 'AAC 320 · Completa',
+        sampleRateLabel: 'Streaming HD · Completa',
+      };
+      if (saavnResolveCache.size > 400) {
+        const firstKey = saavnResolveCache.keys().next().value;
+        if (firstKey) saavnResolveCache.delete(firstKey);
+      }
+      saavnResolveCache.set(cacheKey, {
+        url: result.url,
+        durationSec: result.durationSec,
+        formatLabel: result.formatLabel,
+        sampleRateLabel: result.sampleRateLabel,
+        expiresAt: Date.now() + 45 * 60 * 1000,
+      });
+      return result;
+    } catch {
+      return null;
+    } finally {
+      saavnResolveInFlight.delete(cacheKey);
+    }
+  })();
+
+  saavnResolveInFlight.set(cacheKey, task);
+  return task;
+}
+
+interface InnerTubeClientSpec {
+  clientName: string;
+  clientVersion: string;
+  clientId: string;
+  userAgent: string;
+  extraClientFields?: Record<string, unknown>;
+}
+
+const INNERTUBE_AUDIO_CLIENTS: InnerTubeClientSpec[] = [
+  {
+    clientName: 'ANDROID_VR',
+    clientVersion: '1.60.19',
+    clientId: '28',
+    userAgent:
+      'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+    extraClientFields: {
+      deviceMake: 'Oculus',
+      deviceModel: 'Quest 3',
+      androidSdkVersion: 32,
+      osName: 'Android',
+      osVersion: '12L',
+    },
+  },
+  {
+    clientName: 'ANDROID_VR',
+    clientVersion: '1.57.29',
+    clientId: '28',
+    userAgent:
+      'com.google.android.apps.youtube.vr.oculus/1.57.29 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+    extraClientFields: {
+      androidSdkVersion: 32,
+    },
+  },
+  {
+    clientName: 'IOS',
+    clientVersion: '19.45.4',
+    clientId: '5',
+    userAgent:
+      'com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)',
+    extraClientFields: {
+      deviceMake: 'Apple',
+      deviceModel: 'iPhone16,2',
+      osName: 'iPhone',
+      osVersion: '18.1.0.22B83',
+    },
+  },
+  {
+    clientName: 'ANDROID',
+    clientVersion: '19.29.37',
+    clientId: '3',
+    userAgent: 'com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip',
+    extraClientFields: {
+      androidSdkVersion: 34,
+    },
+  },
+];
+
+async function fetchInnerTubeAudioWithClient(
+  videoId: string,
+  spec: InnerTubeClientSpec,
+): Promise<ResolvedStreamResult | null> {
   try {
     const payload = await httpJson<{
       playabilityStatus?: { status?: string };
@@ -742,28 +941,32 @@ async function resolveYouTubeAudioStream(
           url?: string;
           mimeType?: string;
           bitrate?: number;
+          itag?: number;
         }>;
       };
     }>('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'User-Agent':
-          'com.google.android.apps.youtube.vr.oculus/1.57.29 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+        'User-Agent': spec.userAgent,
+        'X-YouTube-Client-Name': spec.clientId,
+        'X-YouTube-Client-Version': spec.clientVersion,
       },
       body: {
         context: {
           client: {
-            clientName: 'ANDROID_VR',
-            clientVersion: '1.57.29',
-            androidSdkVersion: 32,
+            clientName: spec.clientName,
+            clientVersion: spec.clientVersion,
             hl: 'es',
             gl: 'ES',
+            ...(spec.extraClientFields ?? {}),
           },
         },
-        videoId: cleanId,
+        videoId,
+        contentCheckOk: true,
+        racyCheckOk: true,
       },
-      timeoutMs: 5500,
+      timeoutMs: 3600,
     });
 
     if (payload.playabilityStatus?.status !== 'OK') return null;
@@ -772,6 +975,7 @@ async function resolveYouTubeAudioStream(
     );
     if (formats.length === 0) return null;
 
+    // Prefer AAC in MP4 container (itag 140/139) for universal hardware decoding on Android ExoPlayer
     const mp4Audio = formats
       .filter((f) => (f.mimeType ?? '').startsWith('audio/mp4'))
       .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
@@ -784,15 +988,66 @@ async function resolveYouTubeAudioStream(
 
     const lenSec = Number(payload.videoDetails?.lengthSeconds);
     const durationSec = Number.isFinite(lenSec) && lenSec > 10 ? Math.round(lenSec) : undefined;
-    ytStreamCache.set(cleanId, {
+    return {
       url: best.url,
+      userAgent: spec.userAgent,
       durationSec,
-      expiresAt: Date.now() + 90 * 60 * 1000,
-    });
-    return { url: best.url, durationSec };
+      formatLabel: (best.mimeType ?? '').startsWith('audio/mp4') ? 'AAC · Completa' : 'Opus · Completa',
+      sampleRateLabel: 'YouTube Music · Completa',
+    };
   } catch {
     return null;
   }
+}
+
+async function resolveYouTubeAudioStream(
+  videoId: string,
+  force = false,
+): Promise<ResolvedStreamResult | null> {
+  const cleanId = videoId.trim();
+  if (!cleanId) return null;
+  if (!force) {
+    const cached = ytStreamCache.get(cleanId);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.result;
+    }
+    const existing = ytStreamInFlight.get(cleanId);
+    if (existing) return existing;
+  } else {
+    ytStreamCache.delete(cleanId);
+  }
+
+  const task = (async (): Promise<ResolvedStreamResult | null> => {
+    try {
+      // Try primary VR client first alongside IOS client in parallel, then remaining fallbacks sequentially if needed
+      let result = await firstNonNull([
+        fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[0]),
+        fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[2]),
+      ]);
+      if (!result) {
+        result = await firstNonNull([
+          fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[1]),
+          fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[3]),
+        ]);
+      }
+      if (!result?.url) return null;
+
+      if (ytStreamCache.size > 400) {
+        const firstKey = ytStreamCache.keys().next().value;
+        if (firstKey) ytStreamCache.delete(firstKey);
+      }
+      ytStreamCache.set(cleanId, {
+        result,
+        expiresAt: Date.now() + 90 * 60 * 1000,
+      });
+      return result;
+    } finally {
+      ytStreamInFlight.delete(cleanId);
+    }
+  })();
+
+  ytStreamInFlight.set(cleanId, task);
+  return task;
 }
 
 function jsonResponse(data: unknown, status = 200): Response {
@@ -1036,12 +1291,31 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
 
   if (pathname === '/api/music/yt-stream') {
     const videoId = url.searchParams.get('videoId')?.trim() ?? '';
+    const title = url.searchParams.get('title')?.trim() ?? '';
+    const artist = url.searchParams.get('artist')?.trim() ?? '';
+    const force = url.searchParams.get('force') === '1';
+    const prefer = url.searchParams.get('prefer') ?? '';
     if (!videoId) return jsonResponse({ error: 'Falta videoId' }, 400);
-    const stream = await resolveYouTubeAudioStream(videoId);
-    if (!stream) return jsonResponse({ error: 'No disponible' }, 404);
+
+    const racers: Array<Promise<ResolvedStreamResult | null>> = [];
+    if (prefer !== 'saavn') {
+      racers.push(resolveYouTubeAudioStream(videoId, force));
+    }
+    if (title && artist && prefer !== 'yt') {
+      racers.push(findExactSaavnStream(title, artist, 2800, force));
+    }
+    if (racers.length === 0) {
+      racers.push(resolveYouTubeAudioStream(videoId, force));
+    }
+
+    const winner = await firstNonNull(racers);
+    if (!winner?.url) return jsonResponse({ error: 'No disponible' }, 404);
     return jsonResponse({
-      streamUrl: stream.url,
-      durationSec: stream.durationSec,
+      streamUrl: winner.url,
+      streamUserAgent: winner.userAgent,
+      durationSec: winner.durationSec,
+      formatLabel: winner.formatLabel,
+      sampleRateLabel: winner.sampleRateLabel,
     });
   }
 
@@ -1049,37 +1323,100 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     const title = url.searchParams.get('title')?.trim() ?? '';
     const artist = url.searchParams.get('artist')?.trim() ?? '';
     const collab = url.searchParams.get('collab')?.trim() ?? '';
+    const force = url.searchParams.get('force') === '1';
     if (!title || !artist) return jsonResponse({ error: 'Faltan title o artist' }, 400);
-    const queryText = collab ? `${artist} ${title} ${collab.split(',')[0]}` : `${artist} ${title}`;
-    const ytSongs = await searchYouTubeMusic(queryText, 8, 'songs').catch(() => []);
-    const exact =
-      ytSongs.find((c) =>
-        isExactTrackMatch({
-          targetTitle: title,
-          targetArtist: artist,
-          candidateTitle: c.title,
-          candidateArtist: c.artist,
-          candidateDurationSec: c.durationSec,
-        }),
-      ) ?? ytSongs[0];
-    if (!exact) return jsonResponse({ error: 'No encontrado' }, 404);
-    const [enriched] = await enrichDirect([exact], 1);
-    let directStreamUrl = enriched.streamUrl;
-    let resolvedDuration = enriched.durationSec;
-    if (!directStreamUrl && enriched.ytVideoId) {
-      const ytAudio = await resolveYouTubeAudioStream(enriched.ytVideoId);
-      if (ytAudio?.url) {
-        directStreamUrl = ytAudio.url;
-        if (ytAudio.durationSec) resolvedDuration = ytAudio.durationSec;
+
+    const cacheKey = `${normText(artist)}::${normText(title)}`;
+    if (!force) {
+      const cached = resolveApiCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return jsonResponse(cached.payload);
       }
+
+      const existing = resolveApiInFlight.get(cacheKey);
+      if (existing) {
+        const payload = await existing;
+        return payload ? jsonResponse(payload) : jsonResponse({ error: 'No encontrado' }, 404);
+      }
+    } else {
+      resolveApiCache.delete(cacheKey);
     }
-    return jsonResponse({
-      ytVideoId: enriched.ytVideoId,
-      streamUrl: directStreamUrl,
-      durationSec: resolvedDuration,
-      formatLabel: enriched.formatLabel,
-      sampleRateLabel: enriched.sampleRateLabel,
-    });
+
+    const cleanQuery = buildCleanStreamQuery(title, artist);
+    const queryText = collab
+      ? `${cleanQuery || `${artist} ${title}`} ${collab.split(',')[0]}`
+      : cleanQuery || `${artist} ${title}`;
+    const task = (async () => {
+      try {
+        // Race direct JioSaavn audio lookup and YouTube Music search in parallel
+        const saavnPromise = findExactSaavnStream(title, artist, 2800, force).then((sv) =>
+          sv?.url
+            ? {
+                streamUrl: sv.url,
+                streamUserAgent: sv.userAgent,
+                durationSec: sv.durationSec,
+                formatLabel: sv.formatLabel,
+                sampleRateLabel: sv.sampleRateLabel,
+              }
+            : null,
+        );
+
+        const ytChainPromise = searchYouTubeMusic(queryText, 6, 'songs')
+          .catch(() => [])
+          .then(async (ytSongs) => {
+            const exact =
+              ytSongs.find((c) =>
+                isExactTrackMatch({
+                  targetTitle: title,
+                  targetArtist: artist,
+                  candidateTitle: c.title,
+                  candidateArtist: c.artist,
+                  candidateDurationSec: c.durationSec,
+                }),
+              ) ?? ytSongs[0];
+            if (!exact?.ytVideoId) return null;
+            const ytAudio = await resolveYouTubeAudioStream(exact.ytVideoId, force);
+            return {
+              ytVideoId: exact.ytVideoId,
+              streamUrl: ytAudio?.url,
+              streamUserAgent: ytAudio?.userAgent,
+              durationSec: ytAudio?.durationSec ?? exact.durationSec,
+              formatLabel: ytAudio?.formatLabel ?? exact.formatLabel,
+              sampleRateLabel: ytAudio?.sampleRateLabel ?? exact.sampleRateLabel,
+            };
+          });
+
+        // Return the first branch that yields a playable direct streamUrl immediately
+        const fastWinner = await firstNonNull<Record<string, unknown>>([
+          saavnPromise.then((res) => (res?.streamUrl ? res : null)),
+          ytChainPromise.then((res) => (res?.streamUrl ? res : null)),
+        ]);
+
+        const finalPayload =
+          fastWinner ??
+          (await ytChainPromise) ??
+          (await saavnPromise);
+
+        if (finalPayload) {
+          if (resolveApiCache.size > 400) {
+            const firstKey = resolveApiCache.keys().next().value;
+            if (firstKey) resolveApiCache.delete(firstKey);
+          }
+          resolveApiCache.set(cacheKey, {
+            payload: finalPayload,
+            expiresAt: Date.now() + 45 * 60 * 1000,
+          });
+        }
+        return finalPayload;
+      } finally {
+        resolveApiInFlight.delete(cacheKey);
+      }
+    })();
+
+    resolveApiInFlight.set(cacheKey, task);
+    const payload = await task;
+    if (!payload) return jsonResponse({ error: 'No encontrado' }, 404);
+    return jsonResponse(payload);
   }
 
   if (pathname === '/api/music/search') {
@@ -1489,7 +1826,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
         return jsonResponse({
           available: Boolean(apkAsset?.browser_download_url),
           downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-          version: release.tag_name || 'v1.2',
+          version: release.tag_name || 'v1.3',
           sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
           releasesPageUrl: release.html_url || releasesPageUrl,
           actionsPageUrl,
@@ -1512,7 +1849,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     return jsonResponse({
       available: false,
       downloadUrl: fallbackUrl,
-      version: 'v1.2',
+      version: 'v1.3',
       sizeBytes: null,
       releasesPageUrl,
       actionsPageUrl,

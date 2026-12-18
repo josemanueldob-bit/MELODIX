@@ -42,7 +42,10 @@ import {
   X,
 } from 'lucide-react';
 import { ACCENT_THEMES } from '../utils/accentTheme';
+import { getCurrentAppVersion } from '../utils/appUpdate';
+import { getTranslations } from '../utils/i18n';
 import type {
+  AppLanguage,
   AppPreferences,
   EqPresetId,
   LyricsAlign,
@@ -116,7 +119,7 @@ const SECTIONS: Array<{
     id: 'general',
     label: 'General',
     icon: Settings,
-    keywords: 'general inicio idioma barra lateral pwa instalar arranque animaciones',
+    keywords: 'general inicio idioma language english ingles español barra lateral pwa instalar arranque animaciones',
   },
   {
     id: 'integrations',
@@ -265,6 +268,9 @@ export function SettingsView({
   const [confirmClearStats, setConfirmClearStats] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
 
+  const t = getTranslations(preferences.language ?? 'es').settings;
+  const appVersion = getCurrentAppVersion();
+
   useEffect(() => {
     setAvatarError(false);
   }, [userPhotoUrl]);
@@ -291,11 +297,15 @@ export function SettingsView({
 
   const visibleSections = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return SECTIONS;
-    return SECTIONS.filter(
+    const localized = SECTIONS.map((s) => ({
+      ...s,
+      label: t.sections[s.id] ?? s.label,
+    }));
+    if (!q) return localized;
+    return localized.filter(
       (s) => s.label.toLowerCase().includes(q) || s.keywords.toLowerCase().includes(q),
     );
-  }, [searchQuery]);
+  }, [searchQuery, t]);
 
   useEffect(() => {
     if (visibleSections.length > 0 && !visibleSections.some((s) => s.id === activeSection)) {
@@ -329,7 +339,7 @@ export function SettingsView({
 
   return (
     <section
-      aria-label="Ajustes de MeloDix"
+      aria-label={t.ariaLabel}
       style={backdropStyle}
       className="-mx-3 -my-4 sm:-mx-4 sm:-my-5 lg:-mx-7 lg:-my-6 min-h-[calc(100dvh-116px)] lg:min-h-[calc(100vh-116px)] px-3 py-4 sm:px-7 sm:py-6 flex flex-col gap-5"
     >
@@ -344,15 +354,15 @@ export function SettingsView({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Buscar en ajustes..."
-            aria-label="Buscar en ajustes"
+            placeholder={t.searchPlaceholder}
+            aria-label={t.searchLabel}
             className="w-full rounded-xl border border-white/10 bg-black/25 backdrop-blur-md pl-9 pr-8 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#C084FC]/70 focus:outline-none"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
-              aria-label="Limpiar búsqueda de ajustes"
+              aria-label={t.clearSearch}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/55 hover:text-white"
             >
               <X className="h-3.5 w-3.5" />
@@ -377,19 +387,19 @@ export function SettingsView({
         <aside className="w-full md:w-60 lg:w-64 shrink-0 flex flex-col gap-3">
           <div className="px-2">
             <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#C084FC]">
-              Sistema
+              {t.systemEyebrow}
             </p>
             <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white mt-0.5">
-              Ajustes
+              {t.title}
             </h2>
           </div>
 
           <nav
-            aria-label="Categorías de ajustes"
+            aria-label={t.categoriesAria}
             className="flex md:flex-col gap-1 overflow-x-auto no-scrollbar md:overflow-visible pb-2 md:pb-0"
           >
             {visibleSections.length === 0 ? (
-              <p className="px-3 py-2 text-xs text-white/55">Sin coincidencias</p>
+              <p className="px-3 py-2 text-xs text-white/55">{t.noMatches}</p>
             ) : (
               visibleSections.map((sec) => {
                 const Icon = sec.icon;
@@ -423,25 +433,66 @@ export function SettingsView({
           {activeSection === 'general' && (
             <div className="rounded-2xl border border-white/10 bg-black/25 backdrop-blur-md overflow-hidden">
               <div className="px-6 py-4 border-b border-white/10 bg-white/[0.03]">
-                <h3 className="font-display text-base font-bold text-white">General</h3>
-                <p className="text-xs text-white/60 mt-0.5">
-                  Comportamiento inicial, barra lateral e instalación de aplicación
-                </p>
+                <h3 className="font-display text-base font-bold text-white">{t.generalTitle}</h3>
+                <p className="text-xs text-white/60 mt-0.5">{t.generalSubtitle}</p>
               </div>
               <div className="p-6 flex flex-col divide-y divide-white/8">
                 <div className="pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <span className="h-9 w-9 rounded-lg border border-white/10 bg-black/25 flex items-center justify-center text-[#C084FC] shrink-0">
+                      <Globe className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <div>
+                      <p className="text-sm font-medium text-white">{t.languageTitle}</p>
+                      <p className="text-xs text-white/60 mt-0.5">{t.languageSubtitle}</p>
+                    </div>
+                  </div>
+                  <div
+                    className="flex items-center gap-1 rounded-xl border border-white/10 bg-black/30 p-1 shrink-0"
+                    role="radiogroup"
+                    aria-label={t.languageTitle}
+                  >
+                    {(
+                      [
+                        { id: 'es', label: 'Español' },
+                        { id: 'en', label: 'English' },
+                      ] as Array<{ id: AppLanguage; label: string }>
+                    ).map((opt) => {
+                      const active = (preferences.language ?? 'es') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => {
+                            onUpdatePreferences({ language: opt.id });
+                            showToast(getTranslations(opt.id).settings.languageUpdated(opt.label));
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                            active
+                              ? 'bg-[#9333EA] text-white'
+                              : 'text-white/65 hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <p className="text-sm font-medium text-white">Pantalla al iniciar</p>
-                    <p className="text-xs text-white/60 mt-0.5">
-                      Vista que se abrirá por defecto al entrar en MeloDix
-                    </p>
+                    <p className="text-sm font-medium text-white">{t.startupViewTitle}</p>
+                    <p className="text-xs text-white/60 mt-0.5">{t.startupViewSubtitle}</p>
                   </div>
                   <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-black/30 p-1">
                     {(
                       [
-                        { id: 'home', label: 'Inicio' },
-                        { id: 'explore', label: 'Explorar' },
-                        { id: 'library', label: 'Biblioteca' },
+                        { id: 'home', label: t.startupHome },
+                        { id: 'explore', label: t.startupExplore },
+                        { id: 'library', label: t.startupLibrary },
                       ] as Array<{ id: StartupView; label: string }>
                     ).map((opt) => (
                       <button
@@ -449,7 +500,7 @@ export function SettingsView({
                         type="button"
                         onClick={() => {
                           onUpdatePreferences({ defaultStartupView: opt.id });
-                          showToast(`Pantalla inicial: ${opt.label}`);
+                          showToast(t.startupViewToast(opt.label));
                         }}
                         className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                           preferences.defaultStartupView === opt.id
@@ -465,43 +516,41 @@ export function SettingsView({
 
                 <SettingToggleRow
                   icon={PanelLeft}
-                  title="Expandir barra lateral en escritorio"
-                  description="Muestra los nombres de navegación y tus listas de reproducción junto a los iconos"
+                  title={t.expandSidebarTitle}
+                  description={t.expandSidebarDesc}
                   checked={expandedSidebar}
                   onToggle={onToggleExpandedSidebar}
-                  onLabel="Expandida"
-                  offLabel="Compacta"
+                  onLabel={t.expanded}
+                  offLabel={t.compact}
                 />
 
                 <SettingToggleRow
                   icon={MicVocal}
-                  title="Abrir portada y letra al reproducir"
-                  description="Al pulsar el título de una pista abre directamente su escenario inmersivo de letra"
+                  title={t.autoLyricsTitle}
+                  description={t.autoLyricsDesc}
                   checked={preferences.autoOpenLyricsOnPlay}
                   onToggle={() =>
                     onUpdatePreferences({ autoOpenLyricsOnPlay: !preferences.autoOpenLyricsOnPlay })
                   }
-                  onLabel="Automático"
-                  offLabel="Manual"
+                  onLabel={t.auto}
+                  offLabel={t.manual}
                 />
 
                 <div className="pt-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="text-sm font-medium text-white">Restablecer preferencias</p>
-                    <p className="text-xs text-white/60 mt-0.5">
-                      Vuelve a los valores iniciales de apariencia y reproducción de MeloDix
-                    </p>
+                    <p className="text-sm font-medium text-white">{t.resetTitle}</p>
+                    <p className="text-xs text-white/60 mt-0.5">{t.resetSubtitle}</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
                       onResetPreferences();
-                      showToast('Preferencias restablecidas a valores de fábrica.');
+                      showToast(t.resetToast);
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-white/85 transition-colors"
                   >
                     <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Restablecer ajustes</span>
+                    <span>{t.resetBtn}</span>
                   </button>
                 </div>
               </div>
@@ -908,10 +957,8 @@ export function SettingsView({
           {activeSection === 'appearance' && (
             <div className="rounded-2xl border border-white/10 bg-black/25 backdrop-blur-md overflow-hidden">
               <div className="px-6 py-4 border-b border-white/10 bg-white/[0.03]">
-                <h3 className="font-display text-base font-bold text-white">Apariencia</h3>
-                <p className="text-xs text-white/60 mt-0.5">
-                  Personalización visual, visualizador y fluidez de interfaz
-                </p>
+                <h3 className="font-display text-base font-bold text-white">{t.appearanceTitle}</h3>
+                <p className="text-xs text-white/60 mt-0.5">{t.appearanceSubtitle}</p>
               </div>
               <div className="p-6 flex flex-col divide-y divide-white/8">
                 <div className="pb-5 flex flex-col gap-3">
@@ -920,17 +967,15 @@ export function SettingsView({
                       <Palette className="h-4 w-4" aria-hidden="true" />
                     </span>
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-white">Color de la aplicación</p>
-                      <p className="text-xs text-white/60 mt-0.5">
-                        Elige entre 5 temas de color. Morado es siempre el tema principal.
-                      </p>
+                      <p className="text-sm font-semibold text-white">{t.accentColorTitle}</p>
+                      <p className="text-xs text-white/60 mt-0.5">{t.accentColorSubtitle}</p>
                     </div>
                   </div>
 
                   <div
                     className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 pt-1"
                     role="radiogroup"
-                    aria-label="Color de la aplicación"
+                    aria-label={t.accentColorTitle}
                   >
                     {ACCENT_THEMES.map((theme) => {
                       const active = preferences.accentTheme === theme.id;
@@ -958,7 +1003,7 @@ export function SettingsView({
                           <div className="min-w-0">
                             <p className="text-xs font-semibold truncate">{theme.name}</p>
                             {theme.isPrimary && (
-                              <p className="text-[10px] text-white/60 truncate">Principal</p>
+                              <p className="text-[10px] text-white/60 truncate">{t.primaryTheme}</p>
                             )}
                           </div>
                         </button>
@@ -1188,10 +1233,8 @@ export function SettingsView({
           {activeSection === 'about' && (
             <div className="rounded-2xl border border-white/10 bg-black/25 backdrop-blur-md overflow-hidden">
               <div className="px-6 py-4 border-b border-white/10 bg-white/[0.03]">
-                <h3 className="font-display text-base font-bold text-white">Acerca de MeloDix</h3>
-                <p className="text-xs text-white/60 mt-0.5">
-                  Versión, licencia GNU GPL-3.0 y libertades del proyecto
-                </p>
+                <h3 className="font-display text-base font-bold text-white">{t.aboutTitle}</h3>
+                <p className="text-xs text-white/60 mt-0.5">{t.aboutSubtitle}</p>
               </div>
 
               <div className="p-6 flex flex-col gap-6">
@@ -1208,7 +1251,7 @@ export function SettingsView({
                         MeloDix Web &amp; PWA
                       </p>
                       <p className="text-xs text-white/65 mt-0.5">
-                        Versión 1.2.0 · GPL-3.0-or-later · Al día
+                        {t.aboutVersionLine(appVersion)}
                       </p>
                     </div>
                   </div>
@@ -1219,7 +1262,7 @@ export function SettingsView({
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-white/15 bg-white/8 hover:bg-white/15 text-xs font-semibold text-white transition-colors"
                   >
                     <BookOpen className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
-                    <span>Ver licencia GPL-3.0</span>
+                    <span>{t.viewLicense}</span>
                   </button>
                 </div>
 

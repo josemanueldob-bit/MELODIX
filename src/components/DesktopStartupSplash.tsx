@@ -184,7 +184,7 @@ export function DesktopStartupSplash({
       )}
 
       {/* Top-right Skip button & optional audio unlock cue when browser blocks autoplay */}
-      <div className="absolute top-[calc(1.25rem+var(--safe-top))] right-5 sm:top-[calc(1.75rem+var(--safe-top))] sm:right-8 z-30 flex items-center gap-2">
+      <div className="absolute top-[calc(0.75rem+var(--safe-top))] right-5 sm:top-[calc(1.25rem+var(--safe-top))] sm:right-8 z-30 flex items-center gap-2">
         {audioHintVisible && (
           <button
             type="button"

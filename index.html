@@ -30,9 +30,13 @@
     <script>
       try {
         var raw = localStorage.getItem('melodix_prefs_v1');
-        var t = raw && JSON.parse(raw).accentTheme;
+        var prefs = raw ? JSON.parse(raw) : null;
+        var t = prefs && prefs.accentTheme;
         if (t === 'blue' || t === 'green' || t === 'rose' || t === 'pink' || t === 'purple') {
           document.documentElement.setAttribute('data-accent', t);
+        }
+        if (prefs && (prefs.language === 'es' || prefs.language === 'en')) {
+          document.documentElement.lang = prefs.language;
         }
       } catch (e) {}
     </script>

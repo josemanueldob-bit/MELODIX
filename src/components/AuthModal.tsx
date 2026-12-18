@@ -25,15 +25,27 @@ import {
   resetPasswordWithEmail,
 } from '../services/firebase';
 
+import type { AppLanguage } from '../types/music';
+import { getTranslations } from '../utils/i18n';
+
 interface AuthModalProps {
   open: boolean;
   user: User | null;
   syncing: boolean;
   syncError?: string;
   onClose: () => void;
+  language?: AppLanguage;
 }
 
-export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModalProps) {
+export function AuthModal({
+  open,
+  user,
+  syncing,
+  syncError,
+  onClose,
+  language = 'es',
+}: AuthModalProps) {
+  const t = getTranslations(language).auth;
   const isAdmin = isAdminUser(user);
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [displayName, setDisplayName] = useState('');
@@ -43,6 +55,7 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
   const [hasLinkedPassword, setHasLinkedPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [unauthorizedUrl, setUnauthorizedUrl] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
 
   const hasPasswordProvider =
@@ -53,6 +66,7 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
     setHasLinkedPassword(false);
     setLinkPassword('');
     setErrorMsg('');
+    setUnauthorizedUrl('');
     setInfoMsg('');
   }, [user?.uid]);
 
@@ -124,12 +138,15 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
   const handleGoogle = async () => {
     setSubmitting(true);
     setErrorMsg('');
+    setUnauthorizedUrl('');
     setInfoMsg('');
     try {
       await loginWithGoogle();
       onClose();
     } catch (err) {
-      setErrorMsg(mapAuthErrorMessage(err).message);
+      const mapped = mapAuthErrorMessage(err);
+      setErrorMsg(mapped.message);
+      setUnauthorizedUrl(mapped.unauthorizedDomainUrl ?? '');
     } finally {
       setSubmitting(false);
     }
@@ -184,19 +201,17 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
             />
             <div>
               <h2 id="auth-modal-title" className="font-display text-lg font-bold text-[#F5F3FF]">
-                {user ? 'Tu cuenta MeloDix' : 'Cuenta y sincronización'}
+                {user ? t.titleSignedIn : t.titleSignedOut}
               </h2>
               <p className="text-xs text-[#A79EC4]">
-                {user
-                  ? 'Biblioteca y estadísticas guardadas en la nube'
-                  : 'Guarda tus listas, gustos y tiempo de escucha entre dispositivos'}
+                {user ? t.subtitleSignedIn : t.subtitleSignedOut}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Cerrar ventana de cuenta"
+            aria-label={t.closeAria}
             className="p-1.5 rounded-md text-[#A79EC4] hover:text-[#F5F3FF] hover:bg-[#1D1733]"
           >
             <X className="h-4 w-4" />
@@ -220,27 +235,24 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
               )}
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-[#F5F3FF] truncate">
-                  {user.displayName || 'Oyente MeloDix'}
+                  {user.displayName || t.listenerFallback}
                 </p>
                 {isAdmin && (
                   <p className="text-[11px] font-semibold text-[#FACC15] leading-tight">
-                    Administrador
+                    {t.admin}
                   </p>
                 )}
                 <p className="text-xs text-[#A79EC4] truncate">{user.email}</p>
                 <p className="inline-flex items-center gap-1.5 text-[11px] text-[#C084FC] mt-1">
                   <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{syncing ? 'Sincronizando cambios...' : 'Sincronizado en la nube'}</span>
+                  <span>{syncing ? t.syncing : t.synced}</span>
                 </p>
               </div>
             </div>
 
             <div className="rounded-xl border border-[#261C40] bg-[#0B0815] p-3.5 flex items-start gap-3 text-xs text-[#B6A9D6]">
               <Cloud className="h-4 w-4 text-[#C084FC] shrink-0 mt-0.5" aria-hidden="true" />
-              <p>
-                Si instalas MeloDix en otro móvil u ordenador e inicias sesión con esta cuenta, tus
-                favoritos, listas y tiempo de escucha aparecerán al instante.
-              </p>
+              <p>{t.cloudHint}</p>
             </div>
 
             {!hasPasswordProvider && user.email && (
@@ -254,10 +266,10 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
                     htmlFor="auth-link-password-input"
                     className="text-xs font-semibold text-[#DDD6FE]"
                   >
-                    Añadir contraseña para entrar también con correo
+                    {t.linkPasswordLabel}
                   </label>
                   <p className="text-[11px] text-[#8B7FA8]">
-                    Tu sesión actual solo usa Google. Crea una contraseña para {user.email}.
+                    {t.linkPasswordHint(user.email)}
                   </p>
                 </div>
                 <div className="flex gap-2">
@@ -269,7 +281,7 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
                       setLinkPassword(e.target.value);
                       if (errorMsg) setErrorMsg('');
                     }}
-                    placeholder="Mínimo 6 caracteres"
+                    placeholder={t.minChars}
                     className="flex-1 min-w-0 rounded-lg border border-[#322952] bg-[#0A0812] px-3 py-2 text-xs text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none"
                   />
                   <button
@@ -277,7 +289,7 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
                     disabled={submitting}
                     className="px-3 py-2 rounded-lg bg-[#9333EA] hover:bg-[#A855F7] text-xs font-semibold text-white transition-colors disabled:opacity-50 shrink-0"
                   >
-                    Vincular
+                    {t.linkBtn}
                   </button>
                 </div>
               </form>
@@ -317,7 +329,7 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
               className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[#3B2A63] bg-[#1B1230] hover:bg-[#271B45] text-sm font-semibold text-[#F5F3FF] transition-colors disabled:opacity-50"
             >
               <LogOut className="h-4 w-4 text-[#C084FC]" aria-hidden="true" />
-              <span>Cerrar sesión</span>
+              <span>{t.signOut}</span>
             </button>
           </div>
         ) : (
@@ -336,7 +348,7 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
                     : 'text-[#A79EC4] hover:text-[#F5F3FF]'
                 }`}
               >
-                Iniciar sesión
+                {t.tabLogin}
               </button>
               <button
                 type="button"
@@ -351,7 +363,7 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
                     : 'text-[#A79EC4] hover:text-[#F5F3FF]'
                 }`}
               >
-                Crear cuenta
+                {t.tabRegister}
               </button>
             </div>
 
@@ -359,7 +371,7 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
               {mode === 'register' && (
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor="auth-name-input" className="text-xs font-medium text-[#DDD6FE]">
-                    Nombre visible
+                    {t.displayName}
                   </label>
                   <div className="relative">
                     <UserIcon
@@ -371,7 +383,7 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
                       type="text"
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="Ej. Jose Manuel"
+                      placeholder={t.displayNamePlaceholder}
                       className="w-full rounded-lg border border-[#322952] bg-[#0A0812] pl-9 pr-3 py-2.5 text-sm text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none"
                     />
                   </div>
@@ -380,7 +392,7 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
 
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="auth-email-input" className="text-xs font-medium text-[#DDD6FE]">
-                  Correo electrónico
+                  {t.email}
                 </label>
                 <div className="relative">
                   <Mail
@@ -397,7 +409,7 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
                       if (errorMsg) setErrorMsg('');
                       if (infoMsg) setInfoMsg('');
                     }}
-                    placeholder="tu@correo.com"
+                    placeholder={t.emailPlaceholder}
                     className="w-full rounded-lg border border-[#322952] bg-[#0A0812] pl-9 pr-3 py-2.5 text-sm text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none"
                   />
                 </div>
@@ -406,7 +418,7 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <label htmlFor="auth-password-input" className="text-xs font-medium text-[#DDD6FE]">
-                    Contraseña
+                    {t.password}
                   </label>
                   {mode === 'login' && (
                     <button
@@ -415,7 +427,7 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
                       onClick={handlePasswordReset}
                       className="text-[11px] font-medium text-[#C084FC] hover:text-[#E9D5FF] underline underline-offset-2 disabled:opacity-50"
                     >
-                      ¿Crear o restablecer contraseña?
+                      {t.forgotPassword}
                     </button>
                   )}
                 </div>
@@ -434,19 +446,31 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
                       if (errorMsg) setErrorMsg('');
                       if (infoMsg) setInfoMsg('');
                     }}
-                    placeholder={mode === 'register' ? 'Mínimo 6 caracteres' : '••••••••'}
+                    placeholder={mode === 'register' ? t.minChars : '••••••••'}
                     className="w-full rounded-lg border border-[#322952] bg-[#0A0812] pl-9 pr-3 py-2.5 text-sm text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none"
                   />
                 </div>
               </div>
 
               {errorMsg && (
-                <p
+                <div
                   role="alert"
-                  className="rounded-lg border border-[#F87171]/35 bg-[#F87171]/10 px-3 py-2 text-xs text-[#FCA5A5] leading-relaxed"
+                  className="rounded-lg border border-[#F87171]/35 bg-[#F87171]/10 px-3 py-2 text-xs text-[#FCA5A5] leading-relaxed flex flex-col gap-2"
                 >
-                  {errorMsg}
-                </p>
+                  <p>{errorMsg}</p>
+                  {unauthorizedUrl && (
+                    <a
+                      href={unauthorizedUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex self-start items-center gap-1.5 rounded-md bg-[#F87171]/20 hover:bg-[#F87171]/30 border border-[#F87171]/40 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors"
+                    >
+                      {language === 'en'
+                        ? 'Open Firebase Console → Authorized domains'
+                        : 'Abrir Firebase Console → Authorized domains'}
+                    </a>
+                  )}
+                </div>
               )}
 
               {infoMsg && (
@@ -464,16 +488,16 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
                 className="w-full py-2.5 rounded-xl bg-[#9333EA] hover:bg-[#A855F7] text-sm font-semibold text-white transition-colors disabled:opacity-50"
               >
                 {submitting
-                  ? 'Conectando...'
+                  ? t.connecting
                   : mode === 'register'
-                    ? 'Crear cuenta con correo'
-                    : 'Entrar con mi cuenta'}
+                    ? t.registerSubmit
+                    : t.loginSubmit}
               </button>
             </form>
 
             <div className="flex items-center gap-3">
               <span className="h-px flex-1 bg-[#261D3D]" />
-              <span className="text-[11px] uppercase tracking-wider text-[#8B7FA8]">o bien</span>
+              <span className="text-[11px] uppercase tracking-wider text-[#8B7FA8]">{t.orDivider}</span>
               <span className="h-px flex-1 bg-[#261D3D]" />
             </div>
 
@@ -489,7 +513,7 @@ export function AuthModal({ open, user, syncing, syncError, onClose }: AuthModal
                   d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.8 9.1-9.2 0-.6-.1-1.1-.2-1.6H12z"
                 />
               </svg>
-              <span>Continuar con Google</span>
+              <span>{t.continueGoogle}</span>
             </button>
           </>
         )}

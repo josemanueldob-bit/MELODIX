@@ -3,9 +3,12 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { Compass, Heart, ListMusic, Pause, Play, Radio, RefreshCw, Sparkles } from 'lucide-react';
-import type { NavView, Playlist, Track } from '../types/music';
+import { useMemo } from 'react';
+import { Compass, Heart, ListMusic, Pause, Play, Radio, RefreshCw, Sparkles, TrendingUp } from 'lucide-react';
+import type { AppLanguage, ListeningEvent, NavView, Playlist, Track } from '../types/music';
+import { getDateLocale, getTranslations } from '../utils/i18n';
 import { formatDuration } from '../utils/playerLogic';
+import { buildRecommendedTracks, type RecommendationReason } from '../utils/recommendations';
 import { getGreetingByHour } from '../utils/streamMatching';
 import { getActiveWrappedYear, isWrappedSeasonActive } from '../utils/wrappedStats';
 
@@ -31,6 +34,8 @@ interface HomeViewProps {
   favoriteIds: string[];
   userName?: string | null;
   isAdmin?: boolean;
+  language?: AppLanguage;
+  listeningEvents?: ListeningEvent[];
   onRetry: () => void;
   onPlayTrack: (track: Track, queue?: Track[], openLyrics?: boolean) => void;
   onToggleFavorite: (track: Track) => void;
@@ -51,6 +56,8 @@ export function HomeView({
   favoriteIds,
   userName,
   isAdmin = false,
+  language = 'es',
+  listeningEvents = [],
   onRetry,
   onPlayTrack,
   onToggleFavorite,
@@ -59,29 +66,60 @@ export function HomeView({
   onOpenWrapped,
   onOpenSpanishCatalog,
 }: HomeViewProps) {
+  const t = getTranslations(language).home;
   const now = new Date();
-  const greeting = getGreetingByHour(now.getHours());
+  const greeting = getGreetingByHour(now.getHours(), language);
   const firstName = userName?.trim().split(/\s+/)[0] || '';
-  const rawDate = new Intl.DateTimeFormat('es-ES', {
+  const rawDate = new Intl.DateTimeFormat(getDateLocale(language), {
     weekday: 'long',
     day: 'numeric',
     month: 'short',
   }).format(now);
   const dateLabel = rawDate.charAt(0).toUpperCase() + rawDate.slice(1);
 
-  const favSet = new Set(favoriteIds);
-  const trackMap = new Map(allTracks.map((t) => [t.id, t]));
+  const favSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
+  const trackMap = useMemo(() => new Map(allTracks.map((tr) => [tr.id, tr])), [allTracks]);
 
-  const heroTrack = feed?.featured ?? null;
+  const { items: recommendedItems, isPersonalized: hasPersonalizedRecs } = useMemo(
+    () =>
+      buildRecommendedTracks({
+        feed,
+        allTracks,
+        favoriteIds,
+        listeningEvents,
+        limit: 6,
+      }),
+    [feed, allTracks, favoriteIds, listeningEvents],
+  );
+  const recommendedQueue = useMemo(
+    () => recommendedItems.map((item) => item.track),
+    [recommendedItems],
+  );
+
+  const reasonLabelMap: Record<RecommendationReason, string> = {
+    topPlayed: t.reasonTopPlayed,
+    favorite: t.reasonFavorite,
+    topArtist: t.reasonTopArtist,
+    topGenre: t.reasonTopGenre,
+    trending: t.reasonTrending,
+    mix: t.reasonMix,
+  };
+
+  const heroTrack =
+    hasPersonalizedRecs && recommendedItems[0]
+      ? recommendedItems[0].track
+      : (feed?.featured ?? recommendedItems[0]?.track ?? null);
   const moreForYou = (feed?.moreForYou ?? []).slice(0, 3);
   const mixes = (feed?.mixes ?? []).slice(0, 9);
   const discoveryRow = (feed?.forgottenFavorites ?? []).slice(0, 8);
 
-  const radioQueue = [heroTrack, ...moreForYou, ...mixes].filter((t): t is Track => Boolean(t));
+  const radioQueue = [heroTrack, ...moreForYou, ...recommendedQueue, ...mixes].filter(
+    (tr, idx, arr): tr is Track => Boolean(tr) && arr.findIndex((x) => x?.id === tr?.id) === idx,
+  );
   const isHeroFavorite = heroTrack ? favSet.has(heroTrack.id) : false;
 
   return (
-    <section aria-label="Inicio de MeloDix" className="flex flex-col gap-7">
+    <section aria-label={t.sectionAria} className="flex flex-col gap-7">
       {/* Top Greeting Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-0.5">
@@ -89,7 +127,7 @@ export function HomeView({
             {firstName ? `${greeting}, ${firstName}` : greeting}
           </h2>
           <p className="text-xs sm:text-sm text-[#A79EC4]">
-            {dateLabel} · Streaming completo en vivo
+            {dateLabel} · {t.subtitleSuffix}
           </p>
         </div>
 
@@ -101,7 +139,7 @@ export function HomeView({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#5B3C9E] bg-gradient-to-r from-[#2D175A] to-[#1D1238] hover:from-[#3B1E75] hover:to-[#28184D] text-xs font-semibold text-[#F3E8FF] shadow-sm shadow-[#9333EA]/20 transition-colors whitespace-nowrap"
             >
               <Sparkles className="h-3.5 w-3.5 text-[#D8B4FE]" aria-hidden="true" />
-              <span>Tu Wrapped {getActiveWrappedYear(now)}</span>
+              <span>{t.yourWrapped(getActiveWrappedYear(now))}</span>
             </button>
           )}
 
@@ -112,7 +150,7 @@ export function HomeView({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#3B2B63] bg-[#171029] text-xs font-medium text-[#DDD6FE] hover:bg-[#23193D]"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Actualizar mezclas</span>
+              <span>{t.refreshMixes}</span>
             </button>
           )}
         </div>
@@ -174,7 +212,7 @@ export function HomeView({
 
             <div className="min-w-0 flex flex-col gap-1.5">
               <p className="text-xs font-medium text-[#C084FC]">
-                Para ti · Selección destacada
+                {t.featuredBadge}
               </p>
               <button
                 type="button"
@@ -205,12 +243,12 @@ export function HomeView({
                   {currentTrackId === heroTrack.id && isPlaying ? (
                     <>
                       <Pause className="h-4 w-4 fill-current" />
-                      <span>Pausar</span>
+                      <span>{t.pause}</span>
                     </>
                   ) : (
                     <>
                       <Play className="h-4 w-4 fill-current" />
-                      <span>Reproducir</span>
+                      <span>{t.play}</span>
                     </>
                   )}
                 </button>
@@ -223,12 +261,12 @@ export function HomeView({
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full border border-white/15 bg-white/5 hover:bg-white/10 text-[#F5F3FF] text-xs sm:text-sm font-medium transition-colors whitespace-nowrap"
                 >
                   <Radio className="h-4 w-4 text-[#C084FC]" aria-hidden="true" />
-                  <span>Radio</span>
+                  <span>{t.radio}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => onToggleFavorite(heroTrack)}
-                  aria-label={isHeroFavorite ? `Quitar "${heroTrack.title}" de favoritos` : `Guardar "${heroTrack.title}" en favoritos`}
+                  aria-label={isHeroFavorite ? t.removeFav(heroTrack.title) : t.addFav(heroTrack.title)}
                   className={`h-10 w-10 rounded-full border flex items-center justify-center transition-colors shrink-0 ${
                     isHeroFavorite
                       ? 'border-[#C084FC]/60 bg-[#9333EA]/25 text-[#E9D5FF]'
@@ -244,7 +282,7 @@ export function HomeView({
           {/* Right "Más para ti" 3-item stack */}
           <div className="relative z-10 flex flex-col gap-2 min-w-0 lg:border-l lg:border-white/10 lg:pl-6">
             <p className="text-xs font-semibold tracking-wide text-[#B6A9D6] px-2">
-              Más para ti
+              {t.moreForYou}
             </p>
             <div className="flex flex-col gap-1">
               {moreForYou.map((track) => {
@@ -292,16 +330,163 @@ export function HomeView({
         </div>
       ) : null}
 
-      {/* Section 2: "De tu biblioteca" (Playlist & Collection Square Cards) */}
+      {/* Section 2: "Recomendadas y mejores para ti" */}
+      {(recommendedItems.length > 0 || loading) && (
+        <div className="flex flex-col gap-3.5" data-testid="home-recommended-section">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <TrendingUp className="h-4 w-4 text-[#C084FC] shrink-0" aria-hidden="true" />
+                <h3 className="font-display text-lg font-bold text-[#F5F3FF]">
+                  {t.recommendedTitle}
+                </h3>
+              </div>
+              <p className="text-xs text-[#9687BC] mt-0.5">
+                {hasPersonalizedRecs
+                  ? t.recommendedSubtitlePersonalized
+                  : t.recommendedSubtitleDefault}
+              </p>
+            </div>
+            {recommendedQueue.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onPlayTrack(recommendedQueue[0], recommendedQueue)}
+                className="text-xs font-semibold text-[#C084FC] hover:text-[#E9D5FF] transition-colors whitespace-nowrap"
+              >
+                {t.playAll}
+              </button>
+            )}
+          </div>
+
+          {recommendedItems.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+              {recommendedItems.map((item, idx) => {
+                const { track, reason } = item;
+                const isCurrent = track.id === currentTrackId;
+                const isFav = favSet.has(track.id);
+                const rankLabel = String(idx + 1).padStart(2, '0');
+                return (
+                  <div
+                    key={track.id}
+                    className={`group flex items-center gap-3 rounded-xl border p-2.5 transition-colors ${
+                      isCurrent
+                        ? 'border-[#5B3C9E] bg-[#21153D]'
+                        : 'border-[#251A42] bg-[#120C22] hover:border-[#3D2B6E] hover:bg-[#19112E]'
+                    }`}
+                  >
+                    <span
+                      className={`font-mono text-xs tabular-nums font-semibold w-5 text-center shrink-0 ${
+                        idx === 0 ? 'text-[#C084FC]' : 'text-[#7D709E]'
+                      }`}
+                    >
+                      {rankLabel}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() => onPlayTrack(track, recommendedQueue)}
+                      aria-label={
+                        isCurrent && isPlaying
+                          ? `${t.pause} "${track.title}"`
+                          : `${t.play} "${track.title}"`
+                      }
+                      className="relative h-12 w-12 shrink-0 rounded-lg overflow-hidden bg-[#19112E] border border-[#342659]"
+                    >
+                      <img
+                        src={track.coverUrl || FALLBACK_ART}
+                        alt={track.title}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
+                            e.currentTarget.src = FALLBACK_ART;
+                          }
+                        }}
+                        className="h-full w-full object-cover"
+                      />
+                      <span
+                        className={`absolute inset-0 bg-black/50 flex items-center justify-center transition-opacity ${
+                          isCurrent ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                        }`}
+                      >
+                        {isCurrent && isPlaying ? (
+                          <Pause className="h-4 w-4 text-white fill-current" />
+                        ) : (
+                          <Play className="h-4 w-4 text-white fill-current ml-0.5" />
+                        )}
+                      </span>
+                    </button>
+
+                    <div className="min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => onPlayTrack(track, recommendedQueue, true)}
+                        className="w-full text-left"
+                      >
+                        <p
+                          className={`text-sm font-semibold truncate ${
+                            isCurrent ? 'text-[#C084FC]' : 'text-[#F5F3FF] hover:text-[#C084FC]'
+                          }`}
+                        >
+                          {track.title}
+                        </p>
+                      </button>
+                      <p className="text-xs text-[#A79EC4] truncate">
+                        <button
+                          type="button"
+                          onClick={() => onOpenArtist(track.artist, track.artistBrowseId)}
+                          className="hover:text-[#F5F3FF] hover:underline transition-colors"
+                        >
+                          {track.artist}
+                        </button>
+                        <span className="text-[#6F6290]"> · </span>
+                        <span className="text-[#C084FC]/90">{reasonLabelMap[reason]}</span>
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onToggleFavorite(track)}
+                        aria-label={isFav ? t.removeFav(track.title) : t.addFav(track.title)}
+                        className={`p-1.5 rounded-md transition-opacity ${
+                          isFav
+                            ? 'text-[#C084FC] opacity-100'
+                            : 'text-[#8B7FA8] opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#F5F3FF]'
+                        }`}
+                      >
+                        <Heart className={`h-3.5 w-3.5 ${isFav ? 'fill-current' : ''}`} />
+                      </button>
+                      <span className="font-mono text-[11px] tabular-nums text-[#8B7FA8]">
+                        {formatDuration(track.durationSec)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="h-[68px] rounded-xl bg-[#140E24] border border-[#241A3D] animate-pulse"
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Section 3: "De tu biblioteca" (Playlist & Collection Square Cards) */}
       <div className="flex flex-col gap-3.5">
         <div className="flex items-center justify-between">
-          <h3 className="font-display text-lg font-bold text-[#F5F3FF]">De tu biblioteca</h3>
+          <h3 className="font-display text-lg font-bold text-[#F5F3FF]">{t.fromLibrary}</h3>
           <button
             type="button"
             onClick={() => onSelectView({ type: 'library' })}
             className="text-xs font-medium text-[#C084FC] hover:text-[#E9D5FF] transition-colors"
           >
-            Ver todo
+            {t.viewAll}
           </button>
         </div>
 
@@ -367,7 +552,7 @@ export function HomeView({
                     {pl.name}
                   </p>
                   <p className="text-xs text-[#9687BC] truncate">
-                    MeloDix · {pl.trackIds.length} pistas
+                    MeloDix · {t.tracksCount(pl.trackIds.length)}
                   </p>
                 </div>
               </button>
@@ -384,10 +569,10 @@ export function HomeView({
             </div>
             <div className="min-w-0">
               <p className="text-sm font-semibold text-[#F5F3FF] truncate group-hover:text-[#C084FC] transition-colors">
-                Tus Favoritos
+                {t.yourFavorites}
               </p>
               <p className="text-xs text-[#9687BC] truncate">
-                MeloDix · {favoriteIds.length} pistas
+                MeloDix · {t.tracksCount(favoriteIds.length)}
               </p>
             </div>
           </button>
@@ -402,7 +587,7 @@ export function HomeView({
             </div>
             <div className="min-w-0">
               <p className="text-sm font-semibold text-[#F5F3FF] truncate group-hover:text-[#C084FC] transition-colors">
-                Explorar Éxitos
+                {t.exploreHits}
               </p>
               <p className="text-xs text-[#9687BC] truncate">
                 MeloDix · Streaming HD
@@ -412,17 +597,17 @@ export function HomeView({
         </div>
       </div>
 
-      {/* Section 3: "Mixes de canciones" (3-column compact song grid + "Reproducir todo") */}
+      {/* Section 4: "Mixes de canciones" (3-column compact song grid + "Reproducir todo") */}
       <div className="flex flex-col gap-3.5">
         <div className="flex items-center justify-between">
-          <h3 className="font-display text-lg font-bold text-[#F5F3FF]">Mixes de canciones</h3>
+          <h3 className="font-display text-lg font-bold text-[#F5F3FF]">{t.songMixes}</h3>
           {mixes.length > 0 && (
             <button
               type="button"
               onClick={() => onPlayTrack(mixes[0], mixes)}
               className="text-xs font-semibold text-[#C084FC] hover:text-[#E9D5FF] transition-colors"
             >
-              Reproducir todo
+              {t.playAll}
             </button>
           )}
         </div>
@@ -443,8 +628,8 @@ export function HomeView({
                   onClick={() => onPlayTrack(track, mixes)}
                   aria-label={
                     isCurrent && isPlaying
-                      ? `Pausar "${track.title}"`
-                      : `Reproducir "${track.title}"`
+                      ? `${t.pause} "${track.title}"`
+                      : `${t.play} "${track.title}"`
                   }
                   className="relative h-12 w-12 shrink-0 rounded-md overflow-hidden bg-[#19112E] border border-[#342659]"
                 >
@@ -501,8 +686,8 @@ export function HomeView({
                     onClick={() => onToggleFavorite(track)}
                     aria-label={
                       isFav
-                        ? `Quitar "${track.title}" de favoritos`
-                        : `Marcar "${track.title}" como favorita`
+                        ? t.removeFav(track.title)
+                        : t.addFav(track.title)
                     }
                     className={`p-1.5 rounded-md transition-opacity ${
                       isFav
@@ -527,11 +712,11 @@ export function HomeView({
         </div>
       </div>
 
-      {/* Section 4: "Tendencias y descubrimientos" (Bottom artwork strip matching Screenshot 2) */}
+      {/* Section 5: "Tendencias y descubrimientos" */}
       <div className="flex flex-col gap-3.5">
         <div className="flex items-center justify-between">
           <h3 className="font-display text-lg font-bold text-[#F5F3FF]">
-            Tendencias y descubrimientos
+            {t.trendingTitle}
           </h3>
           <div className="flex items-center gap-4">
             {onOpenSpanishCatalog && (
@@ -540,7 +725,7 @@ export function HomeView({
                 onClick={onOpenSpanishCatalog}
                 className="text-xs font-medium text-[#C084FC] hover:text-[#E9D5FF] transition-colors whitespace-nowrap"
               >
-                Música Española
+                {t.spanishMusic}
               </button>
             )}
             <button
@@ -548,7 +733,7 @@ export function HomeView({
               onClick={() => onSelectView({ type: 'explore' })}
               className="text-xs font-medium text-[#C084FC] hover:text-[#E9D5FF] transition-colors whitespace-nowrap"
             >
-              Explorar todo
+              {t.exploreAll}
             </button>
           </div>
         </div>

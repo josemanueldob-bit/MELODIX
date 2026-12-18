@@ -19,7 +19,8 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { RepeatMode, Track } from '../types/music';
+import type { AppLanguage, RepeatMode, Track } from '../types/music';
+import { getTranslations } from '../utils/i18n';
 import { formatDuration } from '../utils/playerLogic';
 
 const FALLBACK_ART = '/pwa-512x512.png';
@@ -50,6 +51,7 @@ interface TransportBarProps {
   onOpenNowPlaying?: () => void;
   onOpenArtist?: (artistName: string, artistId?: string) => void;
   hideOnMobile?: boolean;
+  language?: AppLanguage;
 }
 
 export function TransportBar({
@@ -78,7 +80,10 @@ export function TransportBar({
   onOpenNowPlaying,
   onOpenArtist,
   hideOnMobile = false,
+  language = 'es',
 }: TransportBarProps) {
+  const bundle = getTranslations(language);
+  const t = bundle.transport;
   const duration = currentTrack?.durationSec ?? 0;
   const clampedTime = Math.min(currentTimeSec, duration || 1);
   const seekPercent = duration > 0 ? Math.min(100, Math.max(0, (clampedTime / duration) * 100)) : 0;
@@ -87,10 +92,10 @@ export function TransportBar({
 
   return (
     <footer
-      aria-label="Controles de reproducción"
+      aria-label={t.ariaLabel}
       className={`${
         hideOnMobile ? 'hidden lg:block ' : ''
-      }relative shrink-0 border-t border-[#2D204D] bg-gradient-to-r from-[#1A0E33] via-[#10091E] to-[#1A0E33] px-3 pt-2.5 pb-[calc(3.25rem+var(--safe-bottom))] sm:px-5 sm:pt-2.5 sm:pb-[calc(2.75rem+var(--safe-bottom))] lg:px-6 lg:py-2.5`}
+      }relative shrink-0 border-t border-[#2D204D] bg-gradient-to-r from-[#1A0E33] via-[#10091E] to-[#1A0E33] px-3 pt-2.5 pb-[calc(0.625rem+var(--safe-bottom))] sm:px-5 sm:pt-2.5 sm:pb-[calc(0.625rem+var(--safe-bottom))] lg:px-6 lg:py-2.5`}
     >
       {/* Slim mobile progress hairline at top of mini-player */}
       <div
@@ -110,7 +115,7 @@ export function TransportBar({
             type="button"
             disabled={!currentTrack}
             onClick={() => currentTrack && onOpenNowPlaying?.()}
-            aria-label={currentTrack ? `Abrir portada y letra de ${currentTrack.title}` : 'Sin pista seleccionada'}
+            aria-label={currentTrack ? t.openLyrics(currentTrack.title) : t.noTrack}
             className="h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-md overflow-hidden bg-[#1D1433] border border-[#38275E] flex items-center justify-center hover:border-[#A855F7] transition-colors disabled:pointer-events-none"
           >
             <img
@@ -133,7 +138,7 @@ export function TransportBar({
               className="block w-full text-left text-sm font-medium text-[#F5F3FF] hover:text-[#C084FC] truncate transition-colors disabled:pointer-events-none"
               data-testid="now-playing-title"
             >
-              {currentTrack ? currentTrack.title : 'Sin pista seleccionada'}
+              {currentTrack ? currentTrack.title : t.noTrack}
             </button>
             {currentTrack && onOpenArtist ? (
               <button
@@ -151,7 +156,7 @@ export function TransportBar({
               </button>
             ) : (
               <p className="text-xs text-[#B6A9D6] truncate">
-                {currentTrack ? currentTrack.artist : 'Busca o elige una canción'}
+                {currentTrack ? currentTrack.artist : t.pickSong}
               </p>
             )}
           </div>
@@ -162,8 +167,8 @@ export function TransportBar({
                 onClick={onToggleFavorite}
                 aria-label={
                   isFavorite
-                    ? `Quitar "${currentTrack.title}" de favoritos`
-                    : `Marcar "${currentTrack.title}" como favorita`
+                    ? bundle.home.removeFav(currentTrack.title)
+                    : bundle.home.addFav(currentTrack.title)
                 }
                 aria-pressed={isFavorite}
                 className={`p-1.5 rounded-md transition-colors ${
@@ -176,7 +181,7 @@ export function TransportBar({
                 <button
                   type="button"
                   onClick={onOpenAddToPlaylist}
-                  aria-label={`Añadir "${currentTrack.title}" a una lista`}
+                  aria-label={t.addToPlaylist(currentTrack.title)}
                   className="p-1.5 rounded-md text-[#9687BC] hover:text-[#F5F3FF] transition-colors"
                 >
                   <ListPlus className="h-4 w-4" />
@@ -195,8 +200,8 @@ export function TransportBar({
                 onClick={onToggleFavorite}
                 aria-label={
                   isFavorite
-                    ? `Quitar "${currentTrack.title}" de favoritos`
-                    : `Marcar "${currentTrack.title}" como favorita`
+                    ? bundle.home.removeFav(currentTrack.title)
+                    : bundle.home.addFav(currentTrack.title)
                 }
                 aria-pressed={isFavorite}
                 className={`sm:hidden p-2 rounded-md transition-colors ${
@@ -210,7 +215,7 @@ export function TransportBar({
             <button
               type="button"
               onClick={onToggleShuffle}
-              aria-label={shuffle ? 'Desactivar reproducción aleatoria' : 'Activar reproducción aleatoria'}
+              aria-label={shuffle ? t.shuffleOn : t.shuffleOff}
               aria-pressed={shuffle}
               className={`hidden sm:inline-flex p-2 rounded-md transition-colors ${
                 shuffle ? 'text-[#C084FC] bg-[#241842]' : 'text-[#A79EC4] hover:text-[#F5F3FF]'
@@ -223,7 +228,7 @@ export function TransportBar({
               type="button"
               onClick={onPrev}
               disabled={!currentTrack}
-              aria-label="Pista anterior"
+              aria-label={t.prev}
               className="hidden sm:inline-flex p-2 rounded-md text-[#E9D5FF] hover:text-white disabled:opacity-40 transition-colors"
             >
               <SkipBack className="h-4 w-4 fill-current" />
@@ -233,7 +238,7 @@ export function TransportBar({
               type="button"
               onClick={onTogglePlay}
               disabled={!currentTrack}
-              aria-label={isPlaying ? 'Pausar reproducción' : 'Iniciar reproducción'}
+              aria-label={isPlaying ? t.pause : t.play}
               data-testid="transport-play-pause"
               className="h-9 w-9 sm:h-10 sm:w-10 rounded-full bg-[#9333EA] hover:bg-[#A855F7] text-white flex items-center justify-center disabled:opacity-40 transition-colors"
             >
@@ -248,7 +253,7 @@ export function TransportBar({
               type="button"
               onClick={onNext}
               disabled={!currentTrack}
-              aria-label="Siguiente pista"
+              aria-label={t.next}
               className="hidden sm:inline-flex p-2 rounded-md text-[#E9D5FF] hover:text-white disabled:opacity-40 transition-colors"
             >
               <SkipForward className="h-4 w-4 fill-current" />
@@ -257,9 +262,7 @@ export function TransportBar({
             <button
               type="button"
               onClick={onCycleRepeat}
-              aria-label={`Modo repetición: ${
-                repeatMode === 'off' ? 'desactivado' : repeatMode === 'all' ? 'todas' : 'una pista'
-              }`}
+              aria-label={t.repeatLabel(repeatMode)}
               className={`hidden sm:inline-flex p-2 rounded-md transition-colors ${
                 repeatMode !== 'off' ? 'text-[#C084FC] bg-[#241842]' : 'text-[#A79EC4] hover:text-[#F5F3FF]'
               }`}
@@ -287,7 +290,7 @@ export function TransportBar({
               value={clampedTime}
               disabled={!currentTrack}
               onChange={(e) => onSeek(Number(e.target.value))}
-              aria-label="Posición de reproducción"
+              aria-label={t.seekLabel}
               style={{ '--slider-progress': `${seekPercent}%` } as CSSProperties}
               className="studio-slider flex-1"
             />
@@ -302,7 +305,7 @@ export function TransportBar({
           <button
             type="button"
             onClick={onToggleLyrics}
-            aria-label="Abrir letras sincronizadas"
+            aria-label={t.openLyricsBtn}
             aria-pressed={isLyricsOpen}
             className={`p-2 rounded-md transition-colors ${
               isLyricsOpen
@@ -316,7 +319,7 @@ export function TransportBar({
           <button
             type="button"
             onClick={onToggleEqualizer}
-            aria-label="Abrir ecualizador"
+            aria-label={t.openEqBtn}
             aria-pressed={isEqualizerOpen}
             className={`p-2 rounded-md transition-colors ${
               isEqualizerOpen
@@ -331,7 +334,7 @@ export function TransportBar({
             <button
               type="button"
               onClick={onToggleMute}
-              aria-label={muted || volume === 0 ? 'Activar sonido' : 'Silenciar audio'}
+              aria-label={muted || volume === 0 ? t.unmute : t.mute}
               className="p-1.5 rounded-md text-[#B6A9D6] hover:text-[#F5F3FF] transition-colors"
             >
               {muted || volume === 0 ? (
@@ -348,7 +351,7 @@ export function TransportBar({
               step={0.01}
               value={effectiveVolume}
               onChange={(e) => onChangeVolume(Number(e.target.value))}
-              aria-label="Volumen maestro"
+              aria-label={t.masterVolume}
               style={{ '--slider-progress': `${volumePercent}%` } as CSSProperties}
               className="studio-slider w-24 lg:w-28"
             />

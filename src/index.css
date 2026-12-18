@@ -280,14 +280,15 @@ html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data
 @media (max-width: 1023px) and (display-mode: standalone),
        (max-width: 1023px) and (display-mode: fullscreen) {
   :root {
-    --safe-top: max(env(safe-area-inset-top, 0px), 44px);
-    --safe-bottom: max(env(safe-area-inset-bottom, 0px), 44px);
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
   }
 }
 
+/* Native Android WebView already applies system bar / cutout insets strictly outside the WebView */
 body.melodix-native {
-  --safe-top: max(env(safe-area-inset-top, 0px), 44px);
-  --safe-bottom: max(env(safe-area-inset-bottom, 0px), 44px);
+  --safe-top: 0px;
+  --safe-bottom: 0px;
 }
 
 @layer base {

@@ -29,6 +29,7 @@ interface CapacitorMediaPlugin {
   updateState?: (opts: Record<string, unknown>) => Promise<void> | void;
   playStream?: (opts: {
     url: string;
+    userAgent?: string;
     positionSec?: number;
     volume?: number;
     playbackRate?: number;
@@ -135,6 +136,7 @@ export function hasNativeAudioPlayer(): boolean {
 
 export function nativeAudioPlayStream(opts: {
   url: string;
+  userAgent?: string;
   positionSec?: number;
   volume?: number;
   playbackRate?: number;
