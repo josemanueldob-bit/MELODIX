@@ -320,42 +320,133 @@ export async function syncSavedTrack(
   }
 }
 
+function isMissingOrPermissionError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    code === 'not-found' ||
+    code === 'permission-denied' ||
+    msg.includes('no document to update') ||
+    msg.includes('missing or insufficient permissions')
+  );
+}
+
+function buildListeningEventPayload(
+  uid: string,
+  eid: string,
+  event: ListeningEvent,
+  clampedSec: number,
+): Record<string, unknown> {
+  const rawDuration = Number(event.durationSec);
+  const safeDuration = Number.isFinite(rawDuration)
+    ? Math.max(0, Math.min(36000, Math.round(rawDuration)))
+    : 180;
+  const rawHour = Number(event.hour);
+  const safeHour = Number.isFinite(rawHour)
+    ? Math.max(0, Math.min(23, Math.round(rawHour)))
+    : new Date().getHours();
+  const rawPlayedAtMs = Number(event.playedAtMs);
+  const safePlayedAtMs = Number.isFinite(rawPlayedAtMs)
+    ? Math.max(1, Math.round(rawPlayedAtMs))
+    : Date.now();
+  const safeDateKey =
+    typeof event.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(event.dateKey)
+      ? event.dateKey
+      : (() => {
+          const d = new Date(safePlayedAtMs);
+          return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        })();
+  const cleanTrackId = clip(
+    typeof event.trackId === 'string' ? event.trackId.trim() : '',
+    128,
+  ) || 'unknown';
+  const cleanTitle = clip(
+    typeof event.title === 'string' ? event.title.trim() : '',
+    240,
+  ) || 'Sin título';
+  const cleanArtist = clip(
+    typeof event.artist === 'string' ? event.artist.trim() : '',
+    200,
+  ) || 'Artista';
+  const cleanAlbum = clip(typeof event.album === 'string' ? event.album.trim() : '', 200);
+  const cleanGenre = clip(
+    typeof event.genre === 'string' ? event.genre.trim() : '',
+    80,
+  ) || 'Streaming';
+
+  const payload: Record<string, unknown> = {
+    id: eid,
+    ownerId: uid,
+    trackId: cleanTrackId,
+    title: cleanTitle,
+    artist: cleanArtist,
+    album: cleanAlbum,
+    genre: cleanGenre,
+    durationSec: safeDuration,
+    listenedSec: clampedSec,
+    dateKey: safeDateKey,
+    hour: safeHour,
+    playedAtMs: safePlayedAtMs,
+    playedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (typeof event.coverUrl === 'string' && event.coverUrl.trim().length > 0) {
+    payload.coverUrl = clip(event.coverUrl.trim(), 600);
+  }
+  return payload;
+}
+
 export async function syncListeningEvent(
   uidRaw: string,
   event: ListeningEvent,
-  isUpdate: boolean,
+  mode: boolean | 'create' | 'update' | 'upsert',
 ): Promise<void> {
   const uid = safeId(uidRaw);
   const eid = safeId(event.id);
   const path = `users/${uid}/playEvents/${eid}`;
   const ref = doc(db, 'users', uid, 'playEvents', eid);
-  const clampedSec = Math.max(1, Math.min(7200, Math.round(event.listenedSec)));
+  const rawSec = Number(event.listenedSec);
+  const clampedSec = Number.isFinite(rawSec)
+    ? Math.max(1, Math.min(7200, Math.round(rawSec)))
+    : 1;
+  const resolvedMode = mode === true ? 'update' : mode === false ? 'create' : mode;
 
   try {
-    if (isUpdate) {
-      await updateDoc(ref, {
-        listenedSec: clampedSec,
-        updatedAt: serverTimestamp(),
-      });
+    if (resolvedMode === 'upsert') {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await setDoc(ref, buildListeningEventPayload(uid, eid, event, clampedSec));
+      } else {
+        const prevSec = typeof snap.data().listenedSec === 'number' ? snap.data().listenedSec : 0;
+        if (clampedSec > prevSec) {
+          await updateDoc(ref, {
+            listenedSec: clampedSec,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    } else if (resolvedMode === 'update') {
+      try {
+        await updateDoc(ref, {
+          listenedSec: clampedSec,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (updateErr) {
+        if (isMissingOrPermissionError(updateErr)) {
+          const snap = await getDoc(ref);
+          if (!snap.exists()) {
+            await setDoc(ref, buildListeningEventPayload(uid, eid, event, clampedSec));
+            return;
+          }
+        }
+        throw updateErr;
+      }
     } else {
-      const payload: Record<string, unknown> = {
-        id: eid,
-        ownerId: uid,
-        trackId: clip(event.trackId, 128),
-        title: clip(event.title || 'Sin título', 240, 'Sin título'),
-        artist: clip(event.artist || 'Artista', 200, 'Artista'),
-        album: clip(event.album || '', 200),
-        genre: clip(event.genre || 'Streaming', 80, 'Streaming'),
-        durationSec: Math.max(0, Math.min(36000, Math.round(event.durationSec || 180))),
-        listenedSec: clampedSec,
-        dateKey: /^\d{4}-\d{2}-\d{2}$/.test(event.dateKey) ? event.dateKey : '2026-12-18',
-        hour: Math.max(0, Math.min(23, Math.round(event.hour))),
-        playedAtMs: Math.max(1, Math.round(event.playedAtMs)),
-        playedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      if (event.coverUrl) payload.coverUrl = clip(event.coverUrl, 600);
-      await setDoc(ref, payload);
+      await setDoc(ref, buildListeningEventPayload(uid, eid, event, clampedSec));
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);

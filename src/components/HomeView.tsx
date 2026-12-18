@@ -38,6 +38,7 @@ interface HomeViewProps {
   listeningEvents?: ListeningEvent[];
   onRetry: () => void;
   onPlayTrack: (track: Track, queue?: Track[], openLyrics?: boolean) => void;
+  onPrefetchTrack?: (track: Track) => void;
   onToggleFavorite: (track: Track) => void;
   onOpenArtist: (artistName: string, artistId?: string) => void;
   onSelectView: (view: NavView) => void;
@@ -60,6 +61,7 @@ export function HomeView({
   listeningEvents = [],
   onRetry,
   onPlayTrack,
+  onPrefetchTrack,
   onToggleFavorite,
   onOpenArtist,
   onSelectView,
@@ -237,6 +239,8 @@ export function HomeView({
               <div className="pt-2.5 flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
+                  onPointerDown={() => onPrefetchTrack?.(heroTrack)}
+                  onMouseEnter={() => onPrefetchTrack?.(heroTrack)}
                   onClick={() => onPlayTrack(heroTrack, radioQueue)}
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#9333EA] hover:bg-[#A855F7] text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap"
                 >
@@ -291,6 +295,8 @@ export function HomeView({
                   <button
                     key={track.id}
                     type="button"
+                    onPointerDown={() => onPrefetchTrack?.(track)}
+                    onMouseEnter={() => onPrefetchTrack?.(track)}
                     onClick={() => onPlayTrack(track, radioQueue, true)}
                     className={`w-full flex items-center gap-3 p-2 rounded-lg text-left transition-colors ${
                       isCurrent ? 'bg-[#261947]' : 'hover:bg-[#1E1438]'
@@ -368,6 +374,8 @@ export function HomeView({
                 return (
                   <div
                     key={track.id}
+                    onPointerDown={() => onPrefetchTrack?.(track)}
+                    onMouseEnter={() => onPrefetchTrack?.(track)}
                     className={`group flex items-center gap-3 rounded-xl border p-2.5 transition-colors ${
                       isCurrent
                         ? 'border-[#5B3C9E] bg-[#21153D]'
@@ -619,6 +627,8 @@ export function HomeView({
             return (
               <div
                 key={track.id}
+                onPointerDown={() => onPrefetchTrack?.(track)}
+                onMouseEnter={() => onPrefetchTrack?.(track)}
                 className={`group flex items-center gap-3 p-2 rounded-lg transition-colors ${
                   isCurrent ? 'bg-[#21153D]' : 'hover:bg-[#171029]'
                 }`}
@@ -749,6 +759,8 @@ export function HomeView({
                   <button
                     key={track.id}
                     type="button"
+                    onPointerDown={() => onPrefetchTrack?.(track)}
+                    onMouseEnter={() => onPrefetchTrack?.(track)}
                     onClick={() => onPlayTrack(track, discoveryRow, true)}
                     className="group flex flex-col gap-1.5 text-left"
                   >

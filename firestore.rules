@@ -17,7 +17,7 @@ service cloud.firestore {
       return isSignedIn()
         && 'email' in request.auth.token
         && 'email_verified' in request.auth.token
-        && request.auth.token.email == 'jose.manuel.dob@gmail.com'
+        && request.auth.token.email in ['jose.manuel.dob@gmail.com', 'carla.macias2622@gmail.com']
         && request.auth.token.email_verified == true;
     }
 
@@ -82,6 +82,20 @@ service cloud.firestore {
 
     function areFriends(a, b) {
       return exists(/databases/$(database)/documents/friendships/$(friendshipPairId(a, b)));
+    }
+
+    function isUidInPairId(id) {
+      let parts = id.split('__');
+      return parts.size() == 2 && (parts[0] == request.auth.uid || parts[1] == request.auth.uid);
+    }
+
+    function isAuthorizedForMissingInviteId(inviteId) {
+      let parts = inviteId.split('__');
+      return parts.size() == 3 && (
+        parts[0] == request.auth.uid
+        || (parts[1] == 'room' && isValidId(parts[2]) && isRoomMember(parts[2]))
+        || (parts[1] == 'playlist' && isValidId(parts[2]) && isPlaylistMember(parts[2]))
+      );
     }
 
     function playlistDoc(playlistId) {
@@ -596,6 +610,7 @@ service cloud.firestore {
         allow update: if isValidId(userId)
           && isValidId(eventId)
           && isOwner(userId)
+          && resource != null
           && isValidListeningEvent(incoming(), userId, eventId)
           && incoming().id == existing().id
           && incoming().ownerId == existing().ownerId
@@ -649,7 +664,11 @@ service cloud.firestore {
     match /friendRequests/{requestId} {
       allow get: if isValidId(requestId)
         && isSignedIn()
-        && (isAdmin() || existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+        && (
+          isAdmin()
+          || (resource == null && isUidInPairId(requestId))
+          || (resource != null && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid))
+        );
       allow list: if isSignedIn()
         && (isAdmin() || resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
       allow create: if isValidId(requestId)
@@ -691,7 +710,11 @@ service cloud.firestore {
     match /friendships/{pairId} {
       allow get: if isValidId(pairId)
         && isSignedIn()
-        && (isAdmin() || request.auth.uid in existing().memberUids);
+        && (
+          isAdmin()
+          || (resource == null && isUidInPairId(pairId))
+          || (resource != null && request.auth.uid in existing().memberUids)
+        );
       allow list: if isSignedIn()
         && (isAdmin() || request.auth.uid in resource.data.memberUids);
       allow create: if isValidId(pairId)
@@ -737,7 +760,11 @@ service cloud.firestore {
     match /togetherInvites/{inviteId} {
       allow get: if isValidId(inviteId)
         && isSignedIn()
-        && (isAdmin() || existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
+        && (
+          isAdmin()
+          || (resource == null && isAuthorizedForMissingInviteId(inviteId))
+          || (resource != null && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid))
+        );
       allow list: if isSignedIn()
         && (isAdmin() || resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
       allow create: if isValidId(inviteId)

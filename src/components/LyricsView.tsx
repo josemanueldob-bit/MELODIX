@@ -407,7 +407,9 @@ export function LyricsView({
     <section
       ref={stageRef}
       aria-label={`Reproductor y letra de ${track.title}`}
-      className={`relative overflow-hidden select-none bg-[#120726] ${
+      className={`relative overflow-hidden select-none ${
+        preferences.accentTheme === 'glass' ? 'bg-transparent' : 'bg-[#120726]'
+      } ${
         isFullscreen
           ? 'h-screen w-screen rounded-none'
           : 'h-[100dvh] w-full lg:-mx-7 lg:-my-6 lg:w-auto lg:h-[calc(100vh-116px)]'
@@ -418,16 +420,22 @@ export function LyricsView({
         aria-hidden="true"
         className="lg:hidden absolute inset-0 pointer-events-none transition-colors duration-700"
         style={{
-          background: `linear-gradient(178deg, rgb(${r}, ${g}, ${b}) 0%, rgb(${midR}, ${midG}, ${midB}) 36%, rgb(46, 17, 92) 64%, rgb(24, 9, 48) 84%, rgb(13, 6, 26) 100%)`,
+          background:
+            preferences.accentTheme === 'glass'
+              ? `linear-gradient(178deg, rgba(${r}, ${g}, ${b}, 0.28) 0%, rgba(10, 12, 22, 0.36) 55%, rgba(8, 10, 18, 0.58) 100%)`
+              : `linear-gradient(178deg, rgb(${r}, ${g}, ${b}) 0%, rgb(${midR}, ${midG}, ${midB}) 36%, rgb(46, 17, 92) 64%, rgb(24, 9, 48) 84%, rgb(13, 6, 26) 100%)`,
         }}
       />
 
-      {/* Desktop background: cohesive MeloDix deep purple without muddy cover tint over lyrics */}
+      {/* Desktop background: cohesive MeloDix deep purple or translucent glass tint */}
       <div
         aria-hidden="true"
         className="hidden lg:block absolute inset-0 pointer-events-none transition-colors duration-700"
         style={{
-          background: `radial-gradient(circle at 18% 50%, rgba(${r}, ${g}, ${b}, 0.18) 0%, rgba(42, 16, 84, 0.96) 40%, rgb(24, 9, 50) 74%, rgb(14, 6, 30) 100%)`,
+          background:
+            preferences.accentTheme === 'glass'
+              ? `radial-gradient(circle at 20% 45%, rgba(${r}, ${g}, ${b}, 0.22) 0%, rgba(10, 12, 22, 0.16) 58%, rgba(8, 10, 18, 0.26) 100%)`
+              : `radial-gradient(circle at 18% 50%, rgba(${r}, ${g}, ${b}, 0.18) 0%, rgba(42, 16, 84, 0.96) 40%, rgb(24, 9, 50) 74%, rgb(14, 6, 30) 100%)`,
         }}
       />
 

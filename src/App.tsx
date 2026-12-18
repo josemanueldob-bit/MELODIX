@@ -4,6 +4,7 @@
  */
 
 import {
+  startTransition,
   useCallback,
   useEffect,
   useMemo,
@@ -110,9 +111,15 @@ import {
 } from './utils/playerLogic';
 import {
   applyAccentTheme,
+  applyGlassPalette,
   DEFAULT_ACCENT_THEME,
   isValidAccentTheme,
 } from './utils/accentTheme';
+import {
+  DEFAULT_GLASS_PALETTE,
+  extractAdaptivePalette,
+  type AdaptivePalette,
+} from './utils/coverColor';
 import {
   DEFAULT_LANGUAGE,
   getTranslations,
@@ -121,6 +128,56 @@ import {
 
 const STORAGE_KEY = 'melodix_state_v1';
 const LEGACY_STORAGE_KEY = 'sonata_libre_state_v1';
+const RESOLVED_CACHE_STORAGE_KEY = 'melodix_resolved_cache_v1';
+const RESOLVED_CACHE_MAX_ENTRIES = 180;
+const RESOLVED_STREAM_TTL_MS = 2 * 60 * 60 * 1000;
+const RESOLVED_YT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+interface StoredResolvedEntry {
+  ytVideoId?: string;
+  altYtVideoIds?: string[];
+  streamUrl?: string;
+  streamUserAgent?: string;
+  durationSec?: number;
+  formatLabel?: string;
+  sampleRateLabel?: string;
+  savedAtMs: number;
+}
+
+function loadInitialResolvedCache(): Map<string, Partial<Track>> {
+  const map = new Map<string, Partial<Track>>();
+  if (typeof window === 'undefined') return map;
+  try {
+    const raw = window.localStorage.getItem(RESOLVED_CACHE_STORAGE_KEY);
+    if (!raw) return map;
+    const parsed = JSON.parse(raw) as Record<string, StoredResolvedEntry>;
+    if (!parsed || typeof parsed !== 'object') return map;
+    const now = Date.now();
+    for (const [id, entry] of Object.entries(parsed)) {
+      if (!entry || typeof entry !== 'object' || typeof entry.savedAtMs !== 'number') continue;
+      const age = now - entry.savedAtMs;
+      const ytVideoId = age < RESOLVED_YT_TTL_MS && entry.ytVideoId ? entry.ytVideoId : undefined;
+      const altYtVideoIds =
+        age < RESOLVED_YT_TTL_MS && Array.isArray(entry.altYtVideoIds)
+          ? entry.altYtVideoIds.filter((v): v is string => typeof v === 'string' && v.length > 0)
+          : undefined;
+      const streamUrl = age < RESOLVED_STREAM_TTL_MS && entry.streamUrl ? entry.streamUrl : undefined;
+      if (!ytVideoId && !streamUrl && (!altYtVideoIds || altYtVideoIds.length === 0)) continue;
+      map.set(id, {
+        ...(ytVideoId ? { ytVideoId } : {}),
+        ...(altYtVideoIds && altYtVideoIds.length > 0 ? { altYtVideoIds } : {}),
+        ...(streamUrl ? { streamUrl } : {}),
+        ...(streamUrl && entry.streamUserAgent ? { streamUserAgent: entry.streamUserAgent } : {}),
+        ...(entry.durationSec && entry.durationSec > 45 ? { durationSec: entry.durationSec } : {}),
+        ...(entry.formatLabel ? { formatLabel: entry.formatLabel } : {}),
+        ...(entry.sampleRateLabel ? { sampleRateLabel: entry.sampleRateLabel } : {}),
+      });
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return map;
+}
 const PREFS_KEY = 'melodix_prefs_v1';
 const LISTENING_STORAGE_KEY = 'melodix_listening_v1';
 const HOME_FEED_CACHE_KEY = 'melodix:homeFeedCache:v1';
@@ -405,8 +462,17 @@ export default function App() {
 
   const topSearchInputRef = useRef<HTMLInputElement | null>(null);
   const engineRef = useRef<SonataAudioEngine | null>(null);
-  const resolvedTrackCacheRef = useRef<Map<string, Partial<Track>>>(new Map());
+  const resolvedTrackCacheRef = useRef<Map<string, Partial<Track>>>(
+    typeof window !== 'undefined' ? loadInitialResolvedCache() : new Map(),
+  );
+  const resolvedCacheSaveTimerRef = useRef<number | null>(null);
+  const remoteFallbackTriedRef = useRef<Set<string>>(new Set());
+  const ytFallbackTriedRef = useRef<Set<string>>(new Set());
+  const failedYtIdsRef = useRef<Map<string, Set<string>>>(new Map());
+  const ytAltAttemptsRef = useRef<Map<string, number>>(new Map());
+  const streamLookupTriedRef = useRef<Set<string>>(new Set());
   const resolveInFlightRef = useRef<Map<string, Promise<Track | null>>>(new Map());
+  const preloadQueueRef = useRef<() => void>(() => {});
   const nativeRetryTriedRef = useRef<Set<string>>(new Set());
   const cloudHydratedUidRef = useRef<string | null>(null);
   const currentUserRef = useRef<User | null>(null);
@@ -681,6 +747,36 @@ export default function App() {
   );
   currentTrackRef.current = currentTrack;
 
+  const isGlassTheme = preferences.accentTheme === 'glass';
+  const [glassPalette, setGlassPalette] = useState<AdaptivePalette>(DEFAULT_GLASS_PALETTE);
+  const [glassArtError, setGlassArtError] = useState(false);
+
+  useEffect(() => {
+    setGlassArtError(false);
+  }, [currentTrack?.coverUrl]);
+
+  useEffect(() => {
+    if (!isGlassTheme) {
+      applyGlassPalette(null);
+      return;
+    }
+    let cancelled = false;
+    const coverUrl = currentTrack?.coverUrl;
+    if (!coverUrl) {
+      setGlassPalette(DEFAULT_GLASS_PALETTE);
+      applyGlassPalette(DEFAULT_GLASS_PALETTE);
+      return;
+    }
+    void extractAdaptivePalette(coverUrl).then((palette) => {
+      if (cancelled) return;
+      setGlassPalette(palette);
+      applyGlassPalette(palette);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isGlassTheme, currentTrack?.coverUrl]);
+
   useEffect(() => {
     try {
       const payload: PersistedLibraryState = {
@@ -860,7 +956,7 @@ export default function App() {
               evMap.set(ev.id, ev);
               if (ev.listenedSec >= 8 && uploadedOffline < 25) {
                 uploadedOffline += 1;
-                void syncListeningEvent(user.uid, ev, false).catch(() => {});
+                void syncListeningEvent(user.uid, ev, 'upsert').catch(() => {});
               }
             }
           }
@@ -947,6 +1043,8 @@ export default function App() {
     lastLocalSavedSec: number;
     lastCloudSec: number;
     createdInCloud: boolean;
+    cloudInFlight: boolean;
+    queuedCloudEvent: { uid: string; event: ListeningEvent } | null;
   } | null>(null);
 
   const flushListeningSession = useCallback((forceCloud: boolean) => {
@@ -990,10 +1088,33 @@ export default function App() {
       roundedSec >= 8 &&
       (forceCloud || !session.createdInCloud || roundedSec - session.lastCloudSec >= 25)
     ) {
-      const isUpdate = session.createdInCloud;
-      session.createdInCloud = true;
-      session.lastCloudSec = roundedSec;
-      void syncListeningEvent(uid, eventRecord, isUpdate).catch(() => {});
+      if (session.cloudInFlight) {
+        session.queuedCloudEvent = { uid, event: eventRecord };
+        return;
+      }
+
+      const dispatchWrite = (targetUid: string, targetEvent: ListeningEvent) => {
+        const mode: 'create' | 'update' = session.createdInCloud ? 'update' : 'create';
+        session.cloudInFlight = true;
+        session.lastCloudSec = targetEvent.listenedSec;
+        void syncListeningEvent(targetUid, targetEvent, mode)
+          .then(() => {
+            session.createdInCloud = true;
+          })
+          .catch(() => {
+            // Keep createdInCloud unchanged on failure so next flush retries safely
+          })
+          .finally(() => {
+            session.cloudInFlight = false;
+            const queued = session.queuedCloudEvent;
+            session.queuedCloudEvent = null;
+            if (queued && queued.event.listenedSec >= 8) {
+              dispatchWrite(queued.uid, queued.event);
+            }
+          });
+      };
+
+      dispatchWrite(uid, eventRecord);
     }
   }, []);
 
@@ -1018,6 +1139,8 @@ export default function App() {
         lastLocalSavedSec: 0,
         lastCloudSec: 0,
         createdInCloud: false,
+        cloudInFlight: false,
+        queuedCloudEvent: null,
       };
     } else {
       existing.lastTickMs = Date.now();
@@ -1089,23 +1212,49 @@ export default function App() {
       },
       onTrackEnded: () => advanceRef.current('next', true),
       onDurationChange: (trackId, durationSec) => {
-        setStreamSessionTracks((prev) =>
-          prev.map((t) => (t.id === trackId ? { ...t, durationSec } : t)),
-        );
-        setSavedStreamTracks((prev) =>
-          prev.map((t) => (t.id === trackId ? { ...t, durationSec } : t)),
-        );
+        setStreamSessionTracks((prev) => {
+          const idx = prev.findIndex((t) => t.id === trackId);
+          if (idx < 0 || prev[idx].durationSec === durationSec) return prev;
+          const next = prev.slice();
+          next[idx] = { ...prev[idx], durationSec };
+          return next;
+        });
+        setSavedStreamTracks((prev) => {
+          const idx = prev.findIndex((t) => t.id === trackId);
+          if (idx < 0 || prev[idx].durationSec === durationSec) return prev;
+          const next = prev.slice();
+          next[idx] = { ...prev[idx], durationSec };
+          return next;
+        });
         setHomeFeed((prev) => {
           if (!prev) return prev;
-          const patch = (t: Track) => (t.id === trackId ? { ...t, durationSec } : t);
+          let changed = false;
+          const patchArr = (arr: Track[]) => {
+            const idx = arr.findIndex((t) => t.id === trackId);
+            if (idx < 0 || arr[idx].durationSec === durationSec) return arr;
+            changed = true;
+            const next = arr.slice();
+            next[idx] = { ...arr[idx], durationSec };
+            return next;
+          };
+          const featured =
+            prev.featured && prev.featured.id === trackId && prev.featured.durationSec !== durationSec
+              ? ((changed = true), { ...prev.featured, durationSec })
+              : prev.featured;
+          const moreForYou = patchArr(prev.moreForYou);
+          const mixes = patchArr(prev.mixes);
+          const forgottenFavorites = patchArr(prev.forgottenFavorites);
+          const charts = patchArr(prev.charts);
+          const audius = patchArr(prev.audius);
+          if (!changed) return prev;
           return {
             ...prev,
-            featured: prev.featured ? patch(prev.featured) : null,
-            moreForYou: prev.moreForYou.map(patch),
-            mixes: prev.mixes.map(patch),
-            forgottenFavorites: prev.forgottenFavorites.map(patch),
-            charts: prev.charts.map(patch),
-            audius: prev.audius.map(patch),
+            featured,
+            moreForYou,
+            mixes,
+            forgottenFavorites,
+            charts,
+            audius,
           };
         });
       },
@@ -1185,6 +1334,242 @@ export default function App() {
             }
           });
       },
+      onPlaybackStarted: (startedTrack) => {
+        if (startedTrack.ytVideoId && !startedTrack.streamUrl) {
+          const prev = resolvedTrackCacheRef.current.get(startedTrack.id);
+          if (prev?.ytVideoId !== startedTrack.ytVideoId) {
+            persistResolvedCacheEntry(startedTrack.id, {
+              ...prev,
+              ytVideoId: startedTrack.ytVideoId,
+              altYtVideoIds: startedTrack.altYtVideoIds ?? prev?.altYtVideoIds,
+            });
+          }
+        }
+        preloadQueueRef.current();
+      },
+      onRemoteStallFallback: (stalledTrack) => {
+        if (currentTrackIdRef.current !== stalledTrack.id) return;
+        if (remoteFallbackTriedRef.current.has(stalledTrack.id)) return;
+        remoteFallbackTriedRef.current.add(stalledTrack.id);
+        const failedSet = failedYtIdsRef.current.get(stalledTrack.id);
+        const params = new URLSearchParams({
+          title: stalledTrack.title,
+          artist: stalledTrack.artist,
+          prefer: failedSet && failedSet.size > 0 ? 'alt-yt' : 'yt',
+        });
+        if (stalledTrack.durationSec > 45) {
+          params.set('duration', String(Math.round(stalledTrack.durationSec)));
+        }
+        if (failedSet && failedSet.size > 0) {
+          params.set('exclude', Array.from(failedSet).join(','));
+        }
+        if (stalledTrack.collaborators && stalledTrack.collaborators.length > 0) {
+          params.set('collab', stalledTrack.collaborators.join(','));
+        }
+        void fetch(`/api/music/resolve?${params.toString()}`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then(
+            (
+              resolved: {
+                ytVideoId?: string;
+                altYtVideoIds?: string[];
+                durationSec?: number;
+                formatLabel?: string;
+                sampleRateLabel?: string;
+              } | null,
+            ) => {
+              if (currentTrackIdRef.current !== stalledTrack.id || !resolved?.ytVideoId) return;
+              const patched: Track = {
+                ...stalledTrack,
+                ytVideoId: resolved.ytVideoId,
+                altYtVideoIds: resolved.altYtVideoIds ?? stalledTrack.altYtVideoIds,
+                streamUrl: undefined,
+                durationSec:
+                  resolved.durationSec && resolved.durationSec > 45
+                    ? resolved.durationSec
+                    : stalledTrack.durationSec,
+                formatLabel: resolved.formatLabel ?? stalledTrack.formatLabel,
+                sampleRateLabel: resolved.sampleRateLabel ?? stalledTrack.sampleRateLabel,
+              };
+              persistResolvedCacheEntry(stalledTrack.id, {
+                ytVideoId: resolved.ytVideoId,
+                altYtVideoIds: patched.altYtVideoIds,
+                durationSec: patched.durationSec,
+                formatLabel: patched.formatLabel,
+                sampleRateLabel: patched.sampleRateLabel,
+              });
+              patchTrackEverywhere(patched);
+              engineRef.current?.loadTrack(patched, isPlayingRef.current);
+            },
+          )
+          .catch(() => {});
+      },
+      onYouTubeFallback: (failedYtTrack, failedVideoId) => {
+        if (currentTrackIdRef.current !== failedYtTrack.id) return;
+
+        let failedSet = failedYtIdsRef.current.get(failedYtTrack.id);
+        if (!failedSet) {
+          failedSet = new Set<string>();
+          failedYtIdsRef.current.set(failedYtTrack.id, failedSet);
+        }
+        if (failedVideoId) failedSet.add(failedVideoId);
+        if (!failedVideoId && failedYtTrack.ytVideoId) failedSet.add(failedYtTrack.ytVideoId);
+
+        const tryAlternateYouTube = () => {
+          if (currentTrackIdRef.current !== failedYtTrack.id) return;
+          const attempts = ytAltAttemptsRef.current.get(failedYtTrack.id) ?? 0;
+          if (attempts >= 4) return;
+          ytAltAttemptsRef.current.set(failedYtTrack.id, attempts + 1);
+
+          const cachedEntry = resolvedTrackCacheRef.current.get(failedYtTrack.id);
+          const localCandidates = [
+            ...(failedYtTrack.altYtVideoIds ?? []),
+            ...(cachedEntry?.altYtVideoIds ?? []),
+          ].filter((id): id is string => Boolean(id) && !failedSet!.has(id));
+
+          if (localCandidates.length > 0) {
+            const nextVid = localCandidates[0];
+            const remainingAlts = localCandidates.slice(1);
+            const patched: Track = {
+              ...failedYtTrack,
+              streamUrl: undefined,
+              ytVideoId: nextVid,
+              altYtVideoIds: remainingAlts,
+            };
+            persistResolvedCacheEntry(failedYtTrack.id, {
+              ...cachedEntry,
+              ytVideoId: nextVid,
+              altYtVideoIds: remainingAlts,
+            });
+            patchTrackEverywhere(patched);
+            engineRef.current?.loadTrack(patched, isPlayingRef.current);
+            return;
+          }
+
+          const altParams = new URLSearchParams({
+            title: failedYtTrack.title,
+            artist: failedYtTrack.artist,
+            prefer: 'alt-yt',
+            exclude: Array.from(failedSet!).join(','),
+          });
+          if (failedYtTrack.durationSec > 45) {
+            altParams.set('duration', String(Math.round(failedYtTrack.durationSec)));
+          }
+          if (failedYtTrack.collaborators && failedYtTrack.collaborators.length > 0) {
+            altParams.set('collab', failedYtTrack.collaborators.join(','));
+          }
+          void fetch(`/api/music/resolve?${altParams.toString()}`)
+            .then((res) => (res.ok ? res.json() : null))
+            .then(
+              (
+                altResolved: {
+                  ytVideoId?: string;
+                  altYtVideoIds?: string[];
+                  durationSec?: number;
+                  formatLabel?: string;
+                  sampleRateLabel?: string;
+                } | null,
+              ) => {
+                if (currentTrackIdRef.current !== failedYtTrack.id) return;
+                const nextVid = [
+                  altResolved?.ytVideoId,
+                  ...(altResolved?.altYtVideoIds ?? []),
+                ].find((id): id is string => typeof id === 'string' && id.length > 0 && !failedSet!.has(id));
+                if (!nextVid) return;
+                const remainingAlts = (altResolved?.altYtVideoIds ?? []).filter(
+                  (id) => id !== nextVid && !failedSet!.has(id),
+                );
+                const patched: Track = {
+                  ...failedYtTrack,
+                  streamUrl: undefined,
+                  ytVideoId: nextVid,
+                  altYtVideoIds: remainingAlts,
+                  durationSec:
+                    altResolved?.durationSec && altResolved.durationSec > 45
+                      ? altResolved.durationSec
+                      : failedYtTrack.durationSec,
+                  formatLabel: altResolved?.formatLabel ?? failedYtTrack.formatLabel,
+                  sampleRateLabel: altResolved?.sampleRateLabel ?? failedYtTrack.sampleRateLabel,
+                };
+                persistResolvedCacheEntry(failedYtTrack.id, {
+                  ...resolvedTrackCacheRef.current.get(failedYtTrack.id),
+                  ytVideoId: nextVid,
+                  altYtVideoIds: remainingAlts,
+                });
+                patchTrackEverywhere(patched);
+                engineRef.current?.loadTrack(patched, isPlayingRef.current);
+              },
+            )
+            .catch(() => {});
+        };
+
+        // Tier 1: Direct 320kbps MP4/AAC backup if already cached and not previously stalled
+        const cached = resolvedTrackCacheRef.current.get(failedYtTrack.id);
+        if (cached?.streamUrl && !remoteFallbackTriedRef.current.has(failedYtTrack.id)) {
+          ytFallbackTriedRef.current.add(failedYtTrack.id);
+          const patched: Track = { ...failedYtTrack, ...cached };
+          patchTrackEverywhere(patched);
+          engineRef.current?.loadTrack(patched, isPlayingRef.current);
+          return;
+        }
+
+        // Tier 2: Try resolving direct 320kbps MP4/AAC stream once; if unavailable, jump straight to alternate YT upload
+        if (!ytFallbackTriedRef.current.has(failedYtTrack.id)) {
+          ytFallbackTriedRef.current.add(failedYtTrack.id);
+          const params = new URLSearchParams({
+            title: failedYtTrack.title,
+            artist: failedYtTrack.artist,
+            prefer: 'stream',
+          });
+          if (failedYtTrack.collaborators && failedYtTrack.collaborators.length > 0) {
+            params.set('collab', failedYtTrack.collaborators.join(','));
+          }
+          void fetch(`/api/music/resolve?${params.toString()}`)
+            .then((res) => (res.ok ? res.json() : null))
+            .then(
+              (
+                resolved: {
+                  streamUrl?: string;
+                  streamUserAgent?: string;
+                  durationSec?: number;
+                  formatLabel?: string;
+                  sampleRateLabel?: string;
+                } | null,
+              ) => {
+                if (currentTrackIdRef.current !== failedYtTrack.id) return;
+                if (resolved?.streamUrl && !remoteFallbackTriedRef.current.has(failedYtTrack.id)) {
+                  const patch: Partial<Track> = {
+                    streamUrl: resolved.streamUrl,
+                    streamUserAgent: resolved.streamUserAgent,
+                    durationSec:
+                      resolved.durationSec && resolved.durationSec > 45
+                        ? resolved.durationSec
+                        : failedYtTrack.durationSec,
+                    formatLabel: resolved.formatLabel ?? failedYtTrack.formatLabel,
+                    sampleRateLabel: resolved.sampleRateLabel ?? failedYtTrack.sampleRateLabel,
+                  };
+                  const patched: Track = { ...failedYtTrack, ...patch };
+                  persistResolvedCacheEntry(failedYtTrack.id, {
+                    ...resolvedTrackCacheRef.current.get(failedYtTrack.id),
+                    ...patch,
+                  });
+                  patchTrackEverywhere(patched);
+                  engineRef.current?.loadTrack(patched, isPlayingRef.current);
+                  return;
+                }
+                // Not on JioSaavn (e.g. Quiero más - La Pantera) — try official video / lyrics upload
+                tryAlternateYouTube();
+              },
+            )
+            .catch(() => {
+              tryAlternateYouTube();
+            });
+          return;
+        }
+
+        // Tier 3: Direct stream already checked — cycle through clean alternate YouTube uploads
+        tryAlternateYouTube();
+      },
     });
     engine.setVolume(volume);
     engine.setEqGains(eqGains);
@@ -1195,11 +1580,11 @@ export default function App() {
       engine.loadTrack(initialCueTrack, false);
     }
 
-    // Pre-warm YouTube IFrame API on desktop/web so the first song starts without iframe boot lag
+    // Pre-warm YouTube IFrame API after the startup splash has settled so animation stays smooth
     const prewarmTimer = !isCapacitorNative()
       ? window.setTimeout(() => {
           engineRef.current?.prewarmYouTube();
-        }, 700)
+        }, 1800)
       : null;
 
     return () => {
@@ -1213,25 +1598,83 @@ export default function App() {
   }, []);
 
   const patchTrackEverywhere = useCallback((patched: Track) => {
-    setStreamSessionTracks((prev) =>
-      prev.map((t) => (t.id === patched.id ? patched : t)),
-    );
-    setSavedStreamTracks((prev) =>
-      prev.map((t) => (t.id === patched.id ? patched : t)),
-    );
+    setStreamSessionTracks((prev) => {
+      const idx = prev.findIndex((t) => t.id === patched.id);
+      if (idx < 0 || prev[idx] === patched) return prev;
+      const next = prev.slice();
+      next[idx] = patched;
+      return next;
+    });
+    setSavedStreamTracks((prev) => {
+      const idx = prev.findIndex((t) => t.id === patched.id);
+      if (idx < 0 || prev[idx] === patched) return prev;
+      const next = prev.slice();
+      next[idx] = patched;
+      return next;
+    });
     setHomeFeed((prev) => {
       if (!prev) return prev;
-      const mapFn = (t: Track) => (t.id === patched.id ? patched : t);
+      let changed = false;
+      const patchArr = (arr: Track[]) => {
+        const idx = arr.findIndex((t) => t.id === patched.id);
+        if (idx < 0 || arr[idx] === patched) return arr;
+        changed = true;
+        const next = arr.slice();
+        next[idx] = patched;
+        return next;
+      };
+      const featured =
+        prev.featured && prev.featured.id === patched.id && prev.featured !== patched
+          ? ((changed = true), patched)
+          : prev.featured;
+      const moreForYou = patchArr(prev.moreForYou);
+      const mixes = patchArr(prev.mixes);
+      const forgottenFavorites = patchArr(prev.forgottenFavorites);
+      const charts = patchArr(prev.charts);
+      const audius = patchArr(prev.audius);
+      if (!changed) return prev;
       return {
         ...prev,
-        featured: prev.featured ? mapFn(prev.featured) : null,
-        moreForYou: prev.moreForYou.map(mapFn),
-        mixes: prev.mixes.map(mapFn),
-        forgottenFavorites: prev.forgottenFavorites.map(mapFn),
-        charts: prev.charts.map(mapFn),
-        audius: prev.audius.map(mapFn),
+        featured,
+        moreForYou,
+        mixes,
+        forgottenFavorites,
+        charts,
+        audius,
       };
     });
+  }, []);
+
+  const persistResolvedCacheEntry = useCallback((trackId: string, patch: Partial<Track>) => {
+    resolvedTrackCacheRef.current.set(trackId, patch);
+    if (resolvedTrackCacheRef.current.size > RESOLVED_CACHE_MAX_ENTRIES) {
+      const oldestKey = resolvedTrackCacheRef.current.keys().next().value;
+      if (oldestKey) resolvedTrackCacheRef.current.delete(oldestKey);
+    }
+    if (typeof window === 'undefined') return;
+    if (resolvedCacheSaveTimerRef.current !== null) return;
+    resolvedCacheSaveTimerRef.current = window.setTimeout(() => {
+      resolvedCacheSaveTimerRef.current = null;
+      try {
+        const now = Date.now();
+        const entries: Record<string, StoredResolvedEntry> = {};
+        for (const [id, data] of resolvedTrackCacheRef.current.entries()) {
+          entries[id] = {
+            ...(data.ytVideoId ? { ytVideoId: data.ytVideoId } : {}),
+            ...(data.altYtVideoIds && data.altYtVideoIds.length > 0 ? { altYtVideoIds: data.altYtVideoIds } : {}),
+            ...(data.streamUrl ? { streamUrl: data.streamUrl } : {}),
+            ...(data.streamUserAgent ? { streamUserAgent: data.streamUserAgent } : {}),
+            ...(data.durationSec ? { durationSec: data.durationSec } : {}),
+            ...(data.formatLabel ? { formatLabel: data.formatLabel } : {}),
+            ...(data.sampleRateLabel ? { sampleRateLabel: data.sampleRateLabel } : {}),
+            savedAtMs: now,
+          };
+        }
+        window.localStorage.setItem(RESOLVED_CACHE_STORAGE_KEY, JSON.stringify(entries));
+      } catch {
+        // Ignore quota errors
+      }
+    }, 1200);
   }, []);
 
   const fetchResolvedTrackPatch = useCallback(
@@ -1284,6 +1727,7 @@ export default function App() {
               };
               const patched: Track = { ...track, ...patch };
               resolvedTrackCacheRef.current.set(track.id, patch);
+              persistResolvedCacheEntry(track.id, patch);
               patchTrackEverywhere(patched);
               return patched;
             },
@@ -1303,6 +1747,7 @@ export default function App() {
             (
               resolved: {
                 ytVideoId?: string;
+                altYtVideoIds?: string[];
                 streamUrl?: string;
                 streamUserAgent?: string;
                 durationSec?: number;
@@ -1313,6 +1758,7 @@ export default function App() {
               if (!resolved || (!resolved.ytVideoId && !resolved.streamUrl)) return null;
               const patch: Partial<Track> = {
                 ytVideoId: resolved.ytVideoId ?? track.ytVideoId,
+                altYtVideoIds: resolved.altYtVideoIds ?? track.altYtVideoIds,
                 streamUrl: resolved.streamUrl ?? track.streamUrl,
                 streamUserAgent: resolved.streamUserAgent ?? track.streamUserAgent,
                 durationSec:
@@ -1323,7 +1769,7 @@ export default function App() {
                 sampleRateLabel: resolved.sampleRateLabel ?? track.sampleRateLabel,
               };
               const patched: Track = { ...track, ...patch };
-              resolvedTrackCacheRef.current.set(track.id, patch);
+              persistResolvedCacheEntry(track.id, patch);
               patchTrackEverywhere(patched);
               return patched;
             },
@@ -1337,7 +1783,56 @@ export default function App() {
       resolveInFlightRef.current.set(track.id, wrapped);
       return wrapped;
     },
-    [patchTrackEverywhere],
+    [patchTrackEverywhere, persistResolvedCacheEntry],
+  );
+
+  const prefetchTrack = useCallback(
+    (track: Track) => {
+      if (track.sourceType !== 'stream') return;
+      const cachedPatch = resolvedTrackCacheRef.current.get(track.id);
+      const effectiveTrack: Track = cachedPatch ? { ...track, ...cachedPatch } : track;
+      if (effectiveTrack.streamUrl) {
+        engineRef.current?.preloadTrack(effectiveTrack);
+        return;
+      }
+      if (!isCapacitorNative() && effectiveTrack.ytVideoId) {
+        if (streamLookupTriedRef.current.has(effectiveTrack.id)) return;
+        streamLookupTriedRef.current.add(effectiveTrack.id);
+        // Silently resolve direct 320kbps MP4/AAC backup so embed-blocked YouTube tracks start instantly
+        const params = new URLSearchParams({
+          title: effectiveTrack.title,
+          artist: effectiveTrack.artist,
+          prefer: 'stream',
+        });
+        void fetch(`/api/music/resolve?${params.toString()}`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then((resolved: { streamUrl?: string; durationSec?: number; formatLabel?: string; sampleRateLabel?: string } | null) => {
+            if (!resolved?.streamUrl) return;
+            const patch: Partial<Track> = {
+              ytVideoId: effectiveTrack.ytVideoId,
+              streamUrl: resolved.streamUrl,
+              durationSec:
+                resolved.durationSec && resolved.durationSec > 45
+                  ? resolved.durationSec
+                  : effectiveTrack.durationSec,
+              formatLabel: resolved.formatLabel ?? effectiveTrack.formatLabel,
+              sampleRateLabel: resolved.sampleRateLabel ?? effectiveTrack.sampleRateLabel,
+            };
+            persistResolvedCacheEntry(effectiveTrack.id, patch);
+            const patched: Track = { ...effectiveTrack, ...patch };
+            patchTrackEverywhere(patched);
+            engineRef.current?.preloadTrack(patched);
+          })
+          .catch(() => {});
+        return;
+      }
+      void fetchResolvedTrackPatch(effectiveTrack).then((patched) => {
+        if (patched) {
+          engineRef.current?.preloadTrack(patched);
+        }
+      });
+    },
+    [fetchResolvedTrackPatch, patchTrackEverywhere, persistResolvedCacheEntry],
   );
 
   const resolveAndLoadTrack = useCallback(
@@ -1356,6 +1851,10 @@ export default function App() {
 
       if (effectiveTrack.ytVideoId && !native) {
         engine.loadTrack(effectiveTrack, autoPlay);
+        // Pre-resolve direct MP4/AAC backup in parallel in case YouTube blocks embedding (101/150)
+        if (autoPlay) {
+          prefetchTrack(effectiveTrack);
+        }
         return;
       }
 
@@ -1373,64 +1872,78 @@ export default function App() {
         }
       });
     },
-    [fetchResolvedTrackPatch],
+    [fetchResolvedTrackPatch, prefetchTrack],
   );
 
-  // Gently prefetch top visible home tracks on mobile so the first tap plays right away
+  // Warm the first ~10s of visible home tracks on both web and mobile so the first tap plays right away
   useEffect(() => {
-    if (!homeFeed || !isCapacitorNative()) return;
-    const candidates = [
+    if (!homeFeed) return;
+    const native = isCapacitorNative();
+    const visible = [
       ...(homeFeed.featured ? [homeFeed.featured] : []),
-      ...homeFeed.moreForYou.slice(0, 3),
-    ].filter((t) => t.sourceType === 'stream' && !t.streamUrl);
-    if (candidates.length === 0) return;
+      ...homeFeed.moreForYou.slice(0, 4),
+      ...homeFeed.charts.slice(0, 4),
+      ...homeFeed.mixes.slice(0, 3),
+    ].filter((t) => t.sourceType === 'stream');
+    if (visible.length === 0) return;
 
     const timer = window.setTimeout(() => {
-      void Promise.allSettled(
-        candidates.slice(0, 4).map((t) => fetchResolvedTrackPatch(t)),
-      );
-    }, 650);
+      let backupLookups = 0;
+      for (const t of visible.slice(0, native ? 5 : 10)) {
+        if (t.streamUrl) {
+          engineRef.current?.preloadTrack(t);
+        } else if (native || !t.ytVideoId) {
+          prefetchTrack(t);
+        } else if (backupLookups < 5) {
+          backupLookups += 1;
+          prefetchTrack(t);
+        }
+      }
+    }, native ? 900 : 1200);
 
     return () => window.clearTimeout(timer);
-  }, [homeFeed, fetchResolvedTrackPatch]);
+  }, [homeFeed, prefetchTrack]);
 
-  // Prefetch the next 2 tracks in the active queue so Next / auto-advance starts instantly
-  useEffect(() => {
-    if (!currentTrackId || !isPlaying) return;
+  const warmUpcomingQueue = useCallback(() => {
+    const activeId = currentTrackIdRef.current;
+    if (!activeId) return;
     const queue = streamSessionTracks.length > 0 ? streamSessionTracks : libraryTracks;
-    const idx = queue.findIndex((t) => t.id === currentTrackId);
+    const idx = queue.findIndex((t) => t.id === activeId);
     if (idx < 0) return;
+    const next1 = queue[idx + 1];
+    if (next1) {
+      prefetchTrack(next1);
+    }
     const native = isCapacitorNative();
-    const upcoming = [queue[idx + 1], queue[idx + 2]].filter(
+    const rest = [queue[idx + 2], queue[idx + 3]].filter(
       (t): t is Track =>
         Boolean(t) &&
         t.sourceType === 'stream' &&
         !t.streamUrl &&
         (native || !t.ytVideoId),
     );
-    if (upcoming.length === 0) return;
+    for (const item of rest) {
+      void fetchResolvedTrackPatch(item);
+    }
+  }, [streamSessionTracks, libraryTracks, prefetchTrack, fetchResolvedTrackPatch]);
 
+  useEffect(() => {
+    preloadQueueRef.current = warmUpcomingQueue;
+  }, [warmUpcomingQueue]);
+
+  // Fallback timer to prefetch the next 3 tracks in the active queue even if playing event fired before queue update
+  useEffect(() => {
+    if (!currentTrackId || !isPlaying) return;
     const timer = window.setTimeout(() => {
-      for (const nextItem of upcoming) {
-        void fetchResolvedTrackPatch(nextItem);
-      }
-    }, 900);
-
+      warmUpcomingQueue();
+    }, 550);
     return () => window.clearTimeout(timer);
-  }, [currentTrackId, isPlaying, streamSessionTracks, libraryTracks, fetchResolvedTrackPatch]);
+  }, [currentTrackId, isPlaying, warmUpcomingQueue]);
 
   const playSpecificTrack = useCallback(
     (track: Track, customQueue?: Track[], openLyrics = false) => {
       const engine = engineRef.current;
       if (!engine) return;
-
-      if (customQueue && customQueue.length > 0) {
-        setStreamSessionTracks(customQueue);
-      } else {
-        setStreamSessionTracks((prev) =>
-          prev.some((t) => t.id === track.id) ? prev : [track, ...prev],
-        );
-      }
 
       const startCurrentTrack = () => {
         if (isCapacitorNative() && track.sourceType === 'stream' && !track.streamUrl) {
@@ -1449,26 +1962,37 @@ export default function App() {
           if (autoOpenLyricsOnPlay) {
             navigateTo({ type: 'lyrics' });
           }
-          return;
-        }
-        if (isPlaying) {
+        } else if (isPlaying) {
           engine.pause();
           setIsPlaying(false);
         } else {
           startCurrentTrack();
         }
-        return;
+      } else {
+        // Launch audio/resolve on the very first microtask before React state reconciles
+        nativeRetryTriedRef.current.delete(track.id);
+        remoteFallbackTriedRef.current.delete(track.id);
+        ytFallbackTriedRef.current.delete(track.id);
+        ytAltAttemptsRef.current.delete(track.id);
+        currentTrackIdRef.current = track.id;
+        resolveAndLoadTrack(track, true);
+        setCurrentTrackId(track.id);
+        setCurrentTimeSec(0);
+        setIsPlaying(true);
+
+        if (openLyrics && autoOpenLyricsOnPlay) {
+          navigateTo({ type: 'lyrics' });
+        }
       }
 
-      nativeRetryTriedRef.current.delete(track.id);
-      currentTrackIdRef.current = track.id;
-      setCurrentTrackId(track.id);
-      setCurrentTimeSec(0);
-      resolveAndLoadTrack(track, true);
-      setIsPlaying(true);
-
-      if (openLyrics && autoOpenLyricsOnPlay) {
-        navigateTo({ type: 'lyrics' });
+      if (customQueue && customQueue.length > 0) {
+        startTransition(() => setStreamSessionTracks(customQueue));
+      } else {
+        startTransition(() =>
+          setStreamSessionTracks((prev) =>
+            prev.some((t) => t.id === track.id) ? prev : [track, ...prev],
+          ),
+        );
       }
     },
     [currentTrackId, isPlaying, autoOpenLyricsOnPlay, navigateTo, resolveAndLoadTrack],
@@ -2196,15 +2720,55 @@ export default function App() {
   return (
     <div
       data-playback-state={isPlaying ? 'playing' : 'paused'}
-      className="h-[100dvh] lg:h-screen w-full overflow-hidden bg-[#090611] text-[#F5F3FF] flex flex-col"
+      className={`relative isolate h-[100dvh] lg:h-screen w-full overflow-hidden bg-[#090611] text-[#F5F3FF] flex flex-col ${
+        preferences.reducedMotion ? 'glass-reduced-motion' : ''
+      }`}
     >
+      {isGlassTheme && (
+        <div
+          aria-hidden="true"
+          style={{ contain: 'layout style paint' }}
+          className="pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-[#070812]"
+        >
+          {currentTrack?.coverUrl && !glassArtError && (
+            <img
+              key={currentTrack.coverUrl}
+              src={currentTrack.coverUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+              onError={() => setGlassArtError(true)}
+              className="absolute -inset-12 h-[calc(100%+6rem)] w-[calc(100%+6rem)] object-cover opacity-55 blur-[28px] saturate-150 scale-110 transform-gpu transition-opacity duration-700"
+            />
+          )}
+          <div
+            className="glass-orb-a absolute -top-[18%] -left-[12%] h-[68vmax] w-[68vmax] rounded-full opacity-75 transform-gpu transition-[background] duration-700"
+            style={{
+              background: `radial-gradient(circle, rgba(${glassPalette.primary.r}, ${glassPalette.primary.g}, ${glassPalette.primary.b}, 0.58) 0%, transparent 68%)`,
+            }}
+          />
+          <div
+            className="glass-orb-b absolute -bottom-[20%] -right-[10%] h-[72vmax] w-[72vmax] rounded-full opacity-70 transform-gpu transition-[background] duration-700"
+            style={{
+              background: `radial-gradient(circle, rgba(${glassPalette.secondary.r}, ${glassPalette.secondary.g}, ${glassPalette.secondary.b}, 0.52) 0%, transparent 68%)`,
+            }}
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(circle at 50% 0%, rgba(10, 12, 22, 0.24) 0%, rgba(7, 8, 16, 0.62) 100%)',
+            }}
+          />
+        </div>
+      )}
+
       <DesktopStartupSplash reducedMotion={preferences.reducedMotion} isReady={!feedLoading} />
 
       {/* Slim Top Header in MeloDix purple tones */}
       <header
         className={`${
           isMobileNowPlayingFullscreen ? 'hidden lg:flex ' : 'flex '
-        }shrink-0 border-b border-[#241A3D] bg-[#0A0713] px-3 pt-[calc(0.5rem+var(--safe-top))] pb-2 lg:pt-0 lg:pb-0 lg:h-12 lg:px-4 items-center justify-between gap-3`}
+        }glass-chrome shrink-0 border-b border-[#241A3D] bg-[#0A0713] px-3 pt-[calc(0.5rem+var(--safe-top))] pb-2 lg:pt-0 lg:pb-0 lg:h-12 lg:px-4 items-center justify-between gap-3`}
       >
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <button
@@ -2253,13 +2817,14 @@ export default function App() {
               type="search"
               value={globalSearchInput}
               onChange={(e) => {
-                setGlobalSearchInput(e.target.value);
+                const nextValue = e.target.value;
+                setGlobalSearchInput(nextValue);
                 if (
                   activeView.type === 'library' ||
                   activeView.type === 'favorites' ||
                   activeView.type === 'playlist'
                 ) {
-                  setLibrarySearchQuery(e.target.value);
+                  startTransition(() => setLibrarySearchQuery(nextValue));
                 }
               }}
               placeholder={i18n.header.searchPlaceholder}
@@ -2271,7 +2836,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setGlobalSearchInput('');
-                  setLibrarySearchQuery('');
+                  startTransition(() => setLibrarySearchQuery(''));
                 }}
                 aria-label={i18n.header.clearSearch}
                 className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-[#8B7FA8] hover:text-[#F5F3FF]"
@@ -2393,6 +2958,7 @@ export default function App() {
                 listeningEvents={listeningEvents}
                 onRetry={loadFeed}
                 onPlayTrack={playSpecificTrack}
+                onPrefetchTrack={prefetchTrack}
                 onToggleFavorite={handleToggleFavoriteTrack}
                 onOpenArtist={openArtist}
                 onSelectView={navigateTo}
@@ -2412,6 +2978,7 @@ export default function App() {
                 onPlayTrack={(track, queue, openLyrics) =>
                   playSpecificTrack(track, queue, openLyrics)
                 }
+                onPrefetchTrack={prefetchTrack}
                 onToggleFavorite={handleToggleFavoriteTrack}
                 onOpenAddToPlaylist={(track) => {
                   rememberStreamTrack(track);
@@ -2810,6 +3377,7 @@ export default function App() {
                   onPlayTrack={(track, openLyrics) =>
                     playSpecificTrack(track, filteredTracks, openLyrics)
                   }
+                  onPrefetchTrack={prefetchTrack}
                   onToggleFavorite={(id) => {
                     const target = allKnownTracks.find((t) => t.id === id);
                     if (target) {

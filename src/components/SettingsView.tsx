@@ -333,15 +333,18 @@ export function SettingsView({
   };
 
   const { r, g, b } = adaptiveRgb;
-  const backdropStyle: CSSProperties = {
-    background: `radial-gradient(circle at 22% 18%, rgba(${r}, ${g}, ${b}, 0.55) 0%, rgba(16, 10, 30, 0.92) 55%, rgba(9, 6, 17, 0.98) 100%)`,
-  };
+  const backdropStyle: CSSProperties | undefined =
+    preferences.accentTheme === 'glass'
+      ? undefined
+      : {
+          background: `radial-gradient(circle at 22% 18%, rgba(${r}, ${g}, ${b}, 0.55) 0%, rgba(16, 10, 30, 0.92) 55%, rgba(9, 6, 17, 0.98) 100%)`,
+        };
 
   return (
     <section
       aria-label={t.ariaLabel}
       style={backdropStyle}
-      className="-mx-3 -my-4 sm:-mx-4 sm:-my-5 lg:-mx-7 lg:-my-6 min-h-[calc(100dvh-116px)] lg:min-h-[calc(100vh-116px)] px-3 py-4 sm:px-7 sm:py-6 flex flex-col gap-5"
+      className="glass-panel-clear -mx-3 -my-4 sm:-mx-4 sm:-my-5 lg:-mx-7 lg:-my-6 min-h-[calc(100dvh-116px)] lg:min-h-[calc(100vh-116px)] px-3 py-4 sm:px-7 sm:py-6 flex flex-col gap-5"
     >
       {/* Top Settings Search Bar matching Screenshot 2 */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -973,12 +976,13 @@ export function SettingsView({
                   </div>
 
                   <div
-                    className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 pt-1"
+                    className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 pt-1"
                     role="radiogroup"
                     aria-label={t.accentColorTitle}
                   >
                     {ACCENT_THEMES.map((theme) => {
                       const active = preferences.accentTheme === theme.id;
+                      const isGlass = Boolean(theme.isGlass);
                       return (
                         <button
                           key={theme.id}
@@ -988,22 +992,39 @@ export function SettingsView({
                           onClick={() => onUpdatePreferences({ accentTheme: theme.id })}
                           className={`relative rounded-xl border p-3 flex items-center gap-2.5 text-left transition-colors ${
                             active
-                              ? 'border-white/50 bg-white/[0.12] text-white'
-                              : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-white/80'
+                              ? 'border-white/50 bg-white/[0.14] text-white'
+                              : isGlass
+                                ? 'border-white/20 bg-white/[0.06] hover:bg-white/[0.11] text-white/90'
+                                : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-white/80'
                           }`}
                         >
                           <span
-                            className="h-7 w-7 rounded-full shrink-0 flex items-center justify-center border border-white/25"
+                            className={`h-7 w-7 rounded-full shrink-0 flex items-center justify-center ${
+                              isGlass
+                                ? 'border border-white/55 shadow-[inset_0_1px_2px_rgba(255,255,255,0.65)]'
+                                : 'border border-white/25'
+                            }`}
                             style={{
-                              background: `linear-gradient(135deg, ${theme.swatchSecondary} 0%, ${theme.swatch} 100%)`,
+                              background: isGlass
+                                ? 'linear-gradient(135deg, rgba(255,255,255,0.48) 0%, rgba(56,189,248,0.45) 45%, rgba(168,85,247,0.52) 100%)'
+                                : `linear-gradient(135deg, ${theme.swatchSecondary} 0%, ${theme.swatch} 100%)`,
                             }}
                           >
-                            {active && <Check className="h-3.5 w-3.5 text-white stroke-[3]" aria-hidden="true" />}
+                            {active ? (
+                              <Check className="h-3.5 w-3.5 text-white stroke-[3]" aria-hidden="true" />
+                            ) : isGlass ? (
+                              <Sparkles className="h-3.5 w-3.5 text-white/90" aria-hidden="true" />
+                            ) : null}
                           </span>
                           <div className="min-w-0">
                             <p className="text-xs font-semibold truncate">{theme.name}</p>
                             {theme.isPrimary && (
                               <p className="text-[10px] text-white/60 truncate">{t.primaryTheme}</p>
+                            )}
+                            {isGlass && (
+                              <p className="text-[10px] text-white/60 truncate">
+                                {preferences.language === 'en' ? 'Dynamic' : 'Dinámico'}
+                              </p>
                             )}
                           </div>
                         </button>

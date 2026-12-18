@@ -1324,10 +1324,11 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     const artist = url.searchParams.get('artist')?.trim() ?? '';
     const collab = url.searchParams.get('collab')?.trim() ?? '';
     const force = url.searchParams.get('force') === '1';
+    const preferYt = url.searchParams.get('prefer') === 'yt';
     if (!title || !artist) return jsonResponse({ error: 'Faltan title o artist' }, 400);
 
     const cacheKey = `${normText(artist)}::${normText(title)}`;
-    if (!force) {
+    if (!force && !preferYt) {
       const cached = resolveApiCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) {
         return jsonResponse(cached.payload);
@@ -1338,7 +1339,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
         const payload = await existing;
         return payload ? jsonResponse(payload) : jsonResponse({ error: 'No encontrado' }, 404);
       }
-    } else {
+    } else if (force) {
       resolveApiCache.delete(cacheKey);
     }
 
@@ -1349,17 +1350,19 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     const task = (async () => {
       try {
         // Race direct JioSaavn audio lookup and YouTube Music search in parallel
-        const saavnPromise = findExactSaavnStream(title, artist, 2800, force).then((sv) =>
-          sv?.url
-            ? {
-                streamUrl: sv.url,
-                streamUserAgent: sv.userAgent,
-                durationSec: sv.durationSec,
-                formatLabel: sv.formatLabel,
-                sampleRateLabel: sv.sampleRateLabel,
-              }
-            : null,
-        );
+        const saavnPromise = preferYt
+          ? Promise.resolve(null)
+          : findExactSaavnStream(title, artist, 1400, force).then((sv) =>
+              sv?.url
+                ? {
+                    streamUrl: sv.url,
+                    streamUserAgent: sv.userAgent,
+                    durationSec: sv.durationSec,
+                    formatLabel: sv.formatLabel,
+                    sampleRateLabel: sv.sampleRateLabel,
+                  }
+                : null,
+            );
 
         const ytChainPromise = searchYouTubeMusic(queryText, 6, 'songs')
           .catch(() => [])

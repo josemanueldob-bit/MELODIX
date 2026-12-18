@@ -318,9 +318,13 @@ export async function sendFriendRequest(
   }
 
   const { pairId } = friendshipPairId(myUid, targetUid);
-  const existingFriend = await getDoc(doc(db, 'friendships', pairId));
-  if (existingFriend.exists()) {
-    return 'already_friends';
+  try {
+    const existingFriend = await getDoc(doc(db, 'friendships', pairId));
+    if (existingFriend.exists()) {
+      return 'already_friends';
+    }
+  } catch {
+    // Proceed to friend request creation (server rules enforce !areFriends)
   }
 
   // Check if the other user already sent us a pending request -> auto accept

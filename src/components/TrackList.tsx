@@ -17,6 +17,7 @@ interface TrackListProps {
   activeView: NavView;
   searchQuery: string;
   onPlayTrack: (track: Track, openLyrics?: boolean) => void;
+  onPrefetchTrack?: (track: Track) => void;
   onToggleFavorite: (trackId: string) => void;
   onOpenAddToPlaylist: (track: Track) => void;
   onRemoveFromPlaylist?: (trackId: string) => void;
@@ -33,6 +34,7 @@ export function TrackList({
   activeView,
   searchQuery,
   onPlayTrack,
+  onPrefetchTrack,
   onToggleFavorite,
   onOpenAddToPlaylist,
   onRemoveFromPlaylist,
@@ -103,6 +105,8 @@ export function TrackList({
             <div
               key={track.id}
               data-track-id={track.id}
+              onPointerDown={() => onPrefetchTrack?.(track)}
+              onMouseEnter={() => onPrefetchTrack?.(track)}
               className={`grid grid-cols-[40px_1fr_auto] md:grid-cols-[44px_minmax(220px,2fr)_minmax(140px,1.2fr)_120px_80px_84px] items-center gap-3 md:gap-4 px-3 md:px-4 py-2.5 transition-colors ${
                 isCurrent ? 'bg-[#1D1733]' : 'hover:bg-[#18132B]'
               }`}

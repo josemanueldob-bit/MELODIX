@@ -35,7 +35,7 @@ export type LyricsAlign = 'right' | 'center' | 'left';
 export type LyricsFontSize = 'normal' | 'large' | 'cinema';
 export type StartupView = 'home' | 'explore' | 'library';
 export type PreferredSource = 'all' | 'ytmusic' | 'audius';
-export type AccentTheme = 'purple' | 'blue' | 'green' | 'rose' | 'pink';
+export type AccentTheme = 'purple' | 'blue' | 'green' | 'rose' | 'pink' | 'glass';
 export type AppLanguage = 'es' | 'en';
 
 export interface AppPreferences {
@@ -107,6 +107,7 @@ export interface Track {
   streamUrl?: string;
   streamUserAgent?: string;
   ytVideoId?: string;
+  altYtVideoIds?: string[];
   streamProvider?: 'YouTube Music' | 'JioSaavn' | 'Audius';
   isPreview?: boolean;
   formatLabel: string;

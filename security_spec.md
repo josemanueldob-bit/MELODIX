@@ -3,7 +3,7 @@
 ## 1. Data Invariants
 1. **Strict Ownership (`/users/{userId}`)**: Every document inside `/users/{userId}` and its subcollections (`playlists`, `libraryTracks`, `playEvents`) belongs strictly to the authenticated user whose `request.auth.uid == userId`.
 2. **PII & Email Isolation**: Raw email addresses live ONLY inside `/users/{userId}` (`get`/`create`/`update` owner-only, `list` denied). Friend discovery uses `/friendCodes/{code}` and `/emailHandles/{sha256Hash}` with `allow list: if false` so user accounts and emails can never be scraped or enumerated.
-3. **Verified Admin Role (`jose.manuel.dob@gmail.com`)**: Admin privileges (`isAdmin()`) require `request.auth != null && request.auth.token.email == 'jose.manuel.dob@gmail.com' && request.auth.token.email_verified == true`.
+3. **Verified Admin Role (`jose.manuel.dob@gmail.com`, `carla.macias2622@gmail.com`)**: Admin privileges (`isAdmin()`) require `request.auth != null && request.auth.token.email in ['jose.manuel.dob@gmail.com', 'carla.macias2622@gmail.com'] && request.auth.token.email_verified == true`.
 4. **Private Social Graph (`/friendRequests`, `/friendships`, `/togetherInvites`)**:
    - Friend requests and invites are readable ONLY by sender (`fromUid`) or recipient (`toUid`).
    - Friendships require an accepted `friendRequest` (`getAfter` check) and strict canonical ordering (`uid1 < uid2`).

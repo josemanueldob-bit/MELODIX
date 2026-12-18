@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import type { CSSProperties } from 'react';
+import { memo, type CSSProperties } from 'react';
 import {
   Heart,
   ListPlus,
@@ -54,7 +54,7 @@ interface TransportBarProps {
   language?: AppLanguage;
 }
 
-export function TransportBar({
+export const TransportBar = memo(function TransportBar({
   currentTrack,
   isPlaying,
   currentTimeSec,
@@ -95,7 +95,7 @@ export function TransportBar({
       aria-label={t.ariaLabel}
       className={`${
         hideOnMobile ? 'hidden lg:block ' : ''
-      }relative shrink-0 border-t border-[#2D204D] bg-gradient-to-r from-[#1A0E33] via-[#10091E] to-[#1A0E33] px-3 pt-2.5 pb-[calc(0.625rem+var(--safe-bottom))] sm:px-5 sm:pt-2.5 sm:pb-[calc(0.625rem+var(--safe-bottom))] lg:px-6 lg:py-2.5`}
+      }glass-chrome relative shrink-0 border-t border-[#2D204D] bg-gradient-to-r from-[#1A0E33] via-[#10091E] to-[#1A0E33] px-3 pt-2.5 pb-[calc(0.625rem+var(--safe-bottom))] sm:px-5 sm:pt-2.5 sm:pb-[calc(0.625rem+var(--safe-bottom))] lg:px-6 lg:py-2.5`}
     >
       {/* Slim mobile progress hairline at top of mini-player */}
       <div
@@ -103,8 +103,8 @@ export function TransportBar({
         className="sm:hidden pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-white/10"
       >
         <div
-          className="h-full bg-[#C084FC] transition-[width] duration-200"
-          style={{ width: `${seekPercent}%` }}
+          className="h-full w-full origin-left bg-[#C084FC] transition-transform duration-200 will-change-transform"
+          style={{ transform: `scaleX(${seekPercent / 100})` }}
         />
       </div>
 
@@ -360,4 +360,4 @@ export function TransportBar({
       </div>
     </footer>
   );
-}
+});

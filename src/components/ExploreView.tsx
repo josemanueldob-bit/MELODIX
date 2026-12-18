@@ -42,6 +42,7 @@ interface ExploreViewProps {
   isPlaying: boolean;
   favoriteIds: string[];
   onPlayTrack: (track: Track, queue: Track[], openLyrics?: boolean) => void;
+  onPrefetchTrack?: (track: Track) => void;
   onToggleFavorite: (track: Track) => void;
   onOpenAddToPlaylist: (track: Track) => void;
   onOpenArtist: (artistName: string, artistId?: string) => void;
@@ -56,6 +57,7 @@ export function ExploreView({
   isPlaying,
   favoriteIds,
   onPlayTrack,
+  onPrefetchTrack,
   onToggleFavorite,
   onOpenAddToPlaylist,
   onOpenArtist,
@@ -365,6 +367,8 @@ export function ExploreView({
                 <div
                   key={track.id}
                   data-track-id={track.id}
+                  onPointerDown={() => onPrefetchTrack?.(track)}
+                  onMouseEnter={() => onPrefetchTrack?.(track)}
                   className={`grid grid-cols-[40px_1fr_auto] md:grid-cols-[44px_minmax(220px,2fr)_minmax(140px,1.2fr)_150px_76px_84px] items-center gap-3 md:gap-4 px-3 md:px-4 py-2.5 transition-colors ${
                     isCurrent ? 'bg-[#21153D]' : 'hover:bg-[#19112E]'
                   }`}

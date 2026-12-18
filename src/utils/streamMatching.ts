@@ -107,14 +107,28 @@ export function isExactTrackMatch(params: {
     return true;
   }
 
-  const ignoredTokens = new Set(['feat', 'with', 'con', 'and', 'the', 'los', 'las', 'del']);
+  const ignoredTokens = new Set(['feat', 'with', 'con', 'and', 'the', 'los', 'las', 'del', 'por', 'para', 'una', 'uno']);
   const targetTokens = normTargetArtist
     .split(' ')
     .filter((t) => t.length >= 3 && !ignoredTokens.has(t));
+  const candArtistTokens = new Set(
+    normCandArtist.split(' ').filter((t) => t.length >= 3 && !ignoredTokens.has(t)),
+  );
   const candTokens = new Set(
     rawCandCombined.split(' ').filter((t) => t.length >= 3 && !ignoredTokens.has(t)),
   );
-  return targetTokens.some((tok) => candTokens.has(tok));
+  if (targetTokens.length === 0) return false;
+  // Require strict match when target artist is a short article phrase (e.g. "la pantera" vs "acido pantera")
+  const hasLeadingArticle = /^(?:la|el|los|las|the)\s+/i.test(normTargetArtist);
+  if (hasLeadingArticle && targetTokens.length === 1) {
+    return normCandArtist === normTargetArtist || rawCandCombined.includes(normTargetArtist);
+  }
+  const matchedInArtist = targetTokens.filter((tok) => candArtistTokens.has(tok)).length;
+  const matchedInCombined = targetTokens.filter((tok) => candTokens.has(tok)).length;
+  if (targetTokens.length === 1) {
+    return matchedInCombined === 1;
+  }
+  return matchedInArtist >= 1 && matchedInCombined >= Math.ceil(targetTokens.length * 0.6);
 }
 
 export function getGreetingByHour(hour: number, lang: 'es' | 'en' = 'es'): string {

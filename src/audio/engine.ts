@@ -46,7 +46,7 @@ interface YtNamespace {
       events?: {
         onReady?: () => void;
         onStateChange?: (event: { data: number }) => void;
-        onError?: () => void;
+        onError?: (event: { data: number }) => void;
       };
     },
   ) => YtPlayerInstance;
@@ -99,6 +99,9 @@ export interface AudioEngineCallbacks {
   onTrackEnded: () => void;
   onDurationChange?: (trackId: string, durationSec: number) => void;
   onNativeStreamError?: (track: Track) => void;
+  onPlaybackStarted?: (track: Track) => void;
+  onRemoteStallFallback?: (track: Track) => void;
+  onYouTubeFallback?: (track: Track, failedVideoId?: string, errorCode?: number) => void;
 }
 
 export class SonataAudioEngine {
@@ -110,12 +113,18 @@ export class SonataAudioEngine {
 
   private audioEl: HTMLAudioElement | null = null;
   private remoteAudioEl: HTMLAudioElement | null = null;
+  private warmedUrls = new Set<string>();
   private mediaSource: MediaElementAudioSourceNode | null = null;
 
   private ytPlayer: YtPlayerInstance | null = null;
   private ytHostEl: HTMLDivElement | null = null;
   private ytReady = false;
+  private lastYtVolume = -1;
+  private lastYtMuted: boolean | null = null;
+  private lastYtRate = -1;
   private pendingYtVideoId: string | null = null;
+  private activeYtVideoId: string | null = null;
+  private blockedYtVideoIds = new Set<string>();
   private pendingYtPlay = false;
   private pendingNativeUrl: string | null = null;
   private nativeLoadedUrl: string | null = null;
@@ -130,6 +139,11 @@ export class SonataAudioEngine {
   private eqGains: [number, number, number, number, number] = [0, 0, 0, 0, 0];
 
   private tickTimer: number | null = null;
+  private remoteStallTimer: number | null = null;
+  private remoteSoftStallTimer: number | null = null;
+  private ytStallTimer: number | null = null;
+  private ytPlayingTrackId: string | null = null;
+  private startedNotifyTrackId: string | null = null;
   private lastTickMs = 0;
   private synthStepAccumulatorMs = 0;
   private synthStepIndex = 0;
@@ -207,39 +221,107 @@ export class SonataAudioEngine {
     return null;
   }
 
+  private isProxyableStreamUrl(rawUrl: string): boolean {
+    if (hasNativeAudioPlayer()) return false;
+    try {
+      const parsed = new URL(rawUrl);
+      const host = parsed.hostname.toLowerCase();
+      return (
+        host === 'saavncdn.com' ||
+        host.endsWith('.saavncdn.com') ||
+        host === 'jiosaavn.com' ||
+        host.endsWith('.jiosaavn.com') ||
+        host === 'audius.co' ||
+        host.endsWith('.audius.co') ||
+        host === 'soundhelix.com' ||
+        host.endsWith('.soundhelix.com')
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private toPlaybackStreamUrl(rawUrl: string): string {
+    if (this.isProxyableStreamUrl(rawUrl)) {
+      return `/api/music/stream?url=${encodeURIComponent(rawUrl)}`;
+    }
+    return rawUrl;
+  }
+
+  private attachRemoteListeners(el: HTMLAudioElement): void {
+    el.addEventListener('loadedmetadata', () => {
+      if (
+        el === this.remoteAudioEl &&
+        this.activeMode === 'remote' &&
+        this.currentTrack &&
+        Number.isFinite(el.duration) &&
+        el.duration > 0
+      ) {
+        this.callbacks.onDurationChange?.(this.currentTrack.id, Math.round(el.duration));
+      }
+    });
+    el.addEventListener('loadeddata', () => {
+      if (el === this.remoteAudioEl) {
+        this.clearRemoteStallTimer();
+      }
+    });
+    el.addEventListener('ended', () => {
+      if (el === this.remoteAudioEl && this.activeMode === 'remote') {
+        this.isPlaying = false;
+        this.stopLoop();
+        this.callbacks.onTrackEnded();
+      }
+    });
+    el.addEventListener('playing', () => {
+      if (el !== this.remoteAudioEl) return;
+      this.clearRemoteStallTimer();
+      this.notifyPlaybackStarted();
+    });
+    el.addEventListener('canplay', () => {
+      if (el === this.remoteAudioEl) {
+        this.clearRemoteStallTimer();
+      }
+    });
+    el.addEventListener('error', () => {
+      if (el !== this.remoteAudioEl) return;
+      this.clearRemoteStallTimer();
+      if (this.activeMode === 'remote' && this.currentTrack) {
+        const usableYt = this.pickPlayableYtVideoId(this.currentTrack);
+        if (usableYt) {
+          // Fail over seamlessly to an unblocked full-length YouTube Music video
+          this.activeMode = 'youtube';
+          this.loadYouTubeTrack(usableYt, this.isPlaying);
+        } else {
+          this.callbacks.onRemoteStallFallback?.(this.currentTrack);
+        }
+      }
+    });
+  }
+
+  private pickPlayableYtVideoId(track: Track): string | null {
+    const candidates = [track.ytVideoId, ...(track.altYtVideoIds ?? [])];
+    for (const id of candidates) {
+      if (id && !this.blockedYtVideoIds.has(id)) {
+        return id;
+      }
+    }
+    return null;
+  }
+
+  private notifyPlaybackStarted(): void {
+    if (!this.currentTrack) return;
+    if (this.startedNotifyTrackId === this.currentTrack.id) return;
+    this.startedNotifyTrackId = this.currentTrack.id;
+    this.callbacks.onPlaybackStarted?.(this.currentTrack);
+  }
+
   private ensureAudioElement(isRemote: boolean): HTMLAudioElement | null {
     if (typeof window === 'undefined') return null;
     if (isRemote) {
       if (!this.remoteAudioEl) {
         const el = new Audio();
         el.preload = 'auto';
-        el.addEventListener('loadedmetadata', () => {
-          if (
-            this.activeMode === 'remote' &&
-            this.currentTrack &&
-            Number.isFinite(el.duration) &&
-            el.duration > 0
-          ) {
-            this.callbacks.onDurationChange?.(this.currentTrack.id, Math.round(el.duration));
-          }
-        });
-        el.addEventListener('ended', () => {
-          if (this.activeMode === 'remote') {
-            this.isPlaying = false;
-            this.stopLoop();
-            this.callbacks.onTrackEnded();
-          }
-        });
-        el.addEventListener('error', () => {
-          if (
-            this.activeMode === 'remote' &&
-            this.currentTrack?.ytVideoId
-          ) {
-            // Fail over seamlessly to full-length YouTube Music player
-            this.activeMode = 'youtube';
-            this.loadYouTubeTrack(this.currentTrack.ytVideoId, this.isPlaying);
-          }
-        });
+        this.attachRemoteListeners(el);
         this.remoteAudioEl = el;
       }
       this.remoteAudioEl.volume = this.muted ? 0 : this.volume;
@@ -289,20 +371,38 @@ export class SonataAudioEngine {
     return this.ytHostEl;
   }
 
-  public prewarmYouTube(): void {
-    if (typeof window === 'undefined' || hasNativeAudioPlayer()) return;
-    if (this.ytPlayer || this.ytReady) return;
+  private syncYtPlayerSettings(): void {
+    if (!this.ytPlayer || !this.ytReady) return;
+    const vol = this.muted ? 0 : Math.round(this.volume * 100);
+    if (this.lastYtVolume !== vol) {
+      this.lastYtVolume = vol;
+      this.ytPlayer.setVolume(vol);
+    }
+    if (this.lastYtMuted !== this.muted) {
+      this.lastYtMuted = this.muted;
+      if (this.muted) this.ytPlayer.mute();
+      else this.ytPlayer.unMute();
+    }
+    if (this.lastYtRate !== this.playbackRate) {
+      this.lastYtRate = this.playbackRate;
+      this.ytPlayer.setPlaybackRate(this.playbackRate);
+    }
+  }
+
+  private createYouTubePlayer(initialVideoId?: string, initialAutoPlay = false): void {
     this.ensureYouTubeHost();
     void loadYouTubeIframeApi().then((YT) => {
       if (!YT || this.ytPlayer) return;
       const target = document.getElementById('melodix-yt-player');
       if (!target) return;
 
+      const effectiveVideoId = this.pendingYtVideoId ?? initialVideoId;
       this.ytPlayer = new YT.Player(target, {
         height: 200,
         width: 200,
+        ...(effectiveVideoId ? { videoId: effectiveVideoId } : {}),
         playerVars: {
-          autoplay: 0,
+          autoplay: (this.pendingYtPlay || initialAutoPlay) ? 1 : 0,
           controls: 0,
           disablekb: 1,
           fs: 0,
@@ -315,10 +415,7 @@ export class SonataAudioEngine {
           onReady: () => {
             this.ytReady = true;
             if (!this.ytPlayer) return;
-            this.ytPlayer.setVolume(this.muted ? 0 : Math.round(this.volume * 100));
-            if (this.muted) this.ytPlayer.mute();
-            else this.ytPlayer.unMute();
-            this.ytPlayer.setPlaybackRate(this.playbackRate);
+            this.syncYtPlayerSettings();
             if (this.activeMode === 'youtube' && this.pendingYtVideoId) {
               if (this.pendingYtPlay) {
                 this.ytPlayer.loadVideoById(this.pendingYtVideoId);
@@ -330,20 +427,36 @@ export class SonataAudioEngine {
           onStateChange: (ev) => {
             if (this.activeMode !== 'youtube' || !this.ytPlayer) return;
             if (ev.data === YT.PlayerState.PLAYING) {
+              this.clearYtStallTimer();
+              if (this.currentTrack) {
+                this.ytPlayingTrackId = this.currentTrack.id;
+              }
+              this.notifyPlaybackStarted();
               const dur = this.ytPlayer.getDuration();
               if (this.currentTrack && Number.isFinite(dur) && dur > 10) {
                 this.callbacks.onDurationChange?.(this.currentTrack.id, Math.round(dur));
               }
             } else if (ev.data === YT.PlayerState.ENDED) {
+              this.clearYtStallTimer();
               this.isPlaying = false;
               this.stopLoop();
               this.callbacks.onTrackEnded();
             }
           },
-          onError: () => {
+          onError: (ev) => {
             if (this.activeMode === 'youtube') {
-              this.isPlaying = false;
-              this.stopLoop();
+              this.clearYtStallTimer();
+              const failedId = this.activeYtVideoId ?? this.pendingYtVideoId ?? this.currentTrack?.ytVideoId;
+              const code = typeof ev?.data === 'number' ? ev.data : undefined;
+              if (failedId && (code === 2 || code === 5 || code === 100 || code === 101 || code === 150)) {
+                this.blockedYtVideoIds.add(failedId);
+              }
+              if (this.currentTrack && this.callbacks.onYouTubeFallback) {
+                this.callbacks.onYouTubeFallback(this.currentTrack, failedId ?? undefined, code);
+              } else {
+                this.isPlaying = false;
+                this.stopLoop();
+              }
             }
           },
         },
@@ -351,9 +464,39 @@ export class SonataAudioEngine {
     });
   }
 
+  public prewarmYouTube(): void {
+    if (typeof window === 'undefined' || hasNativeAudioPlayer()) return;
+    if (this.ytPlayer || this.ytReady) return;
+    this.createYouTubePlayer();
+  }
+
+  public preloadTrack(track: Track): void {
+    if (typeof window === 'undefined' || hasNativeAudioPlayer()) return;
+    if (track.sourceType !== 'stream') return;
+
+    const mediaUrl = this.getDirectMediaUrl(track);
+    if (!mediaUrl || !this.isProxyableStreamUrl(mediaUrl)) return;
+    if (this.warmedUrls.has(mediaUrl)) return;
+    if (this.warmedUrls.size > 200) {
+      const first = this.warmedUrls.values().next().value;
+      if (first) this.warmedUrls.delete(first);
+    }
+    this.warmedUrls.add(mediaUrl);
+    // Warm the first ~10 seconds in server RAM without touching the active player or YouTube iframe
+    void fetch(`/api/music/warm?url=${encodeURIComponent(mediaUrl)}`).catch(() => {});
+  }
+
   private loadYouTubeTrack(videoId: string, autoPlay: boolean): void {
     this.pendingYtVideoId = videoId;
+    this.activeYtVideoId = videoId;
     this.pendingYtPlay = autoPlay;
+    this.ytPlayingTrackId = null;
+
+    if (autoPlay) {
+      this.armYtStallTimer();
+    } else {
+      this.clearYtStallTimer();
+    }
 
     if (this.ytPlayer && this.ytReady) {
       if (autoPlay) {
@@ -361,96 +504,45 @@ export class SonataAudioEngine {
       } else {
         this.ytPlayer.cueVideoById(videoId);
       }
-      this.ytPlayer.setVolume(this.muted ? 0 : Math.round(this.volume * 100));
-      this.ytPlayer.setPlaybackRate(this.playbackRate);
+      this.syncYtPlayerSettings();
       return;
     }
 
-    this.ensureYouTubeHost();
-    void loadYouTubeIframeApi().then((YT) => {
-      if (!YT || this.ytPlayer) return;
-      const target = document.getElementById('melodix-yt-player');
-      if (!target) return;
-
-      this.ytPlayer = new YT.Player(target, {
-        height: 200,
-        width: 200,
-        videoId: this.pendingYtVideoId ?? videoId,
-        playerVars: {
-          autoplay: this.pendingYtPlay ? 1 : 0,
-          controls: 0,
-          disablekb: 1,
-          fs: 0,
-          modestbranding: 1,
-          playsinline: 1,
-          rel: 0,
-          origin: window.location.origin,
-        },
-        events: {
-          onReady: () => {
-            this.ytReady = true;
-            if (!this.ytPlayer) return;
-            this.ytPlayer.setVolume(this.muted ? 0 : Math.round(this.volume * 100));
-            if (this.muted) this.ytPlayer.mute();
-            else this.ytPlayer.unMute();
-            this.ytPlayer.setPlaybackRate(this.playbackRate);
-            if (this.activeMode === 'youtube' && this.pendingYtVideoId) {
-              if (this.pendingYtPlay) {
-                this.ytPlayer.loadVideoById(this.pendingYtVideoId);
-              } else {
-                this.ytPlayer.cueVideoById(this.pendingYtVideoId);
-              }
-            }
-          },
-          onStateChange: (ev) => {
-            if (this.activeMode !== 'youtube' || !this.ytPlayer) return;
-            if (ev.data === YT.PlayerState.PLAYING) {
-              const dur = this.ytPlayer.getDuration();
-              if (this.currentTrack && Number.isFinite(dur) && dur > 10) {
-                this.callbacks.onDurationChange?.(this.currentTrack.id, Math.round(dur));
-              }
-            } else if (ev.data === YT.PlayerState.ENDED) {
-              this.isPlaying = false;
-              this.stopLoop();
-              this.callbacks.onTrackEnded();
-            }
-          },
-          onError: () => {
-            if (this.activeMode === 'youtube') {
-              this.isPlaying = false;
-              this.stopLoop();
-            }
-          },
-        },
-      });
-    });
+    this.createYouTubePlayer(videoId, autoPlay);
   }
 
   public loadTrack(track: Track, autoPlay: boolean): void {
     this.stopLoop();
     this.currentTrack = track;
     this.currentTimeSec = 0;
+    this.ytPlayingTrackId = null;
+    this.startedNotifyTrackId = null;
     this.synthStepIndex = 0;
     this.synthStepAccumulatorMs = 0;
     this.pendingNativeUrl = null;
     this.nativeLoadedUrl = null;
 
     const mediaUrl = this.getDirectMediaUrl(track);
+    const isRemote = this.isRemoteAudioTrack(track);
     const willUseNative =
       Boolean(mediaUrl) &&
       (track.sourceType === 'local' || track.sourceType === 'stream') &&
-      this.isRemoteAudioTrack(track) &&
+      isRemote &&
       hasNativeAudioPlayer();
+    const usableYtVideoId = this.pickPlayableYtVideoId(track);
+    const willUseYouTube =
+      !(mediaUrl && (track.sourceType === 'local' || track.sourceType === 'stream')) &&
+      track.sourceType === 'stream' &&
+      Boolean(usableYtVideoId);
 
     if (this.audioEl) {
       this.audioEl.pause();
-      this.audioEl.currentTime = 0;
     }
     if (this.remoteAudioEl) {
       this.remoteAudioEl.pause();
-      this.remoteAudioEl.currentTime = 0;
     }
-    if (this.ytPlayer && this.ytReady) {
+    // Skip redundant pauseVideo postMessage when loadVideoById immediately replaces the active video
+    if (this.ytPlayer && this.ytReady && !(willUseYouTube && autoPlay)) {
       this.ytPlayer.pauseVideo();
     }
     // Skip redundant pause service intent when immediately replacing the active ExoPlayer stream
@@ -458,25 +550,39 @@ export class SonataAudioEngine {
       nativeAudioPause();
     }
 
+    let ytAlreadyStarted = false;
     if (mediaUrl && (track.sourceType === 'local' || track.sourceType === 'stream')) {
-      const isRemote = this.isRemoteAudioTrack(track);
       if (willUseNative) {
         this.activeMode = 'native';
         this.pendingNativeUrl = mediaUrl;
       } else {
         this.activeMode = isRemote ? 'remote' : 'local';
+        const playbackUrl = isRemote ? this.toPlaybackStreamUrl(mediaUrl) : mediaUrl;
         const el = this.ensureAudioElement(isRemote);
         if (el) {
-          el.src = mediaUrl;
+          if (el.getAttribute('data-mx-src') !== playbackUrl) {
+            el.setAttribute('data-mx-src', playbackUrl);
+            el.src = playbackUrl;
+          } else if (el.currentTime > 0) {
+            el.currentTime = 0;
+          }
           el.playbackRate = this.playbackRate;
         }
       }
-    } else if (track.sourceType === 'stream' && track.ytVideoId) {
+    } else if (willUseYouTube && usableYtVideoId) {
       this.activeMode = 'youtube';
       // Defer heavy YouTube iframe initialization until user actually starts playback on mobile/native
       if (autoPlay || !hasNativeAudioPlayer()) {
-        this.loadYouTubeTrack(track.ytVideoId, autoPlay);
+        this.loadYouTubeTrack(usableYtVideoId, autoPlay);
+        ytAlreadyStarted = autoPlay;
       }
+    } else if (track.sourceType === 'stream' && track.ytVideoId && autoPlay && this.callbacks.onYouTubeFallback) {
+      // Every local YouTube candidate is known embed-blocked — jump straight to failover in 0ms
+      this.activeMode = 'youtube';
+      this.isPlaying = true;
+      this.callbacks.onTimeUpdate(0);
+      this.callbacks.onYouTubeFallback(track, track.ytVideoId, 150);
+      return;
     } else {
       this.activeMode = 'synth';
     }
@@ -484,7 +590,12 @@ export class SonataAudioEngine {
     this.callbacks.onTimeUpdate(0);
 
     if (autoPlay) {
-      this.play();
+      if (ytAlreadyStarted) {
+        this.isPlaying = true;
+        this.startLoop();
+      } else {
+        this.play();
+      }
     } else {
       this.isPlaying = false;
     }
@@ -516,17 +627,32 @@ export class SonataAudioEngine {
     }
 
     if (this.activeMode === 'remote' && this.remoteAudioEl) {
+      const playingTrack = this.currentTrack;
       this.remoteAudioEl.playbackRate = this.playbackRate;
-      void this.remoteAudioEl.play().catch(() => {});
+      this.armRemoteStallTimer();
+      void this.remoteAudioEl.play().catch((err: unknown) => {
+        const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : '';
+        if (name === 'AbortError') return;
+        if (this.activeMode === 'remote' && this.isPlaying && this.currentTrack?.id === playingTrack.id) {
+          this.clearRemoteStallTimer();
+          this.triggerRemoteFallback(playingTrack);
+        }
+      });
     } else if (this.activeMode === 'local' && this.audioEl) {
       this.audioEl.playbackRate = this.playbackRate;
       void this.audioEl.play().catch(() => {});
     } else if (this.activeMode === 'youtube') {
       this.pendingYtPlay = true;
+      this.armYtStallTimer();
       if (this.ytPlayer && this.ytReady) {
         this.ytPlayer.playVideo();
-      } else if (this.currentTrack.ytVideoId) {
-        this.loadYouTubeTrack(this.currentTrack.ytVideoId, true);
+      } else {
+        const usableYt = this.pickPlayableYtVideoId(this.currentTrack);
+        if (usableYt) {
+          this.loadYouTubeTrack(usableYt, true);
+        } else if (this.currentTrack.ytVideoId && this.callbacks.onYouTubeFallback) {
+          this.callbacks.onYouTubeFallback(this.currentTrack, this.currentTrack.ytVideoId, 150);
+        }
       }
     } else if (this.activeMode === 'synth' && this.currentTrack.composition) {
       this.triggerSynthStep(this.currentTrack.composition, this.synthStepIndex);
@@ -594,9 +720,7 @@ export class SonataAudioEngine {
       this.remoteAudioEl.volume = this.muted ? 0 : this.volume;
     }
     if (this.ytPlayer && this.ytReady) {
-      this.ytPlayer.setVolume(this.muted ? 0 : Math.round(this.volume * 100));
-      if (this.muted) this.ytPlayer.mute();
-      else this.ytPlayer.unMute();
+      this.syncYtPlayerSettings();
     }
   }
 
@@ -617,7 +741,7 @@ export class SonataAudioEngine {
       this.remoteAudioEl.playbackRate = this.playbackRate;
     }
     if (this.ytPlayer && this.ytReady) {
-      this.ytPlayer.setPlaybackRate(this.playbackRate);
+      this.syncYtPlayerSettings();
     }
   }
 
@@ -666,9 +790,10 @@ export class SonataAudioEngine {
         return;
       }
     }
-    if (track.ytVideoId) {
+    const usableYt = this.pickPlayableYtVideoId(track);
+    if (usableYt) {
       this.activeMode = 'youtube';
-      this.loadYouTubeTrack(track.ytVideoId, this.isPlaying);
+      this.loadYouTubeTrack(usableYt, this.isPlaying);
     }
   }
 
@@ -744,13 +869,106 @@ export class SonataAudioEngine {
         this.callbacks.onTimeUpdate(this.currentTimeSec);
       }
 
-      this.tickTimer = window.setTimeout(tick, 100);
+      const nextDelay = this.activeMode === 'synth' ? 100 : 250;
+      this.tickTimer = window.setTimeout(tick, nextDelay);
     };
 
-    this.tickTimer = window.setTimeout(tick, 100);
+    const initialDelay = this.activeMode === 'synth' ? 100 : 250;
+    this.tickTimer = window.setTimeout(tick, initialDelay);
+  }
+
+  private clearRemoteStallTimer(): void {
+    if (this.remoteSoftStallTimer !== null) {
+      window.clearTimeout(this.remoteSoftStallTimer);
+      this.remoteSoftStallTimer = null;
+    }
+    if (this.remoteStallTimer !== null) {
+      window.clearTimeout(this.remoteStallTimer);
+      this.remoteStallTimer = null;
+    }
+  }
+
+  private triggerRemoteFallback(track: Track): void {
+    if (!this.remoteAudioEl) return;
+    this.remoteAudioEl.pause();
+    const usableYt = this.pickPlayableYtVideoId(track);
+    if (usableYt) {
+      this.activeMode = 'youtube';
+      this.loadYouTubeTrack(usableYt, true);
+    } else {
+      this.callbacks.onRemoteStallFallback?.(track);
+    }
+  }
+
+  private armRemoteStallTimer(): void {
+    this.clearRemoteStallTimer();
+    const track = this.currentTrack;
+    if (!track || !this.remoteAudioEl) return;
+    const expectedId = track.id;
+
+    // Fast failover at 2.2s if the remote server hasn't delivered even the first frame
+    this.remoteSoftStallTimer = window.setTimeout(() => {
+      this.remoteSoftStallTimer = null;
+      if (
+        this.activeMode === 'remote' &&
+        this.isPlaying &&
+        this.currentTrack?.id === expectedId &&
+        this.remoteAudioEl &&
+        this.remoteAudioEl.readyState < 2
+      ) {
+        this.clearRemoteStallTimer();
+        this.triggerRemoteFallback(track);
+      }
+    }, 2200);
+
+    // Secondary failover at 3.6s if metadata arrived but playback is still stalled buffering
+    this.remoteStallTimer = window.setTimeout(() => {
+      this.remoteStallTimer = null;
+      if (
+        this.activeMode === 'remote' &&
+        this.isPlaying &&
+        this.currentTrack?.id === expectedId &&
+        this.remoteAudioEl &&
+        this.remoteAudioEl.readyState < 3
+      ) {
+        this.triggerRemoteFallback(track);
+      }
+    }, 3600);
+  }
+
+  private clearYtStallTimer(): void {
+    if (this.ytStallTimer !== null) {
+      window.clearTimeout(this.ytStallTimer);
+      this.ytStallTimer = null;
+    }
+  }
+
+  private armYtStallTimer(): void {
+    this.clearYtStallTimer();
+    const track = this.currentTrack;
+    if (!track || !this.callbacks.onYouTubeFallback) return;
+    const expectedId = track.id;
+    const failedId = this.activeYtVideoId ?? this.pendingYtVideoId ?? track.ytVideoId;
+    const timeoutMs = this.ytReady ? 2800 : 4800;
+    this.ytStallTimer = window.setTimeout(() => {
+      this.ytStallTimer = null;
+      if (
+        this.activeMode === 'youtube' &&
+        this.isPlaying &&
+        this.currentTrack?.id === expectedId &&
+        this.ytPlayingTrackId !== expectedId
+      ) {
+        if (failedId) {
+          this.blockedYtVideoIds.add(failedId);
+        }
+        this.callbacks.onYouTubeFallback?.(track, failedId ?? undefined);
+      }
+    }, timeoutMs);
   }
 
   private stopLoop(): void {
+    this.clearRemoteStallTimer();
+    this.clearYtStallTimer();
     if (this.tickTimer !== null) {
       window.clearTimeout(this.tickTimer);
       this.tickTimer = null;
@@ -897,6 +1115,7 @@ export class SonataAudioEngine {
       this.remoteAudioEl.pause();
       this.remoteAudioEl.src = '';
     }
+    this.warmedUrls.clear();
     if (this.ytPlayer) {
       try {
         this.ytPlayer.destroy();

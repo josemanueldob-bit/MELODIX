@@ -3,6 +3,7 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
+import { memo } from 'react';
 import {
   BarChart2,
   Compass,
@@ -37,7 +38,7 @@ interface SidebarProps {
   language?: AppLanguage;
 }
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   activeView,
   onSelectView,
   playlists,
@@ -128,7 +129,7 @@ export function Sidebar({
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 shrink-0 bg-[#0A0713] border-r border-[#241A3D] flex flex-col transition-all duration-200 lg:static lg:translate-x-0 ${
+        className={`glass-chrome fixed inset-y-0 left-0 z-50 shrink-0 bg-[#0A0713] border-r border-[#241A3D] flex flex-col transition-all duration-200 lg:static lg:translate-x-0 ${
           mobileOpen ? 'translate-x-0 w-64' : '-translate-x-full'
         } ${expandedDesktop ? 'lg:w-60' : 'lg:w-[68px]'}`}
         aria-label={t.mainNavLabel}
@@ -297,4 +298,4 @@ export function Sidebar({
       </aside>
     </>
   );
-}
+});

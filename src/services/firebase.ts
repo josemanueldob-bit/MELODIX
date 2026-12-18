@@ -54,14 +54,22 @@ export const auth: Auth = createFirebaseAuth();
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIREBASE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
 export const ADMIN_EMAIL = 'jose.manuel.dob@gmail.com';
+export const ADMIN_EMAILS = [
+  'jose.manuel.dob@gmail.com',
+  'carla.macias2622@gmail.com',
+] as const;
+
+const ADMIN_EMAIL_SET = new Set<string>(ADMIN_EMAILS);
 
 export function isAdminUser(user: User | null | undefined): boolean {
   if (!user) return false;
-  if (user.email && user.email.trim().toLowerCase() === ADMIN_EMAIL) {
+  if (user.email && ADMIN_EMAIL_SET.has(user.email.trim().toLowerCase())) {
     return true;
   }
   return Boolean(
-    user.providerData?.some((p) => p.email?.trim().toLowerCase() === ADMIN_EMAIL),
+    user.providerData?.some(
+      (p) => p.email && ADMIN_EMAIL_SET.has(p.email.trim().toLowerCase()),
+    ),
   );
 }
 

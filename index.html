@@ -32,7 +32,7 @@
         var raw = localStorage.getItem('melodix_prefs_v1');
         var prefs = raw ? JSON.parse(raw) : null;
         var t = prefs && prefs.accentTheme;
-        if (t === 'blue' || t === 'green' || t === 'rose' || t === 'pink' || t === 'purple') {
+        if (t === 'blue' || t === 'green' || t === 'rose' || t === 'pink' || t === 'purple' || t === 'glass') {
           document.documentElement.setAttribute('data-accent', t);
         }
         if (prefs && (prefs.language === 'es' || prefs.language === 'en')) {
@@ -49,6 +49,12 @@
     <link rel="icon" type="image/png" href="/pwa-192x192.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="preconnect" href="https://www.youtube.com" crossorigin />
+    <link rel="preconnect" href="https://s.ytimg.com" crossorigin />
+    <link rel="preconnect" href="https://i.ytimg.com" crossorigin />
+    <link rel="preconnect" href="https://music.youtube.com" crossorigin />
+    <link rel="preconnect" href="https://aac.saavncdn.com" crossorigin />
+    <link rel="preconnect" href="https://www.jiosaavn.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap"
       rel="stylesheet"
