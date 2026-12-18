@@ -1,0 +1,254 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Colaboradores de MeloDix
+ */
+
+import { initializeApp } from 'firebase/app';
+import {
+  EmailAuthProvider,
+  GoogleAuthProvider,
+  createUserWithEmailAndPassword,
+  getAuth,
+  linkWithCredential,
+  reauthenticateWithPopup,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
+import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
+
+const app = initializeApp(firebaseConfig);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const auth = getAuth(app);
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+export const FIREBASE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
+export const ADMIN_EMAIL = 'jose.manuel.dob@gmail.com';
+
+export function isAdminUser(user: User | null | undefined): boolean {
+  if (!user) return false;
+  if (user.email && user.email.trim().toLowerCase() === ADMIN_EMAIL) {
+    return true;
+  }
+  return Boolean(
+    user.providerData?.some((p) => p.email?.trim().toLowerCase() === ADMIN_EMAIL),
+  );
+}
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null,
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
+void testConnection();
+
+export async function registerWithEmail(
+  email: string,
+  password: string,
+  displayName: string,
+): Promise<User> {
+  const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+  const cleanName = displayName.trim() || email.trim().split('@')[0] || 'Oyente MeloDix';
+  try {
+    await updateProfile(cred.user, { displayName: cleanName.slice(0, 80) });
+  } catch {
+    // Non-fatal profile name update
+  }
+  try {
+    await sendEmailVerification(cred.user);
+  } catch {
+    // Non-fatal verification dispatch
+  }
+  return cred.user;
+}
+
+export async function loginWithEmail(email: string, password: string): Promise<User> {
+  const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+  return cred.user;
+}
+
+export async function resetPasswordWithEmail(email: string): Promise<void> {
+  await sendPasswordResetEmail(auth, email.trim());
+}
+
+export async function loginWithGoogle(): Promise<User> {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  const cred = await signInWithPopup(auth, provider);
+  return cred.user;
+}
+
+export async function logoutAccount(): Promise<void> {
+  await signOut(auth);
+}
+
+export async function linkPasswordToCurrentUser(newPassword: string): Promise<User> {
+  const user = auth.currentUser;
+  if (!user || !user.email) {
+    throw new Error('No hay una sesión con correo electrónico activa.');
+  }
+  const credential = EmailAuthProvider.credential(user.email, newPassword);
+  try {
+    const res = await linkWithCredential(user, credential);
+    return res.user;
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    if (code === 'auth/requires-recent-login') {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      await reauthenticateWithPopup(user, provider);
+      const res = await linkWithCredential(user, credential);
+      return res.user;
+    }
+    throw err;
+  }
+}
+
+export function mapAuthErrorMessage(error: unknown): {
+  message: string;
+  needsEmailProviderEnable?: boolean;
+} {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+
+  if (code === 'auth/operation-not-allowed') {
+    return {
+      needsEmailProviderEnable: true,
+      message:
+        'Este método de acceso no está activado en Firebase Console (Authentication → Sign-in method) o la página necesita recargarse. Recarga la ventana e inténtalo de nuevo.',
+    };
+  }
+  if (code === 'auth/email-already-in-use') {
+    return {
+      message:
+        'Ya existe una cuenta con ese correo. Usa "Iniciar sesión", "Continuar con Google" o restablece tu contraseña.',
+    };
+  }
+  if (code === 'auth/invalid-email') {
+    return { message: 'El formato del correo electrónico no es válido.' };
+  }
+  if (code === 'auth/weak-password' || code === 'auth/password-does-not-meet-requirements') {
+    return {
+      message:
+        'La contraseña debe tener al menos 6 caracteres y cumplir los requisitos de seguridad configurados.',
+    };
+  }
+  if (code === 'auth/provider-already-linked' || code === 'auth/credential-already-in-use') {
+    return {
+      message: 'Esta cuenta ya tiene una contraseña vinculada para entrar con correo.',
+    };
+  }
+  if (code === 'auth/requires-recent-login') {
+    return {
+      message: 'Por seguridad, vuelve a iniciar sesión con Google antes de vincular una contraseña.',
+    };
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
+    return {
+      message:
+        'Correo o contraseña incorrectos. Si aún no creaste cuenta en este proyecto, pulsa "Crear cuenta", o entra con "Continuar con Google".',
+    };
+  }
+  if (code === 'auth/account-exists-with-different-credential') {
+    return {
+      message:
+        'Ese correo ya está vinculado con otro método de acceso. Inicia sesión con Google o restablece la contraseña.',
+    };
+  }
+  if (code === 'auth/popup-blocked') {
+    return {
+      message:
+        'Tu navegador bloqueó la ventana de Google. Permite las ventanas emergentes para este sitio o entra con correo y contraseña.',
+    };
+  }
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return { message: 'Se cerró la ventana de acceso antes de completar el inicio.' };
+  }
+  if (code === 'auth/unauthorized-domain') {
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    return {
+      message: `El dominio (${host || 'actual'}) debe añadirse en Firebase Console → Authentication → Settings → Authorized domains.`,
+    };
+  }
+  if (code === 'auth/network-request-failed') {
+    return { message: 'Error de red al conectar con Firebase. Revisa tu conexión e inténtalo de nuevo.' };
+  }
+  if (code === 'auth/too-many-requests') {
+    return { message: 'Demasiados intentos seguidos. Espera un momento antes de volver a probar.' };
+  }
+  return {
+    message: code
+      ? `No pudimos completar el acceso (${code}). Inténtalo de nuevo o recarga la página.`
+      : 'No pudimos completar el acceso. Revisa tu conexión o inténtalo de nuevo.',
+  };
+}

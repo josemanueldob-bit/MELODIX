@@ -1,0 +1,296 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Colaboradores de Sonata Libre
+ */
+
+import type {
+  EqPresetId,
+  NavView,
+  PersistedLibraryState,
+  Playlist,
+  RepeatMode,
+  Track,
+} from '../types/music';
+import { EQ_PRESETS } from '../data/catalog';
+
+export function formatDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) {
+    return '0:00';
+  }
+  const whole = Math.floor(seconds);
+  const mins = Math.floor(whole / 60);
+  const secs = whole % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+export function clampEqGain(gainDb: number): number {
+  if (!Number.isFinite(gainDb)) return 0;
+  return Math.max(-12, Math.min(12, Math.round(gainDb * 10) / 10));
+}
+
+export function getPresetGains(presetId: EqPresetId): [number, number, number, number, number] {
+  const found = EQ_PRESETS.find((p) => p.id === presetId);
+  return found ? [...found.gains] : [0, 0, 0, 0, 0];
+}
+
+export function detectEqPreset(gains: readonly number[]): EqPresetId {
+  for (const preset of EQ_PRESETS) {
+    if (
+      gains.length === preset.gains.length &&
+      preset.gains.every((val, idx) => Math.abs(val - gains[idx]) < 0.05)
+    ) {
+      return preset.id;
+    }
+  }
+  return 'custom';
+}
+
+export function getFilteredTracks(params: {
+  tracks: Track[];
+  view: NavView;
+  favoriteIds: string[];
+  playlists: Playlist[];
+  searchQuery: string;
+  selectedGenre: string;
+}): Track[] {
+  const { tracks, view, favoriteIds, playlists, searchQuery, selectedGenre } = params;
+  const favSet = new Set(favoriteIds);
+
+  let scoped: Track[] = tracks;
+  if (view.type === 'favorites') {
+    scoped = tracks.filter((t) => favSet.has(t.id));
+  } else if (view.type === 'playlist') {
+    const playlist = playlists.find((p) => p.id === view.playlistId);
+    if (!playlist) {
+      scoped = [];
+    } else {
+      const trackMap = new Map(tracks.map((t) => [t.id, t]));
+      scoped = playlist.trackIds
+        .map((id) => trackMap.get(id))
+        .filter((t): t is Track => Boolean(t));
+    }
+  }
+
+  if (selectedGenre && selectedGenre !== 'Todos') {
+    scoped = scoped.filter((t) => t.genre === selectedGenre);
+  }
+
+  const q = searchQuery.trim().toLowerCase();
+  if (q) {
+    scoped = scoped.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        t.artist.toLowerCase().includes(q) ||
+        t.album.toLowerCase().includes(q) ||
+        t.genre.toLowerCase().includes(q),
+    );
+  }
+
+  return scoped;
+}
+
+export function resolveNextTrackIndex(params: {
+  queueLength: number;
+  currentIndex: number;
+  direction: 'next' | 'prev';
+  repeatMode: RepeatMode;
+  shuffle: boolean;
+  randomFn?: () => number;
+  autoAdvance?: boolean;
+}): number | null {
+  const {
+    queueLength,
+    currentIndex,
+    direction,
+    repeatMode,
+    shuffle,
+    randomFn = Math.random,
+    autoAdvance = false,
+  } = params;
+
+  if (queueLength <= 0) return null;
+  if (queueLength === 1) {
+    if (autoAdvance && repeatMode === 'off') return null;
+    return 0;
+  }
+
+  if (autoAdvance && repeatMode === 'one') {
+    return currentIndex >= 0 && currentIndex < queueLength ? currentIndex : 0;
+  }
+
+  if (shuffle) {
+    const candidates: number[] = [];
+    for (let i = 0; i < queueLength; i += 1) {
+      if (i !== currentIndex) candidates.push(i);
+    }
+    const picked = Math.floor(randomFn() * candidates.length);
+    return candidates[Math.max(0, Math.min(candidates.length - 1, picked))];
+  }
+
+  const safeIndex = currentIndex < 0 ? 0 : currentIndex;
+
+  if (direction === 'next') {
+    if (safeIndex + 1 < queueLength) return safeIndex + 1;
+    if (repeatMode === 'all' || !autoAdvance) return 0;
+    return null;
+  }
+
+  // direction === 'prev'
+  if (safeIndex - 1 >= 0) return safeIndex - 1;
+  return queueLength - 1;
+}
+
+export function toggleFavoriteId(favoriteIds: string[], trackId: string): string[] {
+  if (favoriteIds.includes(trackId)) {
+    return favoriteIds.filter((id) => id !== trackId);
+  }
+  return [...favoriteIds, trackId];
+}
+
+export function createPlaylistRecord(
+  name: string,
+  description: string,
+  nowMs = Date.now(),
+): Playlist | null {
+  const trimmedName = name.trim();
+  if (!trimmedName) return null;
+  const slug = trimmedName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+  return {
+    id: `pl-${slug || 'lista'}-${nowMs.toString(36)}`,
+    name: trimmedName,
+    description: description.trim() || 'Lista personalizada',
+    trackIds: [],
+    createdAt: nowMs,
+  };
+}
+
+export function addTrackToPlaylist(
+  playlists: Playlist[],
+  playlistId: string,
+  trackId: string,
+): Playlist[] {
+  return playlists.map((pl) => {
+    if (pl.id !== playlistId) return pl;
+    if (pl.trackIds.includes(trackId)) return pl;
+    return { ...pl, trackIds: [...pl.trackIds, trackId] };
+  });
+}
+
+export function removeTrackFromPlaylist(
+  playlists: Playlist[],
+  playlistId: string,
+  trackId: string,
+): Playlist[] {
+  return playlists.map((pl) => {
+    if (pl.id !== playlistId) return pl;
+    return { ...pl, trackIds: pl.trackIds.filter((id) => id !== trackId) };
+  });
+}
+
+export function sanitizePersistedState(
+  raw: unknown,
+  fallback: PersistedLibraryState,
+): PersistedLibraryState {
+  if (!raw || typeof raw !== 'object') return fallback;
+  const obj = raw as Record<string, unknown>;
+
+  const favoriteIds = Array.isArray(obj.favoriteIds)
+    ? obj.favoriteIds.filter((id): id is string => typeof id === 'string')
+    : fallback.favoriteIds;
+
+  const playlists = Array.isArray(obj.playlists)
+    ? obj.playlists.filter(
+        (pl): pl is Playlist =>
+          Boolean(pl) &&
+          typeof pl === 'object' &&
+          typeof (pl as Playlist).id === 'string' &&
+          typeof (pl as Playlist).name === 'string' &&
+          Array.isArray((pl as Playlist).trackIds),
+      )
+    : fallback.playlists;
+
+  const volume =
+    typeof obj.volume === 'number' && Number.isFinite(obj.volume)
+      ? Math.max(0, Math.min(1, obj.volume))
+      : fallback.volume;
+
+  const eqGainsRaw = Array.isArray(obj.eqGains) ? obj.eqGains : fallback.eqGains;
+  const eqGains: [number, number, number, number, number] = [
+    clampEqGain(typeof eqGainsRaw[0] === 'number' ? eqGainsRaw[0] : 0),
+    clampEqGain(typeof eqGainsRaw[1] === 'number' ? eqGainsRaw[1] : 0),
+    clampEqGain(typeof eqGainsRaw[2] === 'number' ? eqGainsRaw[2] : 0),
+    clampEqGain(typeof eqGainsRaw[3] === 'number' ? eqGainsRaw[3] : 0),
+    clampEqGain(typeof eqGainsRaw[4] === 'number' ? eqGainsRaw[4] : 0),
+  ];
+
+  const eqPreset = detectEqPreset(eqGains);
+
+  const savedStreamTracks = Array.isArray(obj.savedStreamTracks)
+    ? obj.savedStreamTracks.filter(
+        (t): t is Track =>
+          Boolean(t) &&
+          typeof t === 'object' &&
+          typeof (t as Track).id === 'string' &&
+          typeof (t as Track).title === 'string' &&
+          typeof (t as Track).artist === 'string' &&
+          (t as Track).sourceType === 'stream' &&
+          (typeof (t as Track).streamUrl === 'string' ||
+            typeof (t as Track).ytVideoId === 'string' ||
+            typeof (t as Track).canonicalId === 'string'),
+      )
+    : [];
+
+  return {
+    favoriteIds,
+    playlists,
+    volume,
+    eqPreset,
+    eqGains,
+    savedStreamTracks,
+  };
+}
+
+export function stripFileExtension(fileName: string): string {
+  return fileName.replace(/\.[^/.]+$/, '').trim() || 'Pista local';
+}
+
+export function getGenresFromTracks(tracks: Track[]): string[] {
+  const set = new Set<string>();
+  for (const t of tracks) {
+    if (t.genre) set.add(t.genre);
+  }
+  return ['Todos', ...Array.from(set)];
+}
+
+export function validateAudioUrl(rawUrl: string): { valid: boolean; normalizedUrl?: string; error?: string } {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { valid: false, error: 'Introduce una dirección URL de audio.' };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { valid: false, error: 'La URL debe empezar por http:// o https://.' };
+    }
+    return { valid: true, normalizedUrl: parsed.toString() };
+  } catch {
+    return { valid: false, error: 'El formato de la URL no es válido.' };
+  }
+}
+
+export function deriveTitleFromUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    const last = segments[segments.length - 1];
+    if (!last) return parsed.hostname;
+    const decoded = decodeURIComponent(last);
+    return stripFileExtension(decoded) || parsed.hostname;
+  } catch {
+    return 'Pista remota';
+  }
+}
+

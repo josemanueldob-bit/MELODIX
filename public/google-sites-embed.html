@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MeloDix – Descarga Oficial APK, Windows y Web</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: #07050d;
+        background-image:
+          radial-gradient(circle at 50% 0%, rgba(147, 51, 234, 0.25), transparent 50%),
+          linear-gradient(to right, rgba(168, 85, 247, 0.05) 1px, transparent 1px),
+          linear-gradient(to bottom, rgba(168, 85, 247, 0.05) 1px, transparent 1px);
+        background-size: auto, 36px 36px, 36px 36px;
+        color: #f5f3ff;
+        font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+        padding: 28px 18px 48px;
+      }
+      .wrap { max-width: 920px; margin: 0 auto; text-align: center; }
+      .brand { display: inline-flex; align-items: center; gap: 10px; font-family: 'Outfit', sans-serif; font-weight: 700; font-size: 1.15rem; margin-bottom: 22px; }
+      .kicker { font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: #c084fc; margin: 0 0 10px; }
+      h1 { font-family: 'Outfit', sans-serif; font-size: clamp(2.4rem, 6vw, 4rem); line-height: 1.05; margin: 0 0 14px; }
+      h1 em { color: #c084fc; font-style: italic; font-weight: 600; }
+      .sub { color: #c7bde4; max-width: 56ch; margin: 0 auto 24px; font-size: 1rem; line-height: 1.55; }
+      .cta {
+        display: inline-flex; align-items: center; gap: 10px; padding: 14px 28px;
+        border-radius: 999px; background: #ffffff; color: #090611; font-weight: 700;
+        font-size: .95rem; text-decoration: none; border: 0; cursor: pointer;
+        box-shadow: 0 14px 36px rgba(147, 51, 234, .35); font-family: inherit;
+      }
+      .cta:hover { background: #f3e8ff; }
+      .meta { font-size: 12px; color: #9e91bf; margin: 12px 0 28px; }
+      .panel {
+        text-align: left; border-radius: 20px; border: 1px solid rgba(255,255,255,.12);
+        background: rgba(14,10,24,.94); padding: 24px; margin-top: 18px;
+      }
+      .banner {
+        border-radius: 14px; background: linear-gradient(90deg,#6b21a8,#7e22ce,#9333ea);
+        padding: 18px 20px; display: flex; flex-wrap: wrap; align-items: center;
+        justify-content: space-between; gap: 14px; margin-bottom: 16px;
+      }
+      .banner h2 { font-family: 'Outfit', sans-serif; font-size: 1.1rem; margin: 0; }
+      .banner p { margin: 3px 0 0; font-size: 12px; color: rgba(255,255,255,.88); }
+      .btn-dark {
+        padding: 9px 18px; border-radius: 999px; background: #090611; color: #fff;
+        font-size: 12px; font-weight: 600; text-decoration: none; white-space: nowrap;
+      }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+      .card {
+        border-radius: 14px; border: 1px solid rgba(255,255,255,.11); background: rgba(255,255,255,.03);
+        padding: 16px; color: inherit; text-decoration: none; text-align: left; cursor: pointer;
+        display: flex; flex-direction: column; gap: 5px; font-family: inherit;
+      }
+      .card:hover { background: rgba(255,255,255,.07); }
+      .tag { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #c084fc; text-transform: uppercase; }
+      .title { font-family: 'Outfit', sans-serif; font-weight: 700; font-size: .95rem; }
+      .desc { font-size: 12px; color: #9e91bf; line-height: 1.45; }
+      #msg { display: none; margin-bottom: 14px; padding: 12px 14px; border-radius: 10px; background: #1b1035; border: 1px solid rgba(168,85,247,.55); font-size: 12px; color: #e9d5ff; line-height: 1.5; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="brand">
+        <svg width="28" height="24" viewBox="0 0 240 200" aria-hidden="true">
+          <defs>
+            <linearGradient id="gm" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#FFFFFF" />
+              <stop offset="40%" stop-color="#C084FC" />
+              <stop offset="100%" stop-color="#6B21A8" />
+            </linearGradient>
+          </defs>
+          <path d="M16 178 L42 22 L120 96 L198 22 L224 178 L190 178 L174 84 L120 138 L66 84 L50 178 Z" fill="url(#gm)" />
+        </svg>
+        <span>MeloDix</span>
+      </div>
+
+      <p class="kicker">Código abierto · Android · Escritorio</p>
+      <h1>MeloDix <em>Studio</em></h1>
+      <p class="sub">
+        Reproductor musical de código abierto con catálogo global, letras sincronizadas ampliadas, ecualizador de 5 bandas y salas en grupo.
+      </p>
+
+      <button type="button" id="apkMainBtn" class="cta">
+        Descargar MeloDix APK
+      </button>
+      <p class="meta">Android 8.0+ · Windows · macOS · Web · GPL-3.0</p>
+
+      <div class="panel">
+        <div id="msg"></div>
+        <div class="banner">
+          <div>
+            <h2>MeloDix Universal APK</h2>
+            <p id="apkInfo">Android 8.0 – 16+ · Comprobando última versión...</p>
+          </div>
+          <a id="apkSideBtn" href="https://github.com/josemanueldob-bit/MeloDix/actions" target="_blank" rel="noopener noreferrer" class="btn-dark">
+            Ir a GitHub Actions
+          </a>
+        </div>
+
+        <div class="grid">
+          <button type="button" id="winBtn" class="card">
+            <span class="tag">Escritorio</span>
+            <span class="title">Windows (.bat)</span>
+            <span class="desc">Descarga directa para abrir MeloDix como app de escritorio.</span>
+          </button>
+
+          <a href="https://ais-pre-gll7u4ka5spu42dsx2uzu2-728295746620.europe-west3.run.app/" target="_blank" rel="noopener noreferrer" class="card">
+            <span class="tag">Web · iOS · macOS</span>
+            <span class="title">Abrir Reproductor Web</span>
+            <span class="desc">Escucha directamente desde el navegador o añade a inicio en Safari.</span>
+          </a>
+
+          <a href="https://github.com/josemanueldob-bit/MeloDix/actions" target="_blank" rel="noopener noreferrer" class="card">
+            <span class="tag">GitHub</span>
+            <span class="title">Compilación APK</span>
+            <span class="desc">Repositorio oficial y compilador automático en GitHub Actions.</span>
+          </a>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        var PLAYER_URL = 'https://ais-pre-gll7u4ka5spu42dsx2uzu2-728295746620.europe-west3.run.app/';
+        var apkUrl = '';
+        var apkInfo = document.getElementById('apkInfo');
+        var apkMainBtn = document.getElementById('apkMainBtn');
+        var apkSideBtn = document.getElementById('apkSideBtn');
+        var msg = document.getElementById('msg');
+
+        function showMsg(text) {
+          msg.style.display = 'block';
+          msg.textContent = text;
+        }
+
+        fetch('https://api.github.com/repos/josemanueldob-bit/MeloDix/releases/latest')
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (rel) {
+            var asset = rel && rel.assets && rel.assets.find(function (a) {
+              return a.name && a.name.toLowerCase().endsWith('.apk');
+            });
+            if (asset && asset.browser_download_url) {
+              apkUrl = asset.browser_download_url;
+              apkSideBtn.href = apkUrl;
+              apkSideBtn.textContent = 'Descargar APK';
+              apkInfo.textContent = 'Android 8.0 – 16+ · ' + (asset.size / (1024 * 1024)).toFixed(1) + ' MB · Listo';
+            } else {
+              apkInfo.textContent = 'Android 8.0 – 16+ · Pendiente de primera compilación en GitHub Actions';
+            }
+          })
+          .catch(function () {
+            apkInfo.textContent = 'Android 8.0 – 16+ · Pendiente de subir y compilar en GitHub';
+          });
+
+        apkMainBtn.addEventListener('click', function () {
+          if (apkUrl) {
+            window.open(apkUrl, '_blank', 'noopener,noreferrer');
+          } else {
+            showMsg('Todavía no hay ningún archivo MeloDix.apk publicado en GitHub Releases (por eso salía 404). Sube estos cambios desde AI Studio a GitHub, asegúrate de que el repositorio MeloDix sea público y ejecuta el workflow "Build Android APK" en Actions.');
+          }
+        });
+
+        document.getElementById('winBtn').addEventListener('click', function () {
+          var bat = '@echo off\r\nset "MELODIX_URL=' + PLAYER_URL + '"\r\nwhere msedge >nul 2>nul && (start "" msedge --app="%MELODIX_URL%" & exit /b)\r\nwhere chrome >nul 2>nul && (start "" chrome --app="%MELODIX_URL%" & exit /b)\r\nstart "" "%MELODIX_URL%"';
+          var blob = new Blob([bat], { type: 'application/x-bat;charset=utf-8' });
+          var u = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = u;
+          a.download = 'MeloDix-Windows.bat';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(function () { URL.revokeObjectURL(u); }, 1000);
+          showMsg('Descargado MeloDix-Windows.bat.');
+        });
+      })();
+    </script>
+  </body>
+</html>

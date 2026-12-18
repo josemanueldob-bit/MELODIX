@@ -1,0 +1,280 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Colaboradores de MeloDix
+ */
+
+import {
+  BarChart2,
+  Compass,
+  Disc3,
+  Heart,
+  Home,
+  ListMusic,
+  Plus,
+  Settings,
+  Sparkles,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+import type { NavView, Playlist } from '../types/music';
+import { getActiveWrappedYear, isWrappedSeasonActive } from '../utils/wrappedStats';
+
+interface SidebarProps {
+  activeView: NavView;
+  onSelectView: (view: NavView) => void;
+  playlists: Playlist[];
+  favoriteCount: number;
+  totalCount: number;
+  togetherPendingCount?: number;
+  isAdmin?: boolean;
+  expandedDesktop: boolean;
+  onOpenNewPlaylist: () => void;
+  onDeletePlaylist: (playlistId: string) => void;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+}
+
+export function Sidebar({
+  activeView,
+  onSelectView,
+  playlists,
+  favoriteCount,
+  totalCount,
+  togetherPendingCount = 0,
+  isAdmin = false,
+  expandedDesktop,
+  onOpenNewPlaylist,
+  onDeletePlaylist,
+  mobileOpen,
+  onCloseMobile,
+}: SidebarProps) {
+  const handleSelect = (view: NavView) => {
+    onSelectView(view);
+    onCloseMobile();
+  };
+
+  const wrappedActive = isWrappedSeasonActive(new Date(), isAdmin);
+  const wrappedYear = getActiveWrappedYear();
+
+  const navItems: Array<{
+    key: NavView['type'];
+    label: string;
+    icon: typeof Home;
+    badge?: string | number;
+    view: NavView;
+  }> = [
+    { key: 'home', label: 'Inicio', icon: Home, view: { type: 'home' } },
+    { key: 'stats', label: 'Estadísticas', icon: BarChart2, view: { type: 'stats' } },
+    ...(wrappedActive
+      ? [
+          {
+            key: 'wrapped' as const,
+            label: `Wrapped ${wrappedYear}`,
+            icon: Sparkles,
+            view: { type: 'wrapped' as const },
+          },
+        ]
+      : []),
+    { key: 'explore', label: 'Explorar', icon: Compass, view: { type: 'explore' } },
+    {
+      key: 'together',
+      label: 'MeloDix Together',
+      icon: Users,
+      ...(togetherPendingCount > 0 ? { badge: togetherPendingCount } : {}),
+      view: { type: 'together' },
+    },
+    { key: 'library', label: 'Biblioteca', icon: Disc3, badge: totalCount, view: { type: 'library' } },
+    { key: 'favorites', label: 'Favoritos', icon: Heart, badge: favoriteCount, view: { type: 'favorites' } },
+  ];
+
+  const isSettingsActive = activeView.type === 'settings';
+
+  return (
+    <>
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/70 lg:hidden"
+          onClick={onCloseMobile}
+          aria-hidden="true"
+        />
+      )}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 shrink-0 bg-[#0A0713] border-r border-[#241A3D] flex flex-col justify-between transition-all duration-200 lg:static lg:translate-x-0 ${
+          mobileOpen ? 'translate-x-0 w-64' : '-translate-x-full'
+        } ${expandedDesktop ? 'lg:w-60' : 'lg:w-[68px]'}`}
+        aria-label="Navegación principal"
+      >
+        <div className={`p-3 flex flex-col gap-4 overflow-y-auto ${expandedDesktop ? 'lg:p-4' : ''}`}>
+          {/* Mobile Header inside drawer */}
+          <div className="flex items-center justify-between px-1 lg:hidden">
+            <button
+              type="button"
+              onClick={() => handleSelect({ type: 'about' })}
+              aria-label="Sobre nosotros — Información de MeloDix"
+              className="flex items-center gap-2.5 rounded-lg py-1 pr-2 hover:bg-[#19112E] transition-colors"
+            >
+              <img
+                src="/assets/aistudio/Imagen_de_ChatGPT_18_dic_2026__09_29_52_e61e2569.png"
+                alt="Logo de MeloDix"
+                className="h-8 w-8 rounded-lg object-cover shrink-0 border border-[#3B2F63]"
+              />
+              <span className="font-display text-base font-bold tracking-tight text-[#F5F3FF]">
+                MeloDix
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              aria-label="Cerrar menú lateral"
+              className="p-1.5 rounded-md text-[#A79EC4] hover:text-[#F5F3FF] hover:bg-[#1D1433]"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          <nav className="flex flex-col gap-1.5" aria-label="Biblioteca musical">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeView.type === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  title={item.label}
+                  aria-label={item.label}
+                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => handleSelect(item.view)}
+                  className={`flex items-center rounded-xl transition-colors whitespace-nowrap ${
+                    expandedDesktop || mobileOpen
+                      ? 'w-full justify-between px-3 py-2.5 text-sm font-medium'
+                      : 'lg:h-11 lg:w-11 lg:mx-auto lg:justify-center'
+                  } ${
+                    isActive
+                      ? 'bg-[#21153D] text-[#F5F3FF] border border-[#432D75]'
+                      : 'text-[#9687BC] hover:text-[#F5F3FF] hover:bg-[#160F28] border border-transparent'
+                  }`}
+                >
+                  <span className="flex items-center gap-3">
+                    <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                    <span className={expandedDesktop ? 'inline' : 'lg:hidden'}>{item.label}</span>
+                  </span>
+                  {item.badge !== undefined && (
+                    <span
+                      className={`font-mono text-xs tabular-nums text-[#8B7FA8] ${
+                        expandedDesktop ? 'inline' : 'hidden'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Playlists list */}
+          <div className="pt-3 border-t border-[#241A3D] flex flex-col gap-1.5">
+            <div
+              className={`flex items-center px-1 ${
+                expandedDesktop || mobileOpen ? 'justify-between' : 'lg:justify-center'
+              }`}
+            >
+              <h2
+                className={`text-xs font-semibold text-[#9687BC] ${
+                  expandedDesktop ? 'block' : 'hidden lg:hidden'
+                } ${mobileOpen ? '!block' : ''}`}
+              >
+                Listas
+              </h2>
+              <button
+                type="button"
+                onClick={onOpenNewPlaylist}
+                title="Crear nueva lista de reproducción"
+                aria-label="Crear nueva lista de reproducción"
+                className="p-2 rounded-lg text-[#9687BC] hover:text-[#C084FC] hover:bg-[#1A1130] transition-colors"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              {playlists.map((pl) => {
+                const isActive =
+                  activeView.type === 'playlist' && activeView.playlistId === pl.id;
+                return (
+                  <div key={pl.id} className="group flex items-center gap-1">
+                    <button
+                      type="button"
+                      title={pl.name}
+                      aria-label={pl.name}
+                      onClick={() => handleSelect({ type: 'playlist', playlistId: pl.id })}
+                      className={`flex-1 min-w-0 flex items-center rounded-lg text-sm transition-colors ${
+                        expandedDesktop || mobileOpen
+                          ? 'justify-between px-3 py-2'
+                          : 'lg:h-10 lg:w-10 lg:mx-auto lg:justify-center'
+                      } ${
+                        isActive
+                          ? 'bg-[#21153D] text-[#F5F3FF] font-medium border border-[#432D75]'
+                          : 'text-[#9687BC] hover:text-[#F5F3FF] hover:bg-[#160F28] border border-transparent'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <ListMusic className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span className={`truncate ${expandedDesktop ? 'inline' : 'lg:hidden'}`}>
+                          {pl.name}
+                        </span>
+                      </span>
+                      <span
+                        className={`font-mono text-xs tabular-nums text-[#8B7FA8] ml-2 shrink-0 ${
+                          expandedDesktop ? 'inline' : 'hidden'
+                        }`}
+                      >
+                        {pl.trackIds.length}
+                      </span>
+                    </button>
+                    {(expandedDesktop || mobileOpen) && (
+                      <button
+                        type="button"
+                        onClick={() => onDeletePlaylist(pl.id)}
+                        aria-label={`Eliminar lista "${pl.name}"`}
+                        className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1.5 rounded-md text-[#8B7FA8] hover:text-[#F87171] transition-opacity shrink-0"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom Settings Gear button matching reference layout */}
+        <div className="p-3 border-t border-[#241A3D]">
+          <button
+            type="button"
+            onClick={() => handleSelect({ type: 'settings' })}
+            title="Ajustes y licencias"
+            aria-label="Ajustes"
+            aria-current={isSettingsActive ? 'page' : undefined}
+            className={`w-full flex items-center rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
+              expandedDesktop || mobileOpen
+                ? 'justify-between px-3 py-2.5'
+                : 'lg:h-10 lg:w-10 lg:mx-auto lg:justify-center'
+            } ${
+              isSettingsActive
+                ? 'bg-[#21153D] text-[#F5F3FF] border border-[#432D75]'
+                : 'text-[#B6A9D6] hover:text-[#F5F3FF] hover:bg-[#160F28] border border-transparent'
+            }`}
+          >
+            <span className="flex items-center gap-2.5">
+              <Settings className="h-[18px] w-[18px] text-[#C084FC] shrink-0" aria-hidden="true" />
+              <span className={expandedDesktop ? 'inline' : 'lg:hidden'}>Ajustes</span>
+            </span>
+          </button>
+        </div>
+      </aside>
+    </>
+  );
+}

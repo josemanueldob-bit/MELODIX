@@ -1,0 +1,1214 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Colaboradores de MeloDix
+ */
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from 'react';
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  ArrowLeft,
+  BarChart2,
+  Check,
+  ChevronDown,
+  Compass,
+  Heart,
+  ListPlus,
+  Maximize2,
+  MicVocal,
+  Minimize2,
+  MoreHorizontal,
+  MoreVertical,
+  Music,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Repeat,
+  Repeat1,
+  Search,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  SlidersHorizontal,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import type {
+  AppPreferences,
+  ListeningEvent,
+  LyricsAlign,
+  LyricsFontSize,
+  LyricsPayload,
+  RepeatMode,
+  Track,
+} from '../types/music';
+import { extractDominantColor, type AdaptiveRgb } from '../utils/coverColor';
+import { formatHumanTimeSpan } from '../utils/listeningStats';
+import { getActiveLyricIndex, parseLrc } from '../utils/lyrics';
+import { formatDuration } from '../utils/playerLogic';
+import { StatsView } from './StatsView';
+
+const FALLBACK_ART = '/assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png';
+const DEFAULT_RGB: AdaptiveRgb = { r: 78, g: 28, b: 146 };
+
+interface LyricsViewProps {
+  track: Track | null;
+  currentTimeSec: number;
+  isPlaying: boolean;
+  isFavorite: boolean;
+  isInPlaylist?: boolean;
+  shuffle: boolean;
+  repeatMode: RepeatMode;
+  listeningEvents: ListeningEvent[];
+  isSignedIn: boolean;
+  preferences: AppPreferences;
+  onUpdatePreferences: (patch: Partial<AppPreferences>) => void;
+  onOpenAuth: () => void;
+  onTogglePlay: () => void;
+  onPrev: () => void;
+  onNext: () => void;
+  onToggleShuffle: () => void;
+  onCycleRepeat: () => void;
+  onToggleFavorite: () => void;
+  onOpenAddToPlaylist: () => void;
+  onSeek: (seconds: number) => void;
+  onOpenArtist: (artistName: string, artistId?: string) => void;
+  onSearchPlayTrack: (query: string) => void;
+  onGoToExplore: () => void;
+  onMinimize?: () => void;
+  onOpenEqualizer?: () => void;
+}
+
+export function LyricsView({
+  track,
+  currentTimeSec,
+  isPlaying,
+  isFavorite,
+  isInPlaylist = false,
+  shuffle,
+  repeatMode,
+  listeningEvents,
+  isSignedIn,
+  preferences,
+  onUpdatePreferences,
+  onOpenAuth,
+  onTogglePlay,
+  onPrev,
+  onNext,
+  onToggleShuffle,
+  onCycleRepeat,
+  onToggleFavorite,
+  onOpenAddToPlaylist,
+  onSeek,
+  onOpenArtist,
+  onSearchPlayTrack,
+  onGoToExplore,
+  onMinimize,
+  onOpenEqualizer,
+}: LyricsViewProps) {
+  const [stageTab, setStageTab] = useState<'lyrics' | 'stats'>('lyrics');
+  const [payload, setPayload] = useState<LyricsPayload | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [showManualSearch, setShowManualSearch] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [mobileLyricsActive, setMobileLyricsActive] = useState(false);
+  const [manualTrack, setManualTrack] = useState('');
+  const [manualArtist, setManualArtist] = useState('');
+  const [adaptiveRgb, setAdaptiveRgb] = useState<AdaptiveRgb>(DEFAULT_RGB);
+
+  const stageRef = useRef<HTMLElement | null>(null);
+  const desktopActiveLineRef = useRef<HTMLButtonElement | null>(null);
+  const mobileActiveLineRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const totalListenedSec = useMemo(
+    () => listeningEvents.reduce((acc, ev) => acc + (ev.listenedSec || 0), 0),
+    [listeningEvents],
+  );
+
+  const fetchLyrics = useCallback(async (trackTitle: string, artistName: string, albumName?: string) => {
+    if (!trackTitle.trim()) return;
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ track: trackTitle.trim() });
+      if (artistName.trim()) params.set('artist', artistName.trim());
+      if (albumName) params.set('album', albumName);
+
+      const res = await fetch(`/api/music/lyrics?${params.toString()}`);
+      const data = (await res.json()) as LyricsPayload;
+      setPayload(data);
+    } catch {
+      setPayload({
+        found: false,
+        instrumental: false,
+        syncedLyrics: null,
+        plainLyrics: null,
+        error: 'No se pudo consultar LRCLIB en este momento.',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!track) {
+      setPayload(null);
+      setAdaptiveRgb(DEFAULT_RGB);
+      return;
+    }
+    setManualTrack(track.title);
+    setManualArtist(track.artist);
+    setShowManualSearch(false);
+    setMenuOpen(false);
+    void fetchLyrics(track.title, track.artist, track.album);
+  }, [track, fetchLyrics]);
+
+  useEffect(() => {
+    if (!track || !preferences.lyricsAdaptiveColor) {
+      setAdaptiveRgb(DEFAULT_RGB);
+      return;
+    }
+    let cancelled = false;
+    void extractDominantColor(track.coverUrl || FALLBACK_ART).then((rgb) => {
+      if (!cancelled) setAdaptiveRgb(rgb);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [track, preferences.lyricsAdaptiveColor]);
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [menuOpen]);
+
+  const toggleFullscreen = async () => {
+    const el = stageRef.current;
+    if (!el) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (el.requestFullscreen) {
+        await el.requestFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen denial in restricted iframes
+    }
+  };
+
+  const syncedLines = useMemo(() => parseLrc(payload?.syncedLyrics), [payload?.syncedLyrics]);
+  const activeIndex = useMemo(
+    () => getActiveLyricIndex(syncedLines, currentTimeSec),
+    [syncedLines, currentTimeSec],
+  );
+
+  useEffect(() => {
+    if (activeIndex < 0) return;
+    const behavior = preferences.reducedMotion ? 'auto' : 'smooth';
+    if (window.innerWidth >= 1024 && desktopActiveLineRef.current) {
+      desktopActiveLineRef.current.scrollIntoView({ block: 'center', behavior });
+    } else if (mobileLyricsActive && mobileActiveLineRef.current) {
+      mobileActiveLineRef.current.scrollIntoView({ block: 'center', behavior });
+    }
+  }, [activeIndex, preferences.reducedMotion, mobileLyricsActive]);
+
+  const handleManualSearch = (e: FormEvent) => {
+    e.preventDefault();
+    if (!manualTrack.trim()) return;
+    void fetchLyrics(manualTrack, manualArtist);
+    setShowManualSearch(false);
+  };
+
+  if (stageTab === 'stats') {
+    return (
+      <div className="flex flex-col gap-5 px-3 py-4 sm:px-4 sm:py-5 lg:p-0">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div
+            className="inline-flex items-center gap-1 rounded-full border border-[#322359] bg-[#130C21]/90 p-1 max-w-full overflow-x-auto no-scrollbar"
+            role="tablist"
+            aria-label="Modo de vista en Letras"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={false}
+              onClick={() => setStageTab('lyrics')}
+              className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold text-[#B6A9D6] hover:text-white transition-colors"
+            >
+              <MicVocal className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Reproductor y letra</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={true}
+              onClick={() => setStageTab('stats')}
+              className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold bg-[#9333EA] text-white transition-colors"
+            >
+              <BarChart2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Tiempo de escucha</span>
+              {totalListenedSec > 0 && (
+                <span className="font-mono text-[11px] opacity-85 tabular-nums">
+                  · {formatHumanTimeSpan(totalListenedSec)}
+                </span>
+              )}
+            </button>
+          </div>
+          {onMinimize && (
+            <button
+              type="button"
+              onClick={onMinimize}
+              className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#322359] bg-[#130C21] text-xs font-medium text-[#E9D5FF]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Volver</span>
+            </button>
+          )}
+        </div>
+        <StatsView
+          events={listeningEvents}
+          isSignedIn={isSignedIn}
+          onOpenAuth={onOpenAuth}
+          onOpenArtist={(name) => onOpenArtist(name)}
+          onPlayTrackFromTitle={onSearchPlayTrack}
+        />
+      </div>
+    );
+  }
+
+  if (!track) {
+    return (
+      <div className="rounded-2xl border border-[#2C204A] bg-[#140E24] px-6 py-20 text-center flex flex-col items-center gap-3.5">
+        <span className="h-14 w-14 rounded-2xl bg-[#20143B] border border-[#3B2A66] flex items-center justify-center text-[#C084FC]">
+          <MicVocal className="h-7 w-7" aria-hidden="true" />
+        </span>
+        <h2 className="font-display text-2xl font-bold text-[#F5F3FF]">
+          Selecciona una canción para ver portada y letra
+        </h2>
+        <p className="max-w-md text-sm text-[#A79EC4]">
+          Pulsa cualquier tema en Inicio o Explorar para disfrutar de su carátula inmersiva y letra sincronizada.
+        </p>
+        <button
+          type="button"
+          onClick={onGoToExplore}
+          className="mt-2 inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#9333EA] hover:bg-[#A855F7] text-white text-sm font-semibold transition-colors"
+        >
+          <Compass className="h-4 w-4" aria-hidden="true" />
+          <span>Ir a Explorar</span>
+        </button>
+      </div>
+    );
+  }
+
+  const artSrc = track.coverUrl || FALLBACK_ART;
+  const { r, g, b } = adaptiveRgb;
+  const darkerR = Math.max(10, Math.round(r * 0.42));
+  const darkerG = Math.max(8, Math.round(g * 0.42));
+  const darkerB = Math.max(14, Math.round(b * 0.42));
+  const midR = Math.round((r + darkerR) / 2);
+  const midG = Math.round((g + darkerG) / 2);
+  const midB = Math.round((b + darkerB) / 2);
+
+  const duration = track.durationSec || 0;
+  const clampedTime = Math.min(currentTimeSec, duration || 1);
+  const seekPercent = duration > 0 ? Math.min(100, Math.max(0, (clampedTime / duration) * 100)) : 0;
+
+  const mobileContextLabel =
+    track.album && track.album !== track.title ? track.album : track.artist;
+
+  const teaserLyric =
+    syncedLines.length > 0
+      ? (activeIndex >= 0 ? syncedLines[activeIndex]?.text : syncedLines[0]?.text) || 'Ver letra'
+      : loading
+        ? 'Buscando letra...'
+        : payload?.plainLyrics
+          ? payload.plainLyrics.split('\n').find((l) => l.trim()) || 'Ver letra'
+          : payload?.instrumental
+            ? 'Pista instrumental'
+            : 'Toca para buscar letra';
+
+  const alignClass =
+    preferences.lyricsAlign === 'right'
+      ? 'text-right items-end'
+      : preferences.lyricsAlign === 'center'
+        ? 'text-center items-center'
+        : 'text-left items-start';
+
+  const sizeClasses: Record<
+    LyricsFontSize,
+    {
+      active: string;
+      idle: string;
+      plain: string;
+      mobileActive: string;
+      mobileIdle: string;
+      mobilePlain: string;
+    }
+  > = {
+    normal: {
+      active: 'text-2xl sm:text-3xl lg:text-[34px]',
+      idle: 'text-xl sm:text-2xl lg:text-[27px]',
+      plain: 'text-xl sm:text-2xl lg:text-[26px]',
+      mobileActive: 'text-[21px] leading-[1.4]',
+      mobileIdle: 'text-[19px] leading-[1.45]',
+      mobilePlain: 'text-[18px] leading-[1.6]',
+    },
+    large: {
+      active: 'text-3xl sm:text-4xl lg:text-[42px]',
+      idle: 'text-2xl sm:text-3xl lg:text-[33px]',
+      plain: 'text-2xl sm:text-3xl lg:text-[31px]',
+      mobileActive: 'text-[25px] leading-[1.36]',
+      mobileIdle: 'text-[22px] leading-[1.42]',
+      mobilePlain: 'text-[21px] leading-[1.58]',
+    },
+    cinema: {
+      active: 'text-4xl sm:text-5xl lg:text-[52px]',
+      idle: 'text-3xl sm:text-4xl lg:text-[40px]',
+      plain: 'text-3xl sm:text-4xl lg:text-[36px]',
+      mobileActive: 'text-[29px] leading-[1.32]',
+      mobileIdle: 'text-[26px] leading-[1.38]',
+      mobilePlain: 'text-[24px] leading-[1.55]',
+    },
+  };
+
+  const activeSizeClass = sizeClasses[preferences.lyricsFontSize].active;
+  const idleSizeClass = sizeClasses[preferences.lyricsFontSize].idle;
+  const plainSizeClass = sizeClasses[preferences.lyricsFontSize].plain;
+  const mobileActiveSizeClass = sizeClasses[preferences.lyricsFontSize].mobileActive;
+  const mobileIdleSizeClass = sizeClasses[preferences.lyricsFontSize].mobileIdle;
+  const mobilePlainSizeClass = sizeClasses[preferences.lyricsFontSize].mobilePlain;
+
+  return (
+    <section
+      ref={stageRef}
+      aria-label={`Reproductor y letra de ${track.title}`}
+      className={`relative overflow-hidden select-none bg-[#120726] ${
+        isFullscreen
+          ? 'h-screen w-screen rounded-none'
+          : 'h-[100dvh] w-full lg:-mx-7 lg:-my-6 lg:w-auto lg:h-[calc(100vh-116px)]'
+      } flex flex-col lg:flex-row transition-colors duration-700`}
+    >
+      {/* Mobile background: adaptive cover color at top fading into MeloDix purple at bottom controls */}
+      <div
+        aria-hidden="true"
+        className="lg:hidden absolute inset-0 pointer-events-none transition-colors duration-700"
+        style={{
+          background: `linear-gradient(178deg, rgb(${r}, ${g}, ${b}) 0%, rgb(${midR}, ${midG}, ${midB}) 36%, rgb(46, 17, 92) 64%, rgb(24, 9, 48) 84%, rgb(13, 6, 26) 100%)`,
+        }}
+      />
+
+      {/* Desktop background: cohesive MeloDix deep purple without muddy cover tint over lyrics */}
+      <div
+        aria-hidden="true"
+        className="hidden lg:block absolute inset-0 pointer-events-none transition-colors duration-700"
+        style={{
+          background: `radial-gradient(circle at 18% 50%, rgba(${r}, ${g}, ${b}, 0.18) 0%, rgba(42, 16, 84, 0.96) 40%, rgb(24, 9, 50) 74%, rgb(14, 6, 30) 100%)`,
+        }}
+      />
+
+      {/* ===================== MOBILE SPOTIFY-STYLE NOW PLAYING ===================== */}
+      <div className="lg:hidden relative z-10 flex-1 min-h-0 flex flex-col justify-between px-5 pt-2.5 pb-3.5 gap-2 max-w-md w-full mx-auto">
+        {/* Top Bar: Collapse (v) · Reproduciendo · Options (⋮) */}
+        <div className="flex items-center justify-between gap-3 h-10 shrink-0">
+          <button
+            type="button"
+            onClick={() => (onMinimize ? onMinimize() : onGoToExplore())}
+            aria-label="Minimizar reproductor móvil"
+            className="h-9 w-9 -ml-1.5 rounded-full text-white/90 hover:bg-white/10 flex items-center justify-center transition-colors shrink-0"
+          >
+            <ChevronDown className="h-6 w-6" />
+          </button>
+
+          <div className="min-w-0 flex-1 text-center">
+            <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-white/75 truncate">
+              Reproduciendo en MeloDix
+            </p>
+            <p className="text-xs font-bold text-white truncate">{mobileContextLabel}</p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setMenuOpen((prev) => !prev)}
+            aria-label="Opciones de reproducción y letra"
+            aria-expanded={menuOpen}
+            className="h-9 w-9 -mr-1.5 rounded-full text-white/90 hover:bg-white/10 flex items-center justify-center transition-colors shrink-0"
+          >
+            <MoreVertical className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Middle Stage: Artwork + Live Lyric Line OR Compact "Letra chica" inside the same slot */}
+        {!mobileLyricsActive ? (
+          <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 py-1">
+            <div className="w-[min(80vw,36dvh)] max-w-[320px] aspect-square rounded-xl overflow-hidden shadow-[0_22px_56px_rgba(0,0,0,0.58)] bg-[#120B21] shrink-0">
+              <img
+                src={artSrc}
+                alt={`Portada de ${track.album || track.title}`}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
+                    e.currentTarget.src = FALLBACK_ART;
+                  }
+                }}
+                className={`h-full w-full object-cover transition-transform duration-1000 ${
+                  isPlaying && !preferences.reducedMotion ? 'scale-[1.02]' : 'scale-100'
+                }`}
+              />
+            </div>
+
+            {/* Live Single Lyric Line right beneath the cover (exact Spotify placement) */}
+            <button
+              type="button"
+              onClick={() => setMobileLyricsActive(true)}
+              aria-label="Abrir letra de la canción"
+              className="w-full max-w-[340px] flex items-center justify-between gap-3 py-0.5 text-left group"
+            >
+              <span className="text-[16px] font-semibold text-white/95 group-hover:text-white truncate">
+                {teaserLyric}
+              </span>
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/12 group-hover:bg-white/20 text-[11px] font-semibold text-white/90 shrink-0 transition-colors">
+                <MicVocal className="h-3 w-3" aria-hidden="true" />
+                <span>Letra</span>
+              </span>
+            </button>
+          </div>
+        ) : (
+          /* Compact "Letra chica" Card directly inside the mobile Now Playing stage */
+          <div className="flex-1 min-h-[210px] w-full max-w-[360px] mx-auto rounded-2xl border border-white/15 bg-black/28 backdrop-blur-md flex flex-col overflow-hidden shadow-[0_18px_46px_rgba(0,0,0,0.42)]">
+            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-white/12 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <img
+                  src={artSrc}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  className="h-7 w-7 rounded object-cover shrink-0 border border-white/15"
+                />
+                <span className="text-xs font-bold text-white truncate">
+                  Letra {syncedLines.length > 0 ? 'sincronizada' : ''}
+                </span>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center rounded-full bg-white/10 p-0.5 mr-0.5" role="group" aria-label="Tamaño de letra">
+                  {(
+                    [
+                      { id: 'normal', label: 'A' },
+                      { id: 'large', label: 'A+' },
+                      { id: 'cinema', label: 'A++' },
+                    ] as Array<{ id: LyricsFontSize; label: string }>
+                  ).map((sz) => (
+                    <button
+                      key={`mob-sz-${sz.id}`}
+                      type="button"
+                      onClick={() => onUpdatePreferences({ lyricsFontSize: sz.id })}
+                      aria-pressed={preferences.lyricsFontSize === sz.id}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition-colors ${
+                        preferences.lyricsFontSize === sz.id
+                          ? 'bg-white text-[#120B21]'
+                          : 'text-white/80 hover:text-white'
+                      }`}
+                    >
+                      {sz.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowManualSearch((prev) => !prev)}
+                  aria-label="Buscar otra letra en LRCLIB"
+                  className="h-7 w-7 rounded-full bg-white/10 hover:bg-white/20 text-white/85 flex items-center justify-center transition-colors"
+                >
+                  <Search className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileLyricsActive(false)}
+                  className="px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-semibold text-white transition-colors"
+                >
+                  Portada
+                </button>
+              </div>
+            </div>
+
+            {showManualSearch && (
+              <form
+                onSubmit={handleManualSearch}
+                className="p-2.5 border-b border-white/10 bg-black/30 flex flex-col gap-2 shrink-0"
+              >
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="text"
+                    value={manualTrack}
+                    onChange={(e) => setManualTrack(e.target.value)}
+                    placeholder="Título"
+                    aria-label="Título para buscar letra"
+                    className="rounded-lg border border-white/15 bg-black/40 px-2.5 py-1 text-xs text-white placeholder:text-white/45 focus:border-white/50 focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={manualArtist}
+                    onChange={(e) => setManualArtist(e.target.value)}
+                    placeholder="Artista"
+                    aria-label="Artista para buscar letra"
+                    className="rounded-lg border border-white/15 bg-black/40 px-2.5 py-1 text-xs text-white placeholder:text-white/45 focus:border-white/50 focus:outline-none"
+                  />
+                </div>
+                <div className="flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowManualSearch(false)}
+                    className="px-2.5 py-1 rounded-md text-[11px] text-white/70 hover:text-white"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-3 py-1 rounded-md bg-white/20 hover:bg-white/30 text-[11px] font-semibold text-white"
+                  >
+                    Buscar
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="flex-1 min-h-0 overflow-y-auto melodix-scroll lyrics-mask px-4 py-4">
+              {loading ? (
+                <div className="flex flex-col gap-3 py-4 animate-pulse">
+                  {Array.from({ length: 6 }).map((_, i) => (
+                    <div
+                      key={i}
+                      className="h-4 rounded bg-white/15"
+                      style={{ width: `${52 + ((i * 17) % 38)}%` }}
+                    />
+                  ))}
+                </div>
+              ) : syncedLines.length > 0 ? (
+                <div className="flex flex-col gap-3.5 text-left" role="list" aria-label="Letra sincronizada">
+                  {syncedLines.map((line, index) => {
+                    const isActive = index === activeIndex;
+                    const isPast = activeIndex >= 0 && index < activeIndex;
+                    return (
+                      <button
+                        key={`m-${line.timeSec}-${index}`}
+                        ref={isActive ? mobileActiveLineRef : undefined}
+                        type="button"
+                        onClick={() => onSeek(line.timeSec)}
+                        className={`text-left transition-all duration-200 ${
+                          isActive
+                            ? `${mobileActiveSizeClass} text-white font-bold scale-[1.01] origin-left`
+                            : isPast
+                              ? `${mobileIdleSizeClass} text-white/40 font-medium`
+                              : `${mobileIdleSizeClass} text-white/70 font-medium hover:text-white/95`
+                        }`}
+                      >
+                        {line.text}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : payload?.plainLyrics ? (
+                <p className={`whitespace-pre-line ${mobilePlainSizeClass} font-medium text-white/90`}>
+                  {payload.plainLyrics}
+                </p>
+              ) : (
+                <div className="h-full flex flex-col items-center justify-center text-center py-6 gap-2.5">
+                  <MicVocal className="h-6 w-6 text-white/65" aria-hidden="true" />
+                  <p className="text-xs font-semibold text-white">
+                    {payload?.instrumental
+                      ? 'Pista instrumental sin letra'
+                      : 'No encontramos letra automática'}
+                  </p>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => fetchLyrics(track.title, track.artist, track.album)}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white/15 text-[11px] font-medium text-white"
+                    >
+                      <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                      <span>Reintentar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowManualSearch(true)}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white/25 text-[11px] font-semibold text-white"
+                    >
+                      <Search className="h-3 w-3" aria-hidden="true" />
+                      <span>Buscar</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Bottom Player Block: Title/Artist + Add to Playlist (+) + Seek Bar + 5 Controls + Utilities */}
+        <div className="w-full max-w-[340px] mx-auto flex flex-col gap-2.5 shrink-0">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <h2 className="font-display text-xl sm:text-[22px] font-bold tracking-tight text-white truncate leading-tight">
+                {track.title}
+              </h2>
+              <button
+                type="button"
+                onClick={() => onOpenArtist(track.artist, track.artistBrowseId)}
+                className="text-sm font-medium text-white/75 hover:text-white hover:underline truncate max-w-full block text-left"
+              >
+                {track.artist}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenAddToPlaylist}
+              aria-label={isInPlaylist ? 'Añadir a otra playlist' : 'Añadir a una playlist'}
+              title="Añadir a una playlist"
+              className={`h-8 w-8 rounded-full flex items-center justify-center transition-all shrink-0 ${
+                isInPlaylist
+                  ? 'bg-[#A855F7] text-white shadow-md shadow-[#9333EA]/40'
+                  : 'border-2 border-white/75 text-white hover:border-white hover:bg-white/10'
+              }`}
+            >
+              {isInPlaylist ? (
+                <Check className="h-4 w-4 stroke-[3]" />
+              ) : (
+                <Plus className="h-4 w-4 stroke-[2.5]" />
+              )}
+            </button>
+          </div>
+
+          {/* Seek Bar */}
+          <div className="flex flex-col gap-1">
+            <input
+              type="range"
+              min={0}
+              max={duration || 1}
+              step={1}
+              value={clampedTime}
+              onChange={(e) => onSeek(Number(e.target.value))}
+              aria-label="Posición de reproducción"
+              style={{ '--slider-progress': `${seekPercent}%` } as CSSProperties}
+              className="spotify-slider w-full"
+            />
+            <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-white/75">
+              <span>{formatDuration(currentTimeSec)}</span>
+              <span>{formatDuration(duration)}</span>
+            </div>
+          </div>
+
+          {/* 5-Button Transport Controls (Play in center + Shuffle/Prev/Next/Repeat) */}
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onToggleShuffle}
+              aria-label={shuffle ? 'Desactivar aleatorio' : 'Activar aleatorio'}
+              aria-pressed={shuffle}
+              className={`relative p-2 transition-colors ${
+                shuffle ? 'text-[#C084FC]' : 'text-white/75 hover:text-white'
+              }`}
+            >
+              <Shuffle className="h-5 w-5" />
+              {shuffle && (
+                <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full bg-[#C084FC]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onPrev}
+              aria-label="Canción anterior"
+              className="p-2 text-white hover:scale-105 active:scale-95 transition-transform"
+            >
+              <SkipBack className="h-7 w-7 fill-current" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onTogglePlay}
+              aria-label={isPlaying ? 'Pausar' : 'Reproducir'}
+              className="h-14 w-14 rounded-full bg-white text-[#120B21] hover:scale-105 active:scale-95 shadow-xl shadow-black/40 flex items-center justify-center transition-transform"
+            >
+              {isPlaying ? (
+                <Pause className="h-6 w-6 fill-current" />
+              ) : (
+                <Play className="h-6 w-6 fill-current ml-0.5" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onNext}
+              aria-label="Siguiente canción"
+              className="p-2 text-white hover:scale-105 active:scale-95 transition-transform"
+            >
+              <SkipForward className="h-7 w-7 fill-current" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onCycleRepeat}
+              aria-label={`Repetición: ${repeatMode}`}
+              className={`relative p-2 transition-colors ${
+                repeatMode !== 'off' ? 'text-[#C084FC]' : 'text-white/75 hover:text-white'
+              }`}
+            >
+              {repeatMode === 'one' ? <Repeat1 className="h-5 w-5" /> : <Repeat className="h-5 w-5" />}
+              {repeatMode !== 'off' && (
+                <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full bg-[#C084FC]" />
+              )}
+            </button>
+          </div>
+
+          {/* Clean Utility Bottom Row */}
+          <div className="flex items-center justify-between text-white/75">
+            <button
+              type="button"
+              onClick={() => onOpenEqualizer?.()}
+              aria-label="Abrir ecualizador"
+              className="inline-flex items-center gap-1.5 py-1 px-1.5 rounded-lg hover:text-white hover:bg-white/10 transition-colors"
+            >
+              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              <span className="text-[11px] font-medium">Ecualizador</span>
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onToggleFavorite}
+                aria-label={isFavorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}
+                aria-pressed={isFavorite}
+                className={`p-1.5 rounded-lg transition-colors ${
+                  isFavorite ? 'text-[#C084FC] bg-white/10' : 'hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <Heart className={`h-4 w-4 ${isFavorite ? 'fill-current' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileLyricsActive((prev) => !prev)}
+                aria-label={mobileLyricsActive ? 'Ver portada' : 'Ver letra chica'}
+                aria-pressed={mobileLyricsActive}
+                className={`p-1.5 rounded-lg transition-colors ${
+                  mobileLyricsActive ? 'text-[#C084FC] bg-white/10' : 'hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <MicVocal className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setStageTab('stats')}
+                aria-label="Ver tiempo de escucha"
+                className="p-1.5 rounded-lg hover:text-white hover:bg-white/10 transition-colors"
+              >
+                <BarChart2 className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ===================== DESKTOP LEFT ARTWORK ===================== */}
+      <div className="hidden lg:block relative h-full w-[48%] shrink-0 overflow-hidden group">
+        <img
+          src={artSrc}
+          alt={`Portada de ${track.album || track.title}`}
+          referrerPolicy="no-referrer"
+          onError={(e) => {
+            if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
+              e.currentTarget.src = FALLBACK_ART;
+            }
+          }}
+          style={{
+            maskImage: 'linear-gradient(to right, black 50%, rgba(0, 0, 0, 0.58) 78%, transparent 100%)',
+            WebkitMaskImage:
+              'linear-gradient(to right, black 50%, rgba(0, 0, 0, 0.58) 78%, transparent 100%)',
+          }}
+          className={`h-full w-full object-cover transition-transform duration-1000 ${
+            isPlaying && !preferences.reducedMotion ? 'scale-[1.03]' : 'scale-100'
+          }`}
+        />
+
+        {/* Desktop Fullscreen-Only Quick Controls (crisp high-contrast white buttons) */}
+        {isFullscreen && (
+          <div className="absolute inset-x-0 bottom-0 z-20 pl-6 pr-12 py-6 flex items-end justify-between gap-4 bg-gradient-to-t from-black/85 via-black/45 to-transparent">
+            <div className="min-w-0">
+              <p className="font-display text-xl font-bold text-white truncate drop-shadow">
+                {track.title}
+              </p>
+              <button
+                type="button"
+                onClick={() => onOpenArtist(track.artist, track.artistBrowseId)}
+                className="text-sm text-white/90 hover:text-white hover:underline truncate block"
+              >
+                {track.artist} · {track.album}
+              </button>
+            </div>
+            <div className="flex items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={onTogglePlay}
+                aria-label={isPlaying ? 'Pausar' : 'Reproducir'}
+                className="h-11 w-11 rounded-full bg-white text-[#120B21] hover:bg-[#F5F3FF] shadow-xl shadow-black/60 flex items-center justify-center transition-transform hover:scale-105"
+              >
+                {isPlaying ? (
+                  <Pause className="h-4 w-4 fill-current" />
+                ) : (
+                  <Play className="h-4 w-4 fill-current ml-0.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={onToggleFavorite}
+                aria-label={isFavorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}
+                className={`h-11 w-11 rounded-full border-2 border-white backdrop-blur-md flex items-center justify-center shadow-xl shadow-black/60 transition-all hover:scale-105 ${
+                  isFavorite
+                    ? 'bg-white text-[#120B21]'
+                    : 'bg-white/30 text-white hover:bg-white/45'
+                }`}
+              >
+                <Heart className={`h-4 w-4 stroke-[2.25] ${isFavorite ? 'fill-current' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={onOpenAddToPlaylist}
+                aria-label="Añadir a una lista"
+                className="h-11 w-11 rounded-full border-2 border-white bg-white/30 hover:bg-white/45 backdrop-blur-md text-white shadow-xl shadow-black/60 flex items-center justify-center transition-all hover:scale-105"
+              >
+                <ListPlus className="h-4 w-4 stroke-[2.25]" />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ===================== SHARED FLOATING OPTIONS MENU (Desktop Top-Right + Mobile Dropdown) ===================== */}
+      <div
+        ref={menuRef}
+        className="absolute top-14 right-4 lg:top-5 lg:right-6 z-30 flex items-center gap-2"
+      >
+        <button
+          type="button"
+          onClick={() => void toggleFullscreen()}
+          aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
+          title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
+          className="hidden lg:flex h-9 w-9 rounded-full bg-white/15 hover:bg-white/30 border border-white/40 text-white backdrop-blur-md items-center justify-center transition-colors shadow-lg shadow-black/35"
+        >
+          {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+        </button>
+        <button
+          type="button"
+          onClick={() => setMenuOpen((prev) => !prev)}
+          aria-label="Opciones de letras"
+          aria-expanded={menuOpen}
+          className="hidden lg:flex h-9 w-9 rounded-full bg-white/15 hover:bg-white/30 border border-white/40 text-white backdrop-blur-md items-center justify-center transition-colors shadow-lg shadow-black/35"
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </button>
+
+        {menuOpen && (
+          <div className="absolute right-0 top-0 lg:top-11 w-64 rounded-2xl border border-white/15 bg-[#120B21]/95 backdrop-blur-xl p-2 shadow-2xl shadow-black/70 flex flex-col gap-1 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setStageTab('stats');
+                setMenuOpen(false);
+              }}
+              className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-[#E9D5FF] hover:bg-white/10 transition-colors text-left"
+            >
+              <BarChart2 className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+              <span>Ver tiempo de escucha</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMobileLyricsActive(true);
+                setShowManualSearch((prev) => !prev);
+                setMenuOpen(false);
+              }}
+              className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-[#E9D5FF] hover:bg-white/10 transition-colors text-left"
+            >
+              <Search className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+              <span>Buscar otra letra en LRCLIB</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onOpenArtist(track.artist, track.artistBrowseId);
+                setMenuOpen(false);
+              }}
+              className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-[#E9D5FF] hover:bg-white/10 transition-colors text-left"
+            >
+              <UserCheck className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+              <span>Ir al artista ({track.artist})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onOpenAddToPlaylist();
+                setMenuOpen(false);
+              }}
+              className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-[#E9D5FF] hover:bg-white/10 transition-colors text-left"
+            >
+              <ListPlus className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+              <span>Añadir a una playlist</span>
+            </button>
+
+            <div className="my-1 h-px bg-white/10" />
+
+            <div className="px-3 py-1.5 flex items-center justify-between gap-2">
+              <span className="text-[#A79EC4]">Alineación</span>
+              <div className="flex items-center gap-1">
+                {(['left', 'center', 'right'] as LyricsAlign[]).map((align) => {
+                  const Icon =
+                    align === 'left' ? AlignLeft : align === 'center' ? AlignCenter : AlignRight;
+                  const active = preferences.lyricsAlign === align;
+                  return (
+                    <button
+                      key={align}
+                      type="button"
+                      onClick={() => onUpdatePreferences({ lyricsAlign: align })}
+                      aria-label={`Alinear a la ${align}`}
+                      className={`p-1.5 rounded-lg transition-colors ${
+                        active ? 'bg-[#9333EA] text-white' : 'text-[#A79EC4] hover:bg-white/10'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="px-3 py-1.5 flex items-center justify-between gap-2">
+              <span className="text-[#A79EC4]">Tamaño</span>
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    { id: 'normal', label: 'S' },
+                    { id: 'large', label: 'M' },
+                    { id: 'cinema', label: 'L' },
+                  ] as Array<{ id: LyricsFontSize; label: string }>
+                ).map((sz) => (
+                  <button
+                    key={sz.id}
+                    type="button"
+                    onClick={() => onUpdatePreferences({ lyricsFontSize: sz.id })}
+                    className={`px-2 py-1 rounded-lg font-mono text-[11px] transition-colors ${
+                      preferences.lyricsFontSize === sz.id
+                        ? 'bg-[#9333EA] text-white'
+                        : 'text-[#A79EC4] hover:bg-white/10'
+                    }`}
+                  >
+                    {sz.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ===================== DESKTOP RIGHT COLUMN LYRICS ===================== */}
+      <div className="hidden lg:flex relative z-10 flex-1 min-h-0 flex-col justify-center pl-4 pr-14 py-12">
+        <div
+          className={`flex items-center gap-2 pb-2 ${
+            preferences.lyricsAlign === 'right'
+              ? 'justify-end'
+              : preferences.lyricsAlign === 'center'
+                ? 'justify-center'
+                : 'justify-start'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => setShowManualSearch((prev) => !prev)}
+            title="Buscar otra coincidencia de letra"
+            aria-label="Buscar otra coincidencia de letra"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-white/80 hover:text-white hover:bg-white/10 transition-colors"
+          >
+            <Music className="h-4 w-4" aria-hidden="true" />
+            <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {showManualSearch && (
+          <form
+            onSubmit={handleManualSearch}
+            className="mb-4 rounded-2xl border border-white/15 bg-black/35 backdrop-blur-md p-3.5 flex flex-col gap-2.5 max-w-md self-end w-full"
+          >
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-white">Buscar letra en LRCLIB</p>
+              <button
+                type="button"
+                onClick={() => setShowManualSearch(false)}
+                aria-label="Cerrar búsqueda de letra"
+                className="text-white/70 hover:text-white p-0.5"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={manualTrack}
+                onChange={(e) => setManualTrack(e.target.value)}
+                placeholder="Título"
+                aria-label="Título para buscar letra"
+                className="rounded-lg border border-white/15 bg-black/40 px-2.5 py-1.5 text-xs text-white placeholder:text-white/45 focus:border-white/50 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={manualArtist}
+                onChange={(e) => setManualArtist(e.target.value)}
+                placeholder="Artista"
+                aria-label="Artista para buscar letra"
+                className="rounded-lg border border-white/15 bg-black/40 px-2.5 py-1.5 text-xs text-white placeholder:text-white/45 focus:border-white/50 focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-xs font-semibold text-white transition-colors"
+            >
+              <Search className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Actualizar letra</span>
+            </button>
+          </form>
+        )}
+
+        <div className="flex-1 min-h-0 overflow-y-auto melodix-scroll lyrics-mask pr-1 py-8">
+          {loading ? (
+            <div className={`flex flex-col gap-6 py-8 animate-pulse ${alignClass}`}>
+              {Array.from({ length: 7 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="h-8 rounded-lg bg-white/15"
+                  style={{ width: `${46 + ((i * 19) % 42)}%` }}
+                />
+              ))}
+            </div>
+          ) : syncedLines.length > 0 ? (
+            <div
+              className={`flex flex-col gap-6 ${alignClass}`}
+              role="list"
+              aria-label="Versos sincronizados"
+            >
+              {syncedLines.map((line, index) => {
+                const isActive = index === activeIndex;
+                const isPast = activeIndex >= 0 && index < activeIndex;
+                return (
+                  <button
+                    key={`${line.timeSec}-${index}`}
+                    ref={isActive ? desktopActiveLineRef : undefined}
+                    type="button"
+                    onClick={() => onSeek(line.timeSec)}
+                    className={`group max-w-2xl transition-all duration-300 flex items-baseline gap-3 ${
+                      preferences.lyricsAlign === 'right'
+                        ? 'flex-row-reverse text-right'
+                        : preferences.lyricsAlign === 'center'
+                          ? 'justify-center text-center'
+                          : 'text-left'
+                    } ${
+                      isActive
+                        ? 'text-white scale-[1.01]'
+                        : isPast
+                          ? 'text-white/35 hover:text-white/80'
+                          : 'text-white/55 hover:text-white/90'
+                    }`}
+                  >
+                    {(preferences.lyricsShowTimestamps || false) && (
+                      <span
+                        className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                          isActive ? 'text-white/90' : 'text-white/40 group-hover:text-white/75'
+                        }`}
+                      >
+                        {formatDuration(line.timeSec)}
+                      </span>
+                    )}
+                    <span
+                      className={`font-display tracking-tight leading-[1.22] transition-all duration-300 ${
+                        isActive
+                          ? `${activeSizeClass} font-bold text-white drop-shadow-[0_4px_22px_rgba(0,0,0,0.45)]`
+                          : `${idleSizeClass} font-semibold`
+                      }`}
+                    >
+                      {line.text}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : payload?.plainLyrics ? (
+            <div
+              className={`whitespace-pre-line font-display ${plainSizeClass} font-semibold leading-[1.7] text-white/90 py-4 ${
+                preferences.lyricsAlign === 'right'
+                  ? 'text-right'
+                  : preferences.lyricsAlign === 'center'
+                    ? 'text-center'
+                    : 'text-left'
+              }`}
+            >
+              {payload.plainLyrics}
+            </div>
+          ) : (
+            <div className="h-full flex flex-col items-center justify-center text-center py-12 gap-3">
+              <MicVocal className="h-9 w-9 text-white/70" aria-hidden="true" />
+              <h3 className="font-display text-xl font-bold text-white">
+                {payload?.instrumental
+                  ? 'Pista instrumental sin letra'
+                  : 'No encontramos letra automática para esta pista'}
+              </h3>
+              <p className="text-sm text-white/70 max-w-md">
+                Pulsa el icono de búsqueda arriba para probar otro título o artista en LRCLIB.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => fetchLyrics(track.title, track.artist, track.album)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-white/25 bg-black/20 text-xs font-medium text-white hover:bg-white/15"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Reintentar</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowManualSearch(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/20 hover:bg-white/30 text-white text-xs font-semibold"
+                >
+                  <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Buscar letra</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}

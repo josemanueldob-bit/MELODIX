@@ -1,0 +1,311 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Perfil privado y preferencias sincronizadas del usuario en MeloDix",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "volume": { "type": "number" },
+        "eqPreset": { "type": "string", "maxLength": 24 },
+        "eqGains": { "type": "array" },
+        "autoOpenLyricsOnPlay": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "volume", "eqPreset", "eqGains", "autoOpenLyricsOnPlay", "createdAt", "updatedAt"]
+    },
+    "CloudPlaylist": {
+      "title": "CloudPlaylist",
+      "description": "Lista de reproducción personalizada sincronizada entre dispositivos",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 240 },
+        "trackIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "description", "trackIds", "createdAt", "updatedAt"]
+    },
+    "CloudTrack": {
+      "title": "CloudTrack",
+      "description": "Canción guardada o marcada como favorita por el usuario",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "artist": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "artistBrowseId": { "type": "string", "maxLength": 120 },
+        "album": { "type": "string", "maxLength": 200 },
+        "genre": { "type": "string", "maxLength": 80 },
+        "durationSec": { "type": "number" },
+        "year": { "type": "number" },
+        "coverUrl": { "type": "string", "maxLength": 600 },
+        "streamUrl": { "type": "string", "maxLength": 800 },
+        "ytVideoId": { "type": "string", "maxLength": 40 },
+        "streamProvider": { "type": "string", "maxLength": 40 },
+        "formatLabel": { "type": "string", "maxLength": 60 },
+        "sampleRateLabel": { "type": "string", "maxLength": 60 },
+        "isFavorite": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "artist", "album", "genre", "durationSec", "year", "streamProvider", "formatLabel", "sampleRateLabel", "isFavorite", "updatedAt"]
+    },
+    "ListeningEvent": {
+      "title": "ListeningEvent",
+      "description": "Registro individual de escucha",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "artist": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "album": { "type": "string", "maxLength": 200 },
+        "genre": { "type": "string", "maxLength": 80 },
+        "coverUrl": { "type": "string", "maxLength": 600 },
+        "durationSec": { "type": "number" },
+        "listenedSec": { "type": "number" },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "hour": { "type": "number" },
+        "playedAtMs": { "type": "number" },
+        "playedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "trackId", "title", "artist", "album", "genre", "durationSec", "listenedSec", "dateKey", "hour", "playedAtMs", "playedAt", "updatedAt"]
+    },
+    "FriendCode": {
+      "title": "FriendCode",
+      "description": "Código público de amistad para agregar amigos sin exponer correos",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "photoUrl": { "type": "string", "maxLength": 600 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "uid", "displayName", "updatedAt"]
+    },
+    "EmailHandle": {
+      "title": "EmailHandle",
+      "description": "Índice hash SHA-256 sin correo en claro para encontrar amigos si conoces su correo exacto",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "photoUrl": { "type": "string", "maxLength": 600 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "displayName", "updatedAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Solicitud de amistad entre dos usuarios de MeloDix",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "fromUid": { "type": "string" },
+        "fromName": { "type": "string" },
+        "fromPhotoUrl": { "type": "string" },
+        "toUid": { "type": "string" },
+        "toName": { "type": "string" },
+        "toPhotoUrl": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fromUid", "fromName", "toUid", "toName", "status", "createdAt", "updatedAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Vínculo mutuo de amistad en MeloDix",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "uid1": { "type": "string" },
+        "uid2": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "user1Name": { "type": "string" },
+        "user1PhotoUrl": { "type": "string" },
+        "user2Name": { "type": "string" },
+        "user2PhotoUrl": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid1", "uid2", "memberUids", "user1Name", "user2Name", "createdBy", "createdAt", "updatedAt"]
+    },
+    "TogetherInvite": {
+      "title": "TogetherInvite",
+      "description": "Invitación directa a una sala Escuchar Juntos o Playlist Compartida",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "type": "string", "enum": ["room", "playlist"] },
+        "targetId": { "type": "string" },
+        "targetTitle": { "type": "string" },
+        "fromUid": { "type": "string" },
+        "fromName": { "type": "string" },
+        "fromPhotoUrl": { "type": "string" },
+        "toUid": { "type": "string" },
+        "role": { "type": "string", "enum": ["participant", "editor", "viewer"] },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "kind", "targetId", "targetTitle", "fromUid", "fromName", "toUid", "role", "status", "createdAt", "updatedAt"]
+    },
+    "SharedPlaylist": {
+      "title": "SharedPlaylist",
+      "description": "Playlist colaborativa en tiempo real con permisos y participantes",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "ownerPhotoUrl": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "allowMemberReorder": { "type": "boolean" },
+        "allowMemberDelete": { "type": "boolean" },
+        "allowMemberInvite": { "type": "boolean" },
+        "trackCount": { "type": "number" },
+        "coverUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "description", "ownerId", "ownerName", "memberUids", "allowMemberReorder", "allowMemberDelete", "allowMemberInvite", "trackCount", "createdAt", "updatedAt"]
+    },
+    "SharedPlaylistMember": {
+      "title": "SharedPlaylistMember",
+      "description": "Participante y rol dentro de una playlist compartida",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "role": { "type": "string", "enum": ["owner", "editor", "viewer"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "joinedAt"]
+    },
+    "SharedPlaylistTrack": {
+      "title": "SharedPlaylistTrack",
+      "description": "Canción única dentro de una playlist compartida con atribución de autor",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "trackId": { "type": "string" },
+        "track": { "type": "object" },
+        "orderIndex": { "type": "number" },
+        "addedByUid": { "type": "string" },
+        "addedByName": { "type": "string" },
+        "addedByPhotoUrl": { "type": "string" },
+        "addedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "trackId", "track", "orderIndex", "addedByUid", "addedByName", "addedAt", "updatedAt"]
+    },
+    "TogetherRoom": {
+      "title": "TogetherRoom",
+      "description": "Sala privada de escucha sincronizada MeloDix Together",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "ownerPhotoUrl": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "sourcePlaylistId": { "type": "string" },
+        "sourcePlaylistName": { "type": "string" },
+        "playbackPermission": { "type": "string", "enum": ["host_only", "everyone"] },
+        "queuePermission": { "type": "string", "enum": ["host_only", "everyone", "suggest_only"] },
+        "isActive": { "type": "boolean" },
+        "currentTrack": { "type": ["object", "null"] },
+        "isPlaying": { "type": "boolean" },
+        "positionSec": { "type": "number" },
+        "syncAt": { "type": "string", "format": "date-time" },
+        "syncTimestampMs": { "type": "number" },
+        "updatedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "ownerId", "ownerName", "memberUids", "playbackPermission", "queuePermission", "isActive", "currentTrack", "isPlaying", "positionSec", "syncAt", "syncTimestampMs", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "TogetherParticipant": {
+      "title": "TogetherParticipant",
+      "description": "Presencia de participante en sala",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "role": { "type": "string", "enum": ["host", "guest"] },
+        "isOnline": { "type": "boolean" },
+        "lastSeen": { "type": "string", "format": "date-time" },
+        "lastSeenMs": { "type": "number" }
+      },
+      "required": ["uid", "displayName", "role", "isOnline", "lastSeen", "lastSeenMs"]
+    },
+    "TogetherQueueItem": {
+      "title": "TogetherQueueItem",
+      "description": "Canción en cola o sugerida en sala",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "trackId": { "type": "string" },
+        "track": { "type": "object" },
+        "status": { "type": "string", "enum": ["queued", "suggested"] },
+        "orderIndex": { "type": "number" },
+        "addedByUid": { "type": "string" },
+        "addedByName": { "type": "string" },
+        "addedByPhotoUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "trackId", "track", "status", "orderIndex", "addedByUid", "addedByName", "createdAt", "updatedAt"]
+    },
+    "TogetherReaction": {
+      "title": "TogetherReaction",
+      "description": "Reacción emoji en vivo dentro de la sala",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "emoji": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdAtMs": { "type": "number" }
+      },
+      "required": ["id", "uid", "displayName", "emoji", "createdAt", "createdAtMs"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserAccount" }, "description": "Perfil privado" },
+    "/users/{userId}/playlists/{playlistId}": { "schema": { "$ref": "#/entities/CloudPlaylist" }, "description": "Playlists privadas" },
+    "/users/{userId}/libraryTracks/{trackId}": { "schema": { "$ref": "#/entities/CloudTrack" }, "description": "Pistas guardadas" },
+    "/users/{userId}/playEvents/{eventId}": { "schema": { "$ref": "#/entities/ListeningEvent" }, "description": "Eventos de escucha" },
+    "/friendCodes/{code}": { "schema": { "$ref": "#/entities/FriendCode" }, "description": "Códigos de amigo" },
+    "/emailHandles/{emailHash}": { "schema": { "$ref": "#/entities/EmailHandle" }, "description": "Índice hash de amigos" },
+    "/friendRequests/{requestId}": { "schema": { "$ref": "#/entities/FriendRequest" }, "description": "Solicitudes de amistad" },
+    "/friendships/{pairId}": { "schema": { "$ref": "#/entities/Friendship" }, "description": "Amistades mutuas" },
+    "/togetherInvites/{inviteId}": { "schema": { "$ref": "#/entities/TogetherInvite" }, "description": "Invitaciones a salas y playlists" },
+    "/sharedPlaylists/{playlistId}": { "schema": { "$ref": "#/entities/SharedPlaylist" }, "description": "Playlists colaborativas" },
+    "/sharedPlaylists/{playlistId}/members/{memberUid}": { "schema": { "$ref": "#/entities/SharedPlaylistMember" }, "description": "Miembros de playlist" },
+    "/sharedPlaylists/{playlistId}/tracks/{trackDocId}": { "schema": { "$ref": "#/entities/SharedPlaylistTrack" }, "description": "Canciones colaborativas" },
+    "/togetherRooms/{roomId}": { "schema": { "$ref": "#/entities/TogetherRoom" }, "description": "Salas de escucha sincronizada" },
+    "/togetherRooms/{roomId}/participants/{participantUid}": { "schema": { "$ref": "#/entities/TogetherParticipant" }, "description": "Participantes conectados" },
+    "/togetherRooms/{roomId}/queue/{itemId}": { "schema": { "$ref": "#/entities/TogetherQueueItem" }, "description": "Cola compartida de la sala" },
+    "/togetherRooms/{roomId}/reactions/{reactionId}": { "schema": { "$ref": "#/entities/TogetherReaction" }, "description": "Reacciones en vivo" }
+  }
+}

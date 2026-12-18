@@ -1,0 +1,6 @@
+{
+  "name": "Sonata Libre",
+  "description": "Reproductor musical, sintetizador polifónico y gestor de biblioteca de código abierto bajo licencia GNU GPL-3.0.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

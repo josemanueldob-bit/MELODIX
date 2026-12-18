@@ -1,0 +1,497 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Colaboradores de MeloDix
+ */
+
+import { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Download,
+  ExternalLink,
+  GitBranch,
+  Globe,
+  Laptop,
+  Monitor,
+  Smartphone,
+  Sparkles,
+  Tv,
+} from 'lucide-react';
+import { usePWAInstall } from '../hooks/usePWAInstall';
+import type { NavView } from '../types/music';
+
+interface DownloadsPortalViewProps {
+  onNavigate: (view: NavView) => void;
+}
+
+interface ApkReleaseStatus {
+  available: boolean;
+  downloadUrl: string;
+  version: string;
+  sizeBytes: number | null;
+  releasesPageUrl: string;
+  actionsPageUrl: string;
+}
+
+const DEFAULT_APK_STATUS: ApkReleaseStatus = {
+  available: false,
+  downloadUrl: 'https://github.com/josemanueldob-bit/MeloDix/releases/latest/download/MeloDix.apk',
+  version: 'v0.4',
+  sizeBytes: null,
+  releasesPageUrl: 'https://github.com/josemanueldob-bit/MeloDix/releases',
+  actionsPageUrl: 'https://github.com/josemanueldob-bit/MeloDix/actions',
+};
+
+const METRICS = [
+  { value: '300+', label: 'Artistas verificados' },
+  { value: '20', label: 'Géneros musicales' },
+  { value: '5 Bandas', label: 'Ecualizador Web Audio' },
+  { value: 'GPL-3.0', label: 'Licencia libre' },
+];
+
+const RELEASE_NOTES = [
+  {
+    version: 'v0.4 · Catálogo Global Latinoamérica & APK CI',
+    date: 'Diciembre 2026',
+    title: 'Toda Latinoamérica, Brasil y el Caribe + Compilación Android APK',
+    bullets: [
+      'Más de 240 artistas de 21 países y regiones junto con 68 artistas españoles verificados y 20 géneros musicales oficiales.',
+      'Configuración nativa de Capacitor Android y flujo automático en GitHub Actions para generar MeloDix.apk.',
+      'Singles independientes, colaboraciones cruzadas, remixes y sessions enlazadas directamente a cada artista participante.',
+    ],
+  },
+  {
+    version: 'v0.3.5 · Audio, Letras y Diseño Móvil',
+    date: 'Diciembre 2026',
+    title: 'Letras ampliadas, color híbrido morado y diseño móvil optimizado',
+    bullets: [
+      'Letras sincronizadas ampliadas en escritorio y móvil con selector rápido A / A+ / A++ y búsqueda combinada LRCLIB + Lyrics.ovh.',
+      'Reproductor móvil a pantalla completa con color de portada arriba y zona inferior en morado MeloDix.',
+      'Lista de reproducción visible directamente desde el primer momento en pantallas móviles.',
+    ],
+  },
+  {
+    version: 'v0.3 · Experiencia Social y Resumen Anual',
+    date: 'Diciembre 2026',
+    title: 'MeloDix Wrapped y Escuchar Juntos',
+    bullets: [
+      'MeloDix Wrapped con tarjetas interactivas por año, artistas más escuchados, ADN musical y horas totales.',
+      'Salas de Escuchar Juntos para reproducción sincronizada en grupo en tiempo real.',
+    ],
+  },
+  {
+    version: 'v0.2 · Nube y Motor de Audio',
+    date: '2026',
+    title: 'Sincronización Firestore y Ecualizador de 5 Bandas',
+    bullets: [
+      'Inicio de sesión con Google o correo electrónico y sincronización en la nube con Firebase Firestore.',
+      'Ecualizador Web Audio de 5 bandas y soporte de archivos locales (MP3, FLAC, WAV, OGG).',
+    ],
+  },
+];
+
+function formatBytesMb(bytes: number | null): string {
+  if (!bytes || bytes <= 0) return 'Compilación universal';
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function DownloadsPortalView({ onNavigate }: DownloadsPortalViewProps) {
+  const { isInstallable, isInstalled, isIOS, isAndroid, install } = usePWAInstall();
+  const [apkStatus, setApkStatus] = useState<ApkReleaseStatus>(DEFAULT_APK_STATUS);
+  const [checkingApk, setCheckingApk] = useState(true);
+  const [actionNotice, setActionNotice] = useState('');
+
+  const originUrl = typeof window !== 'undefined' ? window.location.origin : '';
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/releases/apk-status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: ApkReleaseStatus | null) => {
+        if (!cancelled && data) {
+          setApkStatus(data);
+        }
+      })
+      .catch(() => {
+        // Keep defaults on error
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingApk(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleDownloadApk = async () => {
+    if (apkStatus.available) {
+      const a = document.createElement('a');
+      a.href = apkStatus.downloadUrl;
+      a.download = 'MeloDix.apk';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setActionNotice('Descarga iniciada: MeloDix.apk desde GitHub Releases.');
+      return;
+    }
+
+    if (isInstallable) {
+      const accepted = await install();
+      if (accepted) {
+        setActionNotice('MeloDix se está instalando en tu dispositivo ahora mismo.');
+        return;
+      }
+    }
+
+    if (isInstalled) {
+      setActionNotice('MeloDix ya está instalado como aplicación en este dispositivo.');
+      return;
+    }
+
+    const targetEl = document.getElementById('obten-melodix');
+    targetEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setActionNotice(
+      isIOS
+        ? 'Mientras compilas el APK en GitHub: abre MeloDix en Safari, pulsa Compartir y elige "Añadir a pantalla de inicio" para instalarla al instante.'
+        : isAndroid
+          ? 'Mientras compilas el APK en GitHub: pulsa el menú ⋮ de Chrome > "Instalar aplicación" para usar MeloDix con icono propio ahora mismo.'
+          : 'Mientras compilas el APK en GitHub: pulsa el icono de Instalar en la barra de Chrome/Edge o descarga el lanzador de Windows (.bat) aquí abajo.',
+    );
+  };
+
+  const handleDownloadWindowsBat = () => {
+    const targetUrl = `${originUrl || window.location.origin}/`;
+    const batLines = [
+      '@echo off',
+      `set "MELODIX_URL=${targetUrl}"`,
+      'where msedge >nul 2>nul && (start "" msedge --app="%MELODIX_URL%" & exit /b)',
+      'where chrome >nul 2>nul && (start "" chrome --app="%MELODIX_URL%" & exit /b)',
+      'start "" "%MELODIX_URL%"',
+    ].join('\r\n');
+    const blob = new Blob([batLines], { type: 'application/x-bat;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'MeloDix-Windows.bat';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setActionNotice(
+      'Descargado MeloDix-Windows.bat. Haz doble clic para abrir MeloDix como aplicación de escritorio.',
+    );
+  };
+
+  return (
+    <section
+      aria-label="Centro oficial de descargas y novedades de MeloDix"
+      className="relative -mx-3 -my-3 sm:-mx-4 sm:-my-5 lg:-mx-7 lg:-my-6 px-4 py-6 sm:px-8 sm:py-8 flex flex-col gap-12 overflow-hidden"
+      style={{
+        backgroundColor: '#07050D',
+        backgroundImage:
+          'linear-gradient(to right, rgba(168, 85, 247, 0.05) 1px, transparent 1px), linear-gradient(to bottom, rgba(168, 85, 247, 0.05) 1px, transparent 1px)',
+        backgroundSize: '36px 36px',
+      }}
+    >
+      {/* Top Radial Halo */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 h-[380px] w-[720px] rounded-full blur-3xl opacity-35"
+        style={{
+          background:
+            'radial-gradient(circle, rgba(147, 51, 234, 0.45) 0%, rgba(88, 28, 135, 0.15) 55%, transparent 75%)',
+        }}
+      />
+
+      {/* Top Navigation Row */}
+      <div className="relative z-10 mx-auto w-full max-w-5xl flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => onNavigate({ type: 'about' })}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-[#E9D5FF] transition-colors whitespace-nowrap"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Volver a Sobre nosotros</span>
+        </button>
+
+        <a
+          href="/descargas.html"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-[#432D75] bg-[#160F2A] hover:bg-[#221640] text-xs font-medium text-[#DDD6FE] transition-colors whitespace-nowrap"
+        >
+          <Globe className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+          <span>Abrir web independiente</span>
+          <ExternalLink className="h-3 w-3 text-[#C084FC]" aria-hidden="true" />
+        </a>
+      </div>
+
+      {/* HERO SHOWCASE (LastWave-inspired clean centered hero in MeloDix ultraviolet) */}
+      <header className="relative z-10 mx-auto w-full max-w-4xl flex flex-col items-center text-center gap-5 pt-2">
+        <p className="font-mono text-xs tracking-[0.14em] uppercase text-[#C084FC]">
+          Código abierto · Android · Escritorio
+        </p>
+
+        <h1 className="font-display text-4xl sm:text-6xl font-bold tracking-tight text-white leading-[1.06] text-balance">
+          MeloDix <span className="text-[#C084FC] italic font-semibold">Studio</span>
+        </h1>
+
+        <p className="max-w-2xl text-sm sm:text-base text-[#C7BDE4] leading-relaxed">
+          El reproductor musical de código abierto con catálogo global, letras sincronizadas ampliadas, ecualizador de 5 bandas y salas en grupo.
+        </p>
+
+        <div className="pt-2 flex flex-col items-center gap-3">
+          <button
+            type="button"
+            onClick={() => void handleDownloadApk()}
+            className="inline-flex items-center gap-2.5 px-6 py-3.5 rounded-full bg-white hover:bg-[#F3E8FF] text-[#0A0713] text-sm font-semibold shadow-[0_14px_38px_rgba(147,51,234,0.35)] transition-all whitespace-nowrap"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            <span>
+              {apkStatus.available ? 'Descargar MeloDix APK' : 'Instalar App al instante'}
+            </span>
+          </button>
+
+          <p className="text-xs text-[#9E91BF]">
+            Android 8.0+ · Windows · macOS · Web · GPL-3.0
+          </p>
+        </div>
+
+        {/* 4 Metric Tiles */}
+        <div className="mt-4 w-full grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {METRICS.map((item) => (
+            <div
+              key={item.label}
+              className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-4 flex flex-col items-center justify-center gap-1"
+            >
+              <span className="font-display text-xl sm:text-2xl font-bold text-white tabular-nums">
+                {item.value}
+              </span>
+              <span className="text-[11px] font-mono uppercase tracking-wider text-[#9E91BF]">
+                {item.label}
+              </span>
+            </div>
+          ))}
+        </div>
+      </header>
+
+      {/* OBTÉN MELODIX SECTION */}
+      <div id="obten-melodix" className="relative z-10 mx-auto w-full max-w-4xl flex flex-col gap-6">
+        <div className="text-center flex flex-col gap-1.5">
+          <p className="font-mono text-xs uppercase tracking-[0.14em] text-[#C084FC]">Descargar</p>
+          <h2 className="font-display text-3xl sm:text-4xl font-bold text-white tracking-tight">
+            Obtén <span className="text-[#C084FC] italic font-semibold">MeloDix</span>
+          </h2>
+        </div>
+
+        <div className="rounded-2xl border border-white/12 bg-[#0E0A18]/95 p-5 sm:p-8 flex flex-col gap-5">
+          <div className="text-center flex flex-col gap-1">
+            <h3 className="font-display text-xl sm:text-2xl font-bold text-white">
+              Descargar MeloDix Native {apkStatus.version} APK
+            </h3>
+            <p className="text-xs sm:text-sm text-[#A79EC4]">
+              {checkingApk
+                ? 'Comprobando última compilación disponible en GitHub Releases...'
+                : apkStatus.available
+                  ? 'Compilación universal lista para descargar e instalar en dispositivos Android.'
+                  : 'Proyecto Capacitor y flujo GitHub Actions listos para compilar el APK universal.'}
+            </p>
+          </div>
+
+          {actionNotice && (
+            <div
+              role="status"
+              className="rounded-xl border border-[#7E22CE]/60 bg-[#1B1035] px-4 py-3 text-xs text-[#E9D5FF] leading-relaxed"
+            >
+              {actionNotice}
+            </div>
+          )}
+
+          {/* Featured Primary Banner Card */}
+          <div className="rounded-xl bg-gradient-to-r from-[#6B21A8] via-[#7E22CE] to-[#9333EA] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-[0_12px_36px_rgba(147,51,234,0.28)]">
+            <div className="flex items-center gap-3.5">
+              <div className="h-11 w-11 rounded-lg bg-black/25 border border-white/20 flex items-center justify-center shrink-0">
+                <Download className="h-5 w-5 text-white" aria-hidden="true" />
+              </div>
+              <div>
+                <h4 className="font-display text-base font-bold text-white">
+                  MeloDix Universal APK
+                </h4>
+                <p className="text-xs text-white/85">
+                  Android 8.0 – 16+ · {formatBytesMb(apkStatus.sizeBytes)}
+                </p>
+              </div>
+            </div>
+
+            {apkStatus.available ? (
+              <a
+                href={apkStatus.downloadUrl}
+                download="MeloDix.apk"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-white hover:bg-[#F3E8FF] text-[#090611] text-xs font-bold transition-colors whitespace-nowrap shrink-0"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Descargar APK</span>
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleDownloadApk()}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-white hover:bg-[#F3E8FF] text-[#090611] text-xs font-bold transition-colors whitespace-nowrap shrink-0"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Instalar Web App ahora</span>
+              </button>
+            )}
+          </div>
+
+          {/* 3x2 Secondary Platform Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <button
+              type="button"
+              onClick={handleDownloadWindowsBat}
+              className="text-left rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] p-4 flex flex-col gap-1.5 transition-colors"
+            >
+              <span className="font-mono text-[11px] uppercase tracking-wider text-[#C084FC] flex items-center gap-1.5">
+                <Laptop className="h-3.5 w-3.5" aria-hidden="true" />
+                Escritorio
+              </span>
+              <span className="font-display text-sm font-bold text-white">
+                Windows (.bat)
+              </span>
+              <span className="text-xs text-[#A79EC4] leading-relaxed">
+                Descarga directa para abrir MeloDix como aplicación nativa sin barras.
+              </span>
+            </button>
+
+            <a
+              href={apkStatus.available ? apkStatus.downloadUrl : apkStatus.releasesPageUrl}
+              target={apkStatus.available ? undefined : '_blank'}
+              rel="noopener noreferrer"
+              download={apkStatus.available ? 'MeloDix.apk' : undefined}
+              className="rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] p-4 flex flex-col gap-1.5 transition-colors"
+            >
+              <span className="font-mono text-[11px] uppercase tracking-wider text-[#C084FC] flex items-center gap-1.5">
+                <Tv className="h-3.5 w-3.5" aria-hidden="true" />
+                Android TV y Tablet
+              </span>
+              <span className="font-display text-sm font-bold text-white">
+                APK Universal adaptable
+              </span>
+              <span className="text-xs text-[#A79EC4] leading-relaxed">
+                Compatible con pantallas panorámicas, móviles y tablets Android.
+              </span>
+            </a>
+
+            <button
+              type="button"
+              onClick={() => onNavigate({ type: 'home' })}
+              className="text-left rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] p-4 flex flex-col gap-1.5 transition-colors"
+            >
+              <span className="font-mono text-[11px] uppercase tracking-wider text-[#C084FC] flex items-center gap-1.5">
+                <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
+                iPhone e iPad
+              </span>
+              <span className="font-display text-sm font-bold text-white">
+                Acceso en pantalla de inicio
+              </span>
+              <span className="text-xs text-[#A79EC4] leading-relaxed">
+                En Safari pulsa Compartir y elige Añadir a pantalla de inicio.
+              </span>
+            </button>
+
+            <a
+              href={apkStatus.actionsPageUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] p-4 flex flex-col gap-1.5 transition-colors"
+            >
+              <span className="font-mono text-[11px] uppercase tracking-wider text-[#C084FC] flex items-center gap-1.5">
+                <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
+                Desarrolladores
+              </span>
+              <span className="font-display text-sm font-bold text-white">
+                GitHub Actions APK
+              </span>
+              <span className="text-xs text-[#A79EC4] leading-relaxed">
+                Workflow Capacitor listo para generar y publicar nuevas versiones .apk.
+              </span>
+            </a>
+
+            <a
+              href="/"
+              className="rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] p-4 flex flex-col gap-1.5 transition-colors"
+            >
+              <span className="font-mono text-[11px] uppercase tracking-wider text-[#C084FC] flex items-center gap-1.5">
+                <Monitor className="h-3.5 w-3.5" aria-hidden="true" />
+                macOS · Linux · Web
+              </span>
+              <span className="font-display text-sm font-bold text-white">
+                Reproductor en navegador
+              </span>
+              <span className="text-xs text-[#A79EC4] leading-relaxed">
+                Ejecuta MeloDix al instante desde cualquier sistema operativo.
+              </span>
+            </a>
+
+            <a
+              href="#novedades-portal"
+              className="rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] p-4 flex flex-col gap-1.5 transition-colors"
+            >
+              <span className="font-mono text-[11px] uppercase tracking-wider text-[#C084FC] flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                Lanzamientos
+              </span>
+              <span className="font-display text-sm font-bold text-white">
+                Novedades {apkStatus.version}
+              </span>
+              <span className="text-xs text-[#A79EC4] leading-relaxed">
+                Consulta todas las mejoras de audio, catálogos y sincronización.
+              </span>
+            </a>
+          </div>
+        </div>
+      </div>
+
+      {/* RELEASE NOTES */}
+      <div
+        id="novedades-portal"
+        className="relative z-10 mx-auto w-full max-w-4xl flex flex-col gap-4 pb-8"
+      >
+        <div>
+          <h2 className="font-display text-xl font-bold text-white">
+            Novedades y Actualizaciones
+          </h2>
+          <p className="text-xs text-[#9E91BF]">
+            Cambios recientes en catálogos musicales, compilación Android y reproductor
+          </p>
+        </div>
+
+        <div className="flex flex-col gap-3">
+          {RELEASE_NOTES.map((release) => (
+            <article
+              key={release.version}
+              className="rounded-xl border border-white/10 bg-[#0E0A18]/90 p-5 flex flex-col gap-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-mono font-semibold text-[#C084FC]">
+                  {release.version}
+                </span>
+                <span className="font-mono text-[#8B7FA8]">{release.date}</span>
+              </div>
+              <h3 className="font-display text-base font-bold text-white">
+                {release.title}
+              </h3>
+              <ul className="list-disc pl-5 flex flex-col gap-1.5 text-xs text-[#C7BDE4] leading-relaxed">
+                {release.bullets.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </article>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}

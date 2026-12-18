@@ -1,0 +1,54 @@
+name: Deploy MeloDix Website to GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare static website bundle
+        run: |
+          mkdir -p _site/assets/aistudio
+          cp public/descargas.html _site/index.html
+          cp public/descargas.html _site/descargas.html
+          cp public/descargas.html _site/404.html
+          cp public/robots.txt _site/robots.txt
+          cp public/sitemap.xml _site/sitemap.xml
+          cp public/pwa-192x192.png _site/pwa-192x192.png
+          cp public/pwa-512x512.png _site/pwa-512x512.png
+          cp public/apple-touch-icon.png _site/apple-touch-icon.png
+          cp public/assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png _site/assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

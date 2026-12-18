@@ -1,0 +1,1744 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MeloDix – Reproductor Musical Libre para Android, PC y Web</title>
+    <meta
+      name="description"
+      content="Descarga e instala MeloDix gratis en Android, Windows, macOS, iOS y Web. Reproductor musical GPL-3.0 con catálogo global, letras sincronizadas, ecualizador de 5 bandas, Wrapped y salas en grupo."
+    />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://josemanueldob-bit.github.io/MeloDix/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="MeloDix" />
+    <meta property="og:title" content="MeloDix – Reproductor Musical Libre para Android, PC y Web" />
+    <meta
+      property="og:description"
+      content="Instala MeloDix gratis o descarga el APK oficial. Catálogo global, letras sincronizadas, ecualizador de 5 bandas y escucha en grupo."
+    />
+    <meta property="og:url" content="https://josemanueldob-bit.github.io/MeloDix/" />
+    <meta property="og:image" content="./pwa-512x512.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="MeloDix – Reproductor Musical Libre" />
+    <meta
+      name="twitter:description"
+      content="Instala MeloDix gratis en Android, Windows, macOS, iOS y Web. Licencia libre GPL-3.0."
+    />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "MeloDix",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "Android, Windows, macOS, iOS, Web",
+        "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+        "description": "Reproductor musical de código abierto bajo licencia GNU GPL-3.0 con catálogo global, letras sincronizadas, ecualizador de 5 bandas, Wrapped y salas de escucha en grupo.",
+        "url": "https://josemanueldob-bit.github.io/MeloDix/",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "EUR"
+        }
+      }
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "¿Cómo instalo MeloDix ahora mismo en Android o PC?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Puedes instalar la Web App de MeloDix al instante con icono propio y pantalla completa pulsando Instalar App, o descargar el archivo APK universal desde GitHub Releases cuando esté compilado."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "¿Es MeloDix totalmente gratis y sin anuncios?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Sí. MeloDix es software libre bajo licencia GNU GPL-3.0, sin suscripciones ni publicidad."
+            }
+          }
+        ]
+      }
+    </script>
+    <link rel="icon" type="image/png" href="./pwa-192x192.png" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #07040e;
+        --bg-elevated: #0e091b;
+        --card: rgba(255, 255, 255, 0.032);
+        --card-hover: rgba(168, 85, 247, 0.075);
+        --border: rgba(255, 255, 255, 0.09);
+        --border-purple: rgba(192, 132, 252, 0.28);
+        --purple-deep: #581c87;
+        --purple: #9333ea;
+        --purple-bright: #c084fc;
+        --text: #f7f4ff;
+        --muted: #a699c9;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+      }
+
+      body {
+        margin: 0;
+        background-color: var(--bg);
+        background-image:
+          radial-gradient(ellipse 80% 45% at 50% -8%, rgba(147, 51, 234, 0.34), transparent 70%),
+          radial-gradient(ellipse 55% 35% at 85% 32%, rgba(126, 34, 206, 0.14), transparent 70%),
+          radial-gradient(ellipse 50% 35% at 15% 70%, rgba(107, 33, 168, 0.12), transparent 70%);
+        color: var(--text);
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+        line-height: 1.6;
+        min-height: 100vh;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      h1, h2, h3, h4, .font-display {
+        font-family: 'Outfit', system-ui, sans-serif;
+      }
+
+      .font-mono {
+        font-family: 'JetBrains Mono', monospace;
+        font-variant-numeric: tabular-nums;
+      }
+
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      .container {
+        width: 100%;
+        max-width: 1060px;
+        margin: 0 auto;
+        padding: 0 20px;
+      }
+
+      /* Navbar */
+      .topbar-wrap {
+        position: sticky;
+        top: 14px;
+        z-index: 40;
+        padding: 14px 20px 0;
+      }
+
+      .topbar {
+        max-width: 980px;
+        margin: 0 auto;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: rgba(11, 7, 21, 0.82);
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        padding: 10px 14px 10px 18px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 18px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-family: 'Outfit', sans-serif;
+        font-weight: 700;
+        font-size: 1.02rem;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .brand img {
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        object-fit: cover;
+        border: 1px solid rgba(192, 132, 252, 0.4);
+      }
+
+      .nav-links {
+        display: flex;
+        align-items: center;
+        gap: 22px;
+        font-size: 0.85rem;
+        color: #ccc2e8;
+      }
+
+      .nav-links a {
+        white-space: nowrap;
+        transition: color 0.15s ease;
+      }
+
+      .nav-links a:hover {
+        color: #ffffff;
+      }
+
+      .nav-cta {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 8px 16px;
+        border-radius: 999px;
+        background: linear-gradient(135deg, #9333ea, #7e22ce);
+        color: #ffffff;
+        font-size: 0.8rem;
+        font-weight: 600;
+        white-space: nowrap;
+        flex-shrink: 0;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        transition: opacity 0.2s ease, transform 0.15s ease;
+      }
+
+      .nav-cta:hover {
+        opacity: 0.94;
+        transform: translateY(-1px);
+      }
+
+      /* Hero */
+      .hero {
+        padding: 76px 0 42px;
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 20px;
+      }
+
+      .kicker {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.72rem;
+        letter-spacing: 0.15em;
+        text-transform: uppercase;
+        color: var(--purple-bright);
+        margin: 0;
+      }
+
+      .hero h1 {
+        margin: 0;
+        font-size: clamp(2.55rem, 6vw, 4.35rem);
+        line-height: 1.04;
+        letter-spacing: -0.03em;
+        text-wrap: balance;
+        max-width: 15ch;
+      }
+
+      .hero h1 span {
+        background: linear-gradient(120deg, #f5f3ff 15%, #c084fc 60%, #9333ea 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+
+      .hero-sub {
+        margin: 0;
+        max-width: 56ch;
+        color: #c8bee6;
+        font-size: 1.04rem;
+      }
+
+      .hero-actions {
+        margin-top: 6px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+      }
+
+      .btn-primary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 9px;
+        padding: 14px 26px;
+        border-radius: 999px;
+        background: #ffffff;
+        color: #090611;
+        font-family: inherit;
+        font-size: 0.92rem;
+        font-weight: 700;
+        border: 0;
+        cursor: pointer;
+        box-shadow: 0 14px 40px rgba(147, 51, 234, 0.34);
+        transition: transform 0.16s ease, background-color 0.2s ease;
+        white-space: nowrap;
+      }
+
+      .btn-primary:hover {
+        background: #f3e8ff;
+        transform: translateY(-1px);
+      }
+
+      .btn-secondary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 14px 22px;
+        border-radius: 999px;
+        border: 1px solid rgba(192, 132, 252, 0.32);
+        background: rgba(147, 51, 234, 0.12);
+        color: #f5f3ff;
+        font-family: inherit;
+        font-size: 0.9rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background-color 0.2s ease, border-color 0.2s ease;
+        white-space: nowrap;
+      }
+
+      .btn-secondary:hover {
+        background: rgba(147, 51, 234, 0.22);
+        border-color: rgba(192, 132, 252, 0.55);
+      }
+
+      .hero-meta {
+        margin: 0;
+        font-size: 0.78rem;
+        color: var(--muted);
+      }
+
+      .metrics {
+        margin-top: 16px;
+        width: 100%;
+        max-width: 860px;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+      }
+
+      .metric-card {
+        border-radius: 16px;
+        border: 1px solid var(--border);
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.015));
+        padding: 18px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .metric-val {
+        font-family: 'Outfit', sans-serif;
+        font-size: 1.5rem;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .metric-lbl {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.67rem;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      /* Sections */
+      section {
+        padding: 52px 0;
+      }
+
+      .sec-head {
+        text-align: center;
+        margin-bottom: 28px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .sec-head h2 {
+        margin: 0;
+        font-size: clamp(1.9rem, 4vw, 2.65rem);
+        letter-spacing: -0.02em;
+      }
+
+      .sec-head h2 em {
+        font-style: normal;
+        color: var(--purple-bright);
+      }
+
+      .sec-head p.sec-sub {
+        margin: 0;
+        max-width: 54ch;
+        color: var(--muted);
+        font-size: 0.94rem;
+      }
+
+      /* Simple Cards Grid (Funciones) */
+      .features-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 14px;
+      }
+
+      .simple-card {
+        border-radius: 18px;
+        border: 1px solid var(--border);
+        background: linear-gradient(160deg, rgba(255, 255, 255, 0.04) 0%, rgba(88, 28, 135, 0.08) 100%);
+        padding: 22px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        transition: border-color 0.2s ease, transform 0.18s ease, background-color 0.2s ease;
+      }
+
+      .simple-card:hover {
+        border-color: var(--border-purple);
+        transform: translateY(-2px);
+      }
+
+      .card-icon {
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        background: rgba(147, 51, 234, 0.18);
+        border: 1px solid rgba(192, 132, 252, 0.3);
+        color: #e9d5ff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .simple-card h3 {
+        margin: 2px 0 0;
+        font-size: 1.05rem;
+        font-weight: 700;
+      }
+
+      .simple-card p {
+        margin: 0;
+        font-size: 0.85rem;
+        color: var(--muted);
+        line-height: 1.55;
+      }
+
+      /* Interactive Captures Showcase */
+      .showcase-box {
+        border-radius: 22px;
+        border: 1px solid var(--border);
+        background: linear-gradient(180deg, rgba(20, 13, 38, 0.92) 0%, rgba(10, 6, 19, 0.96) 100%);
+        padding: 22px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+
+      .tab-bar {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+      }
+
+      .tab-btn {
+        padding: 8px 16px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.03);
+        color: var(--muted);
+        font-family: inherit;
+        font-size: 0.82rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.18s ease;
+      }
+
+      .tab-btn.active {
+        background: linear-gradient(135deg, #9333ea, #7e22ce);
+        color: #ffffff;
+        border-color: rgba(192, 132, 252, 0.5);
+      }
+
+      .mock-frame {
+        border-radius: 16px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: #080511;
+        overflow: hidden;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      }
+
+      .mock-chrome {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 14px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+        background: rgba(255, 255, 255, 0.02);
+      }
+
+      .dots {
+        display: flex;
+        gap: 6px;
+      }
+
+      .dots span {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.18);
+      }
+
+      .mock-url {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.7rem;
+        color: var(--muted);
+      }
+
+      .mock-panel {
+        display: none;
+        padding: 20px;
+      }
+
+      .mock-panel.active {
+        display: block;
+      }
+
+      /* Preview 1: Player & Catalog */
+      .preview-layout {
+        display: grid;
+        grid-template-columns: 200px 1fr;
+        gap: 18px;
+      }
+
+      .preview-side {
+        border-radius: 12px;
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        background: rgba(255, 255, 255, 0.02);
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .preview-nav-item {
+        padding: 7px 10px;
+        border-radius: 8px;
+        font-size: 0.78rem;
+        color: var(--muted);
+      }
+
+      .preview-nav-item.on {
+        background: rgba(147, 51, 234, 0.24);
+        color: #f5f3ff;
+        font-weight: 600;
+      }
+
+      .preview-main {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .preview-hero-card {
+        border-radius: 14px;
+        background: linear-gradient(125deg, #4c1d95 0%, #7e22ce 55%, #1e1038 100%);
+        padding: 18px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+
+      .preview-art {
+        width: 58px;
+        height: 58px;
+        border-radius: 10px;
+        object-fit: cover;
+        background: #140b29;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+      }
+
+      .track-rows {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .track-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.06);
+        background: rgba(255, 255, 255, 0.02);
+        font-size: 0.82rem;
+      }
+
+      .track-row strong {
+        display: block;
+        color: #ffffff;
+      }
+
+      .track-row span {
+        font-size: 0.75rem;
+        color: var(--muted);
+      }
+
+      /* Preview 2: Lyrics & EQ */
+      .lyrics-eq-grid {
+        display: grid;
+        grid-template-columns: 1.2fr 0.8fr;
+        gap: 16px;
+      }
+
+      .lyrics-card {
+        border-radius: 14px;
+        background: linear-gradient(180deg, rgba(107, 33, 168, 0.35), rgba(14, 9, 27, 0.9));
+        border: 1px solid rgba(192, 132, 252, 0.24);
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .lyric-line {
+        font-family: 'Outfit', sans-serif;
+        font-size: 1.15rem;
+        color: rgba(245, 243, 255, 0.4);
+        font-weight: 600;
+      }
+
+      .lyric-line.now {
+        font-size: 1.38rem;
+        color: #ffffff;
+      }
+
+      .eq-card {
+        border-radius: 14px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: rgba(255, 255, 255, 0.02);
+        padding: 18px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 14px;
+      }
+
+      .eq-bars {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-around;
+        height: 110px;
+        padding: 10px 6px 0;
+        border-radius: 10px;
+        background: rgba(0, 0, 0, 0.3);
+      }
+
+      .eq-col {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.65rem;
+        color: var(--muted);
+      }
+
+      .eq-bar {
+        width: 12px;
+        border-radius: 999px;
+        background: linear-gradient(180deg, #e9d5ff, #9333ea);
+      }
+
+      /* Preview 3: Wrapped & Together */
+      .social-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+      }
+
+      .wrapped-card {
+        border-radius: 14px;
+        background: linear-gradient(145deg, #581c87, #2e1065 60%, #120826);
+        border: 1px solid rgba(192, 132, 252, 0.35);
+        padding: 20px;
+      }
+
+      .room-card {
+        border-radius: 14px;
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        background: rgba(255, 255, 255, 0.025);
+        padding: 20px;
+      }
+
+      /* Downloads Panel */
+      .dl-panel {
+        border-radius: 22px;
+        border: 1px solid var(--border);
+        background: linear-gradient(180deg, rgba(18, 11, 34, 0.94), rgba(10, 6, 19, 0.96));
+        padding: 32px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+
+      .dl-panel-head {
+        text-align: center;
+      }
+
+      .dl-panel-head h3 {
+        margin: 0 0 6px;
+        font-size: 1.5rem;
+      }
+
+      .dl-panel-head p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+
+      .notice-box {
+        display: none;
+        border-radius: 12px;
+        border: 1px solid rgba(192, 132, 252, 0.45);
+        background: rgba(88, 28, 135, 0.32);
+        padding: 12px 16px;
+        font-size: 0.84rem;
+        color: #f3e8ff;
+      }
+
+      .notice-box.visible {
+        display: block;
+      }
+
+      .apk-banner {
+        border-radius: 16px;
+        background: linear-gradient(95deg, #6b21a8, #7e22ce, #9333ea);
+        padding: 20px 22px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+        box-shadow: 0 14px 38px rgba(147, 51, 234, 0.28);
+      }
+
+      .apk-banner-left {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .apk-icon {
+        width: 44px;
+        height: 44px;
+        border-radius: 11px;
+        background: rgba(0, 0, 0, 0.26);
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        font-size: 1.15rem;
+      }
+
+      .apk-banner h4 {
+        margin: 0;
+        font-size: 1.06rem;
+      }
+
+      .apk-banner p {
+        margin: 2px 0 0;
+        font-size: 0.82rem;
+        color: rgba(255, 255, 255, 0.88);
+      }
+
+      .apk-action {
+        padding: 10px 18px;
+        border-radius: 999px;
+        background: #ffffff;
+        color: #090611;
+        font-size: 0.82rem;
+        font-weight: 700;
+        white-space: nowrap;
+        cursor: pointer;
+        border: 0;
+        font-family: inherit;
+        transition: background-color 0.16s ease;
+      }
+
+      .apk-action:hover {
+        background: #f3e8ff;
+      }
+
+      .sub-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+      }
+
+      .sub-card {
+        text-align: left;
+        border-radius: 14px;
+        border: 1px solid var(--border);
+        background: var(--card);
+        padding: 17px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        cursor: pointer;
+        color: inherit;
+        font-family: inherit;
+        transition: background-color 0.18s ease, border-color 0.18s ease;
+      }
+
+      .sub-card:hover {
+        background: var(--card-hover);
+        border-color: var(--border-purple);
+      }
+
+      .sub-tag {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.68rem;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--purple-bright);
+      }
+
+      .sub-title {
+        font-family: 'Outfit', sans-serif;
+        font-size: 0.96rem;
+        font-weight: 700;
+      }
+
+      .sub-desc {
+        font-size: 0.8rem;
+        color: var(--muted);
+      }
+
+      /* Changelog */
+      .changelog {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .chg-card {
+        border-radius: 16px;
+        border: 1px solid var(--border);
+        background: var(--card);
+        padding: 20px 22px;
+      }
+
+      .chg-top {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.75rem;
+        margin-bottom: 6px;
+      }
+
+      .chg-top span:first-child {
+        color: var(--purple-bright);
+        font-weight: 600;
+      }
+
+      .chg-top span:last-child {
+        color: var(--muted);
+      }
+
+      .chg-card h3 {
+        margin: 0 0 8px;
+        font-size: 1.05rem;
+      }
+
+      .chg-card ul {
+        margin: 0;
+        padding-left: 18px;
+        font-size: 0.85rem;
+        color: #cbc1e6;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+
+      /* FAQ Accordion */
+      .faq-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        max-width: 820px;
+        margin: 0 auto;
+      }
+
+      .faq-item {
+        border-radius: 15px;
+        border: 1px solid var(--border);
+        background: var(--card);
+        overflow: hidden;
+        transition: border-color 0.18s ease;
+      }
+
+      .faq-item[open] {
+        border-color: var(--border-purple);
+        background: rgba(147, 51, 234, 0.06);
+      }
+
+      .faq-item summary {
+        list-style: none;
+        cursor: pointer;
+        padding: 18px 20px;
+        font-family: 'Outfit', sans-serif;
+        font-weight: 600;
+        font-size: 1rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+
+      .faq-item summary::-webkit-details-marker {
+        display: none;
+      }
+
+      .faq-chevron {
+        color: var(--purple-bright);
+        font-size: 1.15rem;
+        transition: transform 0.2s ease;
+        flex-shrink: 0;
+      }
+
+      .faq-item[open] .faq-chevron {
+        transform: rotate(45deg);
+      }
+
+      .faq-body {
+        padding: 0 20px 18px;
+        font-size: 0.88rem;
+        color: #cbc1e6;
+        line-height: 1.6;
+      }
+
+      /* Instant Install Modal */
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 80;
+        background: rgba(4, 2, 10, 0.8);
+        backdrop-filter: blur(8px);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 18px;
+      }
+
+      .modal-backdrop.open {
+        display: flex;
+      }
+
+      .modal-card {
+        width: 100%;
+        max-width: 520px;
+        border-radius: 22px;
+        border: 1px solid rgba(192, 132, 252, 0.35);
+        background: linear-gradient(165deg, #160c2d 0%, #0b0617 100%);
+        padding: 26px;
+        box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .modal-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 14px;
+      }
+
+      .modal-head h3 {
+        margin: 0;
+        font-size: 1.25rem;
+      }
+
+      .modal-close {
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        color: #ffffff;
+        width: 32px;
+        height: 32px;
+        border-radius: 999px;
+        cursor: pointer;
+        font-size: 1rem;
+      }
+
+      .modal-options {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .modal-opt {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 14px 16px;
+        border-radius: 14px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.04);
+        color: #ffffff;
+        cursor: pointer;
+        text-align: left;
+        font-family: inherit;
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+      }
+
+      .modal-opt:hover {
+        border-color: rgba(192, 132, 252, 0.5);
+        background: rgba(147, 51, 234, 0.16);
+      }
+
+      .modal-opt.primary {
+        background: linear-gradient(135deg, #7e22ce, #9333ea);
+        border-color: rgba(233, 213, 255, 0.45);
+      }
+
+      .modal-opt strong {
+        display: block;
+        font-size: 0.94rem;
+      }
+
+      .modal-opt small {
+        display: block;
+        font-size: 0.78rem;
+        color: rgba(255, 255, 255, 0.8);
+      }
+
+      footer {
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+        padding: 28px 0 44px;
+        margin-top: 28px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 14px;
+        font-size: 0.82rem;
+        color: var(--muted);
+      }
+
+      .footer-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 18px;
+      }
+
+      .footer-links a:hover {
+        color: #ffffff;
+      }
+
+      @media (max-width: 860px) {
+        .nav-links {
+          display: none;
+        }
+        .metrics {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .features-grid,
+        .sub-grid,
+        .preview-layout,
+        .lyrics-eq-grid,
+        .social-grid {
+          grid-template-columns: 1fr;
+        }
+        .dl-panel {
+          padding: 20px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="topbar-wrap">
+      <header class="topbar">
+        <a href="#inicio" class="brand">
+          <img
+            src="./assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png"
+            alt="Logo MeloDix"
+          />
+          <span>MeloDix</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Navegación principal">
+          <a href="#funciones">Funciones</a>
+          <a href="#capturas">Capturas</a>
+          <a href="#descargar">Descargas</a>
+          <a href="#faq">FAQ</a>
+        </nav>
+
+        <a href="#descargar" class="nav-cta" id="nav-cta-btn">Instalar App</a>
+      </header>
+    </div>
+
+    <main class="container" id="inicio">
+      <section class="hero" aria-label="Presentación de MeloDix">
+        <p class="kicker">Código abierto · Android · Escritorio · Web</p>
+        <h1>Tu música libre con <span>MeloDix</span></h1>
+        <p class="hero-sub">
+          Reproductor musical gratuito bajo licencia GPL-3.0 con catálogo global, letras sincronizadas, ecualizador de 5 bandas, Wrapped anual y salas para escuchar en grupo.
+        </p>
+
+        <div class="hero-actions">
+          <button type="button" id="hero-apk-btn" class="btn-primary">
+            <span id="hero-btn-label">Instalar Web App al instante</span>
+          </button>
+          <a href="./" data-player-link class="btn-secondary">
+            <span>Abrir reproductor web</span>
+          </a>
+        </div>
+
+        <p class="hero-meta">Android 8.0+ · Windows · macOS · iOS · Sin anuncios · GPL-3.0</p>
+
+        <div class="metrics">
+          <div class="metric-card">
+            <span class="metric-val">300+</span>
+            <span class="metric-lbl">Artistas verificados</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-val">20</span>
+            <span class="metric-lbl">Géneros musicales</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-val">5 Bandas</span>
+            <span class="metric-lbl">Ecualizador Web Audio</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-val">GPL-3.0</span>
+            <span class="metric-lbl">Código abierto</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- FUNCIONES -->
+      <section id="funciones" aria-label="Funciones principales">
+        <div class="sec-head">
+          <p class="kicker">Características</p>
+          <h2>Todo lo que necesitas, <em>en tarjetas simples</em></h2>
+          <p class="sec-sub">
+            Diseñado para escuchar música sin distracciones, tanto en el móvil como en tu ordenador.
+          </p>
+        </div>
+
+        <div class="features-grid">
+          <article class="simple-card">
+            <div class="card-icon" aria-hidden="true">♪</div>
+            <h3>Catálogo global y local</h3>
+            <p>Más de 300 artistas de España, Latinoamérica y listas internacionales con álbumes, singles y sesiones completas.</p>
+          </article>
+
+          <article class="simple-card">
+            <div class="card-icon" aria-hidden="true">¶</div>
+            <h3>Letras sincronizadas</h3>
+            <p>Sigue cada verso en tiempo real con fuentes combinadas, tamaño ampliable (A / A+ / A++) y color adaptativo.</p>
+          </article>
+
+          <article class="simple-card">
+            <div class="card-icon" aria-hidden="true">≡</div>
+            <h3>Ecualizador de 5 bandas</h3>
+            <p>Motor Web Audio de baja latencia con preajustes (Bass Boost, Vocal, Club) y ajuste manual por frecuencia.</p>
+          </article>
+
+          <article class="simple-card">
+            <div class="card-icon" aria-hidden="true">∞</div>
+            <h3>Escuchar Juntos</h3>
+            <p>Crea salas en grupo e invita a tus amigos para reproducir exactamente la misma cola y segundo en vivo.</p>
+          </article>
+
+          <article class="simple-card">
+            <div class="card-icon" aria-hidden="true">★</div>
+            <h3>MeloDix Wrapped</h3>
+            <p>Resumen interactivo con tus horas escuchadas, artistas favoritos y perfil musical guardado en tu cuenta.</p>
+          </article>
+
+          <article class="simple-card">
+            <div class="card-icon" aria-hidden="true">☁</div>
+            <h3>Nube y archivos locales</h3>
+            <p>Sincroniza playlists con Google o correo electrónico, y carga tus propios archivos MP3, FLAC, WAV y OGG.</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- CAPTURAS / VISTAS -->
+      <section id="capturas" aria-label="Capturas interactivas de MeloDix">
+        <div class="sec-head">
+          <p class="kicker">Vista previa</p>
+          <h2>Explora la interfaz de <em>MeloDix</em></h2>
+          <p class="sec-sub">
+            Cambia de pestaña para ver el reproductor principal, las letras con ecualizador y la experiencia social.
+          </p>
+        </div>
+
+        <div class="showcase-box">
+          <div class="tab-bar" role="tablist" aria-label="Pantallas de MeloDix">
+            <button type="button" class="tab-btn active" data-tab="player" role="tab" aria-selected="true">
+              Reproductor y Catálogo
+            </button>
+            <button type="button" class="tab-btn" data-tab="lyrics" role="tab" aria-selected="false">
+              Letras y Ecualizador
+            </button>
+            <button type="button" class="tab-btn" data-tab="social" role="tab" aria-selected="false">
+              Wrapped y Salas en grupo
+            </button>
+          </div>
+
+          <div class="mock-frame">
+            <div class="mock-chrome">
+              <div class="dots" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </div>
+              <span class="mock-url">melodix.app · Interfaz v0.4</span>
+            </div>
+
+            <div class="mock-panel active" id="panel-player">
+              <div class="preview-layout">
+                <div class="preview-side">
+                  <div class="preview-nav-item on">Inicio</div>
+                  <div class="preview-nav-item">Explorar catálogo</div>
+                  <div class="preview-nav-item">Tu biblioteca</div>
+                  <div class="preview-nav-item">Escuchar Juntos</div>
+                  <div class="preview-nav-item">MeloDix Wrapped</div>
+                </div>
+                <div class="preview-main">
+                  <div class="preview-hero-card">
+                    <div style="display:flex;align-items:center;gap:14px;">
+                      <img
+                        src="./assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png"
+                        alt="Portada MeloDix"
+                        class="preview-art"
+                      />
+                      <div>
+                        <span class="kicker" style="color:#e9d5ff;">En reproducción · Audio HD</span>
+                        <h3 style="margin:2px 0 0;font-size:1.25rem;">Urbano &amp; Éxitos Globales</h3>
+                      </div>
+                    </div>
+                    <a href="./" data-player-link class="apk-action">Probar en vivo</a>
+                  </div>
+
+                  <div class="track-rows">
+                    <div class="track-row">
+                      <div>
+                        <strong>Catálogo verificado de 21 países</strong>
+                        <span>España, Puerto Rico, Colombia, Argentina, México y Brasil</span>
+                      </div>
+                      <span class="font-mono">300+ artistas</span>
+                    </div>
+                    <div class="track-row">
+                      <div>
+                        <strong>Cola continua con reproducción sin pausas</strong>
+                        <span>Compatible con Chrome, Safari, Windows, macOS y Android</span>
+                      </div>
+                      <span class="font-mono">HD Audio</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="mock-panel" id="panel-lyrics">
+              <div class="lyrics-eq-grid">
+                <div class="lyrics-card">
+                  <span class="kicker" style="color:#e9d5ff;">Letras sincronizadas · A++</span>
+                  <div class="lyric-line">Sube el volumen cuando caiga la noche</div>
+                  <div class="lyric-line now">Cada acorde brilla en ultravioleta</div>
+                  <div class="lyric-line">Sincronizado al milisegundo en pantalla completa</div>
+                </div>
+                <div class="eq-card">
+                  <div>
+                    <span class="kicker">Ecualizador Web Audio</span>
+                    <h4 style="margin:4px 0 0;">Preajuste: Club Ultravioleta</h4>
+                  </div>
+                  <div class="eq-bars" aria-hidden="true">
+                    <div class="eq-col"><div class="eq-bar" style="height:72px;"></div><span>60Hz</span></div>
+                    <div class="eq-col"><div class="eq-bar" style="height:54px;"></div><span>230Hz</span></div>
+                    <div class="eq-col"><div class="eq-bar" style="height:44px;"></div><span>910Hz</span></div>
+                    <div class="eq-col"><div class="eq-bar" style="height:64px;"></div><span>3.6kHz</span></div>
+                    <div class="eq-col"><div class="eq-bar" style="height:78px;"></div><span>14kHz</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="mock-panel" id="panel-social">
+              <div class="social-grid">
+                <div class="wrapped-card">
+                  <span class="kicker" style="color:#e9d5ff;">MeloDix Wrapped 2026</span>
+                  <h3 style="margin:6px 0 6px;font-size:1.35rem;">Tu resumen anual interactivo</h3>
+                  <p style="margin:0;font-size:0.86rem;color:#e9d5ff;">
+                    Consulta tus minutos totales, artistas más escuchados y comparte tus tarjetas por año.
+                  </p>
+                </div>
+                <div class="room-card">
+                  <span class="kicker">Salas en tiempo real</span>
+                  <h3 style="margin:6px 0 6px;font-size:1.35rem;">Escuchar Juntos</h3>
+                  <p style="margin:0;font-size:0.86rem;color:var(--muted);">
+                    Envía una invitación a tus amigos para compartir exactamente la misma pista, pausa y avance sincronizados.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- DESCARGAS -->
+      <section id="descargar" aria-label="Descargas e instalación de MeloDix">
+        <div class="sec-head">
+          <p class="kicker">Descargas</p>
+          <h2>Obtén <em>MeloDix</em> en tu dispositivo</h2>
+          <p class="sec-sub">
+            Instala la Web App en segundos hoy mismo o descarga el paquete APK nativo cuando esté publicado.
+          </p>
+        </div>
+
+        <div class="dl-panel">
+          <div class="dl-panel-head">
+            <h3 id="apk-heading">Instalación rápida y APK Universal v0.4</h3>
+            <p id="apk-sub">Comprobando compilación APK en GitHub Releases...</p>
+          </div>
+
+          <div id="portal-notice" class="notice-box" role="status"></div>
+
+          <div class="apk-banner">
+            <div class="apk-banner-left">
+              <div class="apk-icon" aria-hidden="true">↓</div>
+              <div>
+                <h4 id="banner-title">MeloDix App Instantánea + APK Android</h4>
+                <p id="apk-meta">Instalable en Android, iOS y PC ahora · APK nativo en GitHub Releases</p>
+              </div>
+            </div>
+            <button type="button" id="apk-banner-cta" class="apk-action">
+              Instalar ahora
+            </button>
+          </div>
+
+          <div class="sub-grid">
+            <a href="./?install=1" data-install-link class="sub-card">
+              <span class="sub-tag">Instalación inmediata</span>
+              <span class="sub-title">Web App en pantalla completa</span>
+              <span class="sub-desc">Instala MeloDix con icono propio en Android, iPhone, Windows o Mac al instante.</span>
+            </a>
+
+            <button type="button" id="win-bat-btn" class="sub-card">
+              <span class="sub-tag">Escritorio</span>
+              <span class="sub-title">Lanzador Windows (.bat)</span>
+              <span class="sub-desc">Descarga directa para abrir MeloDix como ventana de escritorio independiente.</span>
+            </button>
+
+            <a
+              id="tv-apk-link"
+              href="https://github.com/josemanueldob-bit/MeloDix/actions"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="sub-card"
+            >
+              <span class="sub-tag">Android Nativo</span>
+              <span class="sub-title" id="apk-card-title">Compilación APK (GitHub)</span>
+              <span class="sub-desc" id="apk-card-desc">Proyecto Capacitor listo para compilar MeloDix.apk en GitHub Actions.</span>
+            </a>
+
+            <a href="./?install=1" data-install-link class="sub-card">
+              <span class="sub-tag">iPhone e iPad</span>
+              <span class="sub-title">Añadir a inicio en Safari</span>
+              <span class="sub-desc">Abre en Safari, pulsa Compartir y elige Añadir a pantalla de inicio.</span>
+            </a>
+
+            <a href="./" data-player-link class="sub-card">
+              <span class="sub-tag">macOS · Linux · Web</span>
+              <span class="sub-title">Abrir reproductor Web</span>
+              <span class="sub-desc">Escucha directamente sin instalar nada desde cualquier navegador moderno.</span>
+            </a>
+
+            <a href="#novedades" class="sub-card">
+              <span class="sub-tag">Actualizaciones</span>
+              <span class="sub-title">Notas de la versión v0.4</span>
+              <span class="sub-desc">Consulta el catálogo global, mejoras de letras y compatibilidad móvil.</span>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <!-- NOVEDADES -->
+      <section id="novedades" aria-label="Novedades y actualizaciones">
+        <div class="sec-head">
+          <p class="kicker">Historial</p>
+          <h2>Novedades <em>recientes</em></h2>
+        </div>
+
+        <div class="changelog">
+          <article class="chg-card">
+            <div class="chg-top">
+              <span>v0.4 · Catálogo Global &amp; Portal Web</span>
+              <span>Diciembre 2026</span>
+            </div>
+            <h3>Catálogo de España y Latinoamérica + Web oficial e instalación directa</h3>
+            <ul>
+              <li>Más de 300 artistas verificados de 21 países y 20 géneros oficiales con singles y colaboraciones enlazadas.</li>
+              <li>Web pública independiente en GitHub Pages con instalación instantánea de Web App y descarga automática de APK.</li>
+              <li>Letras sincronizadas ampliadas con tamaño configurable (A / A+ / A++) y diseño optimizado para móvil.</li>
+            </ul>
+          </article>
+
+          <article class="chg-card">
+            <div class="chg-top">
+              <span>v0.3 · Experiencia Social y Wrapped</span>
+              <span>2026</span>
+            </div>
+            <h3>MeloDix Wrapped, Escuchar Juntos y Ecualizador de 5 bandas</h3>
+            <ul>
+              <li>Salas en tiempo real para escuchar música sincronizada con amigos e invitaciones instantáneas.</li>
+              <li>Sincronización opcional en la nube con Firebase y soporte para audio local (MP3, FLAC, WAV, OGG).</li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <!-- FAQ -->
+      <section id="faq" aria-label="Preguntas frecuentes">
+        <div class="sec-head">
+          <p class="kicker">Ayuda</p>
+          <h2>Preguntas <em>frecuentes</em></h2>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>
+              <span>¿Cómo instalo MeloDix ahora mismo mientras sale el APK?</span>
+              <span class="faq-chevron">+</span>
+            </summary>
+            <div class="faq-body">
+              Pulsa <strong>Instalar Web App al instante</strong> arriba. Se abrirá el reproductor con el asistente de instalación para añadir MeloDix directamente a la pantalla de inicio de tu móvil Android, iPhone o escritorio con su propio icono y sin barras del navegador.
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>¿Dónde aparecerá el archivo .apk cuando lo compile?</span>
+              <span class="faq-chevron">+</span>
+            </summary>
+            <div class="faq-body">
+              Cuando subas el proyecto a tu repositorio de GitHub y ejecutes el flujo <em>Build Android APK</em> en GitHub Actions, la página web detectará automáticamente el archivo <strong>MeloDix.apk</strong> publicado en Releases y cambiará los botones a descarga directa.
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>¿Es gratis y seguro usar MeloDix?</span>
+              <span class="faq-chevron">+</span>
+            </summary>
+            <div class="faq-body">
+              Sí. MeloDix es software libre bajo licencia GNU GPL-3.0. No tiene anuncios, ni cuotas de pago, y puedes consultar su funcionamiento en el código fuente del proyecto.
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>¿Puedo guardar mis playlists y usar mis propios archivos MP3 o FLAC?</span>
+              <span class="faq-chevron">+</span>
+            </summary>
+            <div class="faq-body">
+              Sí. Puedes escuchar el catálogo en línea, crear listas personalizadas sincronizadas con tu cuenta o cargar tus propios archivos de audio locales en formato MP3, FLAC, WAV u OGG.
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>¿Qué diferencia hay entre la Web App instalable y el APK?</span>
+              <span class="faq-chevron">+</span>
+            </summary>
+            <div class="faq-body">
+              Ambas ofrecen exactamente el mismo reproductor, catálogo, letras y ecualizador. La Web App se instala en 3 segundos sin activar "orígenes desconocidos" y funciona en Android, iOS y PC; el APK es ideal si prefieres un instalador Android tradicional.
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <footer>
+        <span>© 2026 MeloDix · Licencia GNU GPL-3.0</span>
+        <div class="footer-links">
+          <a href="#funciones">Funciones</a>
+          <a href="#descargar">Descargas</a>
+          <a href="#faq">FAQ</a>
+          <a href="./" data-player-link>Abrir reproductor</a>
+        </div>
+      </footer>
+    </main>
+
+    <!-- Instant Install Modal when APK is not yet published -->
+    <div
+      id="install-modal"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="install-modal-title"
+    >
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <p class="kicker" style="margin-bottom:4px;">Instalación sin esperas</p>
+            <h3 id="install-modal-title">Instalar MeloDix en tu dispositivo</h3>
+          </div>
+          <button type="button" id="close-install-modal" class="modal-close" aria-label="Cerrar ventana">
+            ✕
+          </button>
+        </div>
+
+        <p style="margin:0;font-size:0.86rem;color:#cbc1e6;">
+          El archivo <strong>.apk</strong> aún no está publicado en GitHub Releases, pero puedes instalar MeloDix al instante como aplicación independiente sin esperar:
+        </p>
+
+        <div class="modal-options">
+          <a href="./?install=1" id="modal-pwa-link" class="modal-opt primary">
+            <div>
+              <strong>Instalar App ahora (Android · iPhone · PC)</strong>
+              <small>Abre el asistente directo con icono propio y pantalla completa.</small>
+            </div>
+            <span aria-hidden="true">→</span>
+          </a>
+
+          <button type="button" id="modal-win-btn" class="modal-opt">
+            <div>
+              <strong>Descargar para Windows (.bat)</strong>
+              <small>Crea un lanzador directo en tu ordenador al instante.</small>
+            </div>
+            <span aria-hidden="true">↓</span>
+          </button>
+
+          <a
+            id="modal-actions-link"
+            href="https://github.com/josemanueldob-bit/MeloDix/actions"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="modal-opt"
+          >
+            <div>
+              <strong>Compilar archivo .apk en GitHub Actions</strong>
+              <small>Para administradores: abre el repositorio y genera MeloDix.apk.</small>
+            </div>
+            <span aria-hidden="true">↗</span>
+          </a>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        var PLAYER_LIVE_URL = 'https://ais-pre-gll7u4ka5spu42dsx2uzu2-728295746620.europe-west3.run.app';
+        var isGitHubPages = window.location.hostname.endsWith('github.io');
+        var ghOwner = isGitHubPages ? window.location.hostname.split('.')[0] : 'josemanueldob-bit';
+        var ghPathParts = window.location.pathname.split('/').filter(Boolean);
+        var ghRepo = isGitHubPages && ghPathParts.length > 0 ? ghPathParts[0] : 'MeloDix';
+        var repoSlug = ghOwner + '/' + ghRepo;
+        var baseOrigin = isGitHubPages ? PLAYER_LIVE_URL : window.location.origin;
+        var resolvedPlayerUrl = baseOrigin + '/';
+        var resolvedInstallUrl = baseOrigin + '/?install=1';
+
+        var playerLinks = document.querySelectorAll('[data-player-link]');
+        for (var i = 0; i < playerLinks.length; i++) {
+          playerLinks[i].setAttribute('href', resolvedPlayerUrl);
+        }
+
+        var installLinks = document.querySelectorAll('[data-install-link]');
+        for (var j = 0; j < installLinks.length; j++) {
+          installLinks[j].setAttribute('href', resolvedInstallUrl);
+        }
+
+        document.getElementById('modal-pwa-link').setAttribute('href', resolvedInstallUrl);
+        var actionsUrl = 'https://github.com/' + repoSlug + '/actions';
+        document.getElementById('modal-actions-link').setAttribute('href', actionsUrl);
+        document.getElementById('tv-apk-link').setAttribute('href', actionsUrl);
+
+        // Showcase tabs
+        var tabBtns = document.querySelectorAll('.tab-btn');
+        for (var t = 0; t < tabBtns.length; t++) {
+          tabBtns[t].addEventListener('click', function () {
+            var target = this.getAttribute('data-tab');
+            for (var k = 0; k < tabBtns.length; k++) {
+              tabBtns[k].classList.remove('active');
+              tabBtns[k].setAttribute('aria-selected', 'false');
+            }
+            this.classList.add('active');
+            this.setAttribute('aria-selected', 'true');
+
+            var panels = document.querySelectorAll('.mock-panel');
+            for (var p = 0; p < panels.length; p++) {
+              panels[p].classList.remove('active');
+            }
+            var activePanel = document.getElementById('panel-' + target);
+            if (activePanel) activePanel.classList.add('active');
+          });
+        }
+
+        var apkState = {
+          available: false,
+          downloadUrl: 'https://github.com/' + repoSlug + '/releases/latest/download/MeloDix.apk',
+          actionsPageUrl: actionsUrl,
+          sizeBytes: null
+        };
+
+        var noticeEl = document.getElementById('portal-notice');
+        var subEl = document.getElementById('apk-sub');
+        var metaEl = document.getElementById('apk-meta');
+        var bannerTitle = document.getElementById('banner-title');
+        var bannerCta = document.getElementById('apk-banner-cta');
+        var heroBtn = document.getElementById('hero-apk-btn');
+        var heroBtnLabel = document.getElementById('hero-btn-label');
+        var navCta = document.getElementById('nav-cta-btn');
+        var winBtn = document.getElementById('win-bat-btn');
+        var tvLink = document.getElementById('tv-apk-link');
+        var apkCardTitle = document.getElementById('apk-card-title');
+        var apkCardDesc = document.getElementById('apk-card-desc');
+
+        var modalEl = document.getElementById('install-modal');
+        var closeModalBtn = document.getElementById('close-install-modal');
+        var modalWinBtn = document.getElementById('modal-win-btn');
+
+        function openInstallModal() {
+          modalEl.classList.add('open');
+        }
+
+        function closeInstallModal() {
+          modalEl.classList.remove('open');
+        }
+
+        closeModalBtn.addEventListener('click', closeInstallModal);
+        modalEl.addEventListener('click', function (e) {
+          if (e.target === modalEl) closeInstallModal();
+        });
+        document.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape' && modalEl.classList.contains('open')) {
+            closeInstallModal();
+          }
+        });
+
+        function showNotice(msg) {
+          noticeEl.textContent = msg;
+          noticeEl.classList.add('visible');
+        }
+
+        function applyReleaseData(data) {
+          if (!data) return;
+          apkState = data;
+          if (data.available) {
+            subEl.textContent = 'Compilación Android APK lista para descargar e instalar directamente.';
+            bannerTitle.textContent = 'MeloDix Universal APK';
+            if (data.sizeBytes) {
+              metaEl.textContent = 'Android 8.0 – 16+ · ' + (data.sizeBytes / (1024 * 1024)).toFixed(1) + ' MB';
+            } else {
+              metaEl.textContent = 'Android 8.0 – 16+ · Descarga directa';
+            }
+            heroBtnLabel.textContent = 'Descargar MeloDix APK';
+            navCta.textContent = 'Descargar APK';
+            bannerCta.textContent = 'Descargar APK';
+            apkCardTitle.textContent = 'Descargar MeloDix.apk';
+            apkCardDesc.textContent = 'Instalador Android listo desde GitHub Releases.';
+            tvLink.href = data.downloadUrl;
+            tvLink.removeAttribute('target');
+            tvLink.setAttribute('download', 'MeloDix.apk');
+          } else {
+            subEl.textContent = 'Instalación instantánea disponible ahora mientras compilas el APK en GitHub.';
+            heroBtnLabel.textContent = 'Instalar App al instante';
+            navCta.textContent = 'Instalar App';
+            bannerCta.textContent = 'Instalar ahora';
+          }
+        }
+
+        function checkGitHubDirectly() {
+          fetch('https://api.github.com/repos/' + repoSlug + '/releases/latest')
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (rel) {
+              if (!rel || !rel.assets) {
+                applyReleaseData({ available: false, downloadUrl: apkState.downloadUrl, actionsPageUrl: apkState.actionsPageUrl, sizeBytes: null });
+                return;
+              }
+              var asset = rel.assets.find(function (a) {
+                return a.name && a.name.toLowerCase().endsWith('.apk');
+              });
+              if (asset && asset.browser_download_url) {
+                applyReleaseData({
+                  available: true,
+                  downloadUrl: asset.browser_download_url,
+                  actionsPageUrl: apkState.actionsPageUrl,
+                  sizeBytes: asset.size || null
+                });
+              } else {
+                applyReleaseData({ available: false, downloadUrl: apkState.downloadUrl, actionsPageUrl: apkState.actionsPageUrl, sizeBytes: null });
+              }
+            })
+            .catch(function () {
+              applyReleaseData({ available: false, downloadUrl: apkState.downloadUrl, actionsPageUrl: apkState.actionsPageUrl, sizeBytes: null });
+            });
+        }
+
+        if (isGitHubPages) {
+          checkGitHubDirectly();
+        } else {
+          fetch('/api/releases/apk-status')
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (data) {
+              if (data) applyReleaseData(data);
+              else checkGitHubDirectly();
+            })
+            .catch(checkGitHubDirectly);
+        }
+
+        function triggerPrimaryAction() {
+          if (apkState.available) {
+            window.location.href = apkState.downloadUrl;
+          } else {
+            openInstallModal();
+          }
+        }
+
+        heroBtn.addEventListener('click', triggerPrimaryAction);
+        bannerCta.addEventListener('click', triggerPrimaryAction);
+
+        function downloadWindowsBat() {
+          var content = [
+            '@echo off',
+            'set "MELODIX_URL=' + resolvedPlayerUrl + '"',
+            'where msedge >nul 2>nul && (start "" msedge --app="%MELODIX_URL%" & exit /b)',
+            'where chrome >nul 2>nul && (start "" chrome --app="%MELODIX_URL%" & exit /b)',
+            'start "" "%MELODIX_URL%"'
+          ].join('\r\n');
+          var blob = new Blob([content], { type: 'application/x-bat;charset=utf-8' });
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url;
+          a.download = 'MeloDix-Windows.bat';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+          closeInstallModal();
+          showNotice('Descargado MeloDix-Windows.bat. Haz doble clic para abrir MeloDix como aplicación de escritorio.');
+        }
+
+        winBtn.addEventListener('click', downloadWindowsBat);
+        modalWinBtn.addEventListener('click', downloadWindowsBat);
+      })();
+    </script>
+  </body>
+</html>

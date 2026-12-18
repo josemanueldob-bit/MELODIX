@@ -1,0 +1,1154 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && 'email' in request.auth.token
+        && 'email_verified' in request.auth.token
+        && request.auth.token.email == 'jose.manuel.dob@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTrackMap(t) {
+      return t is map
+        && t.keys().hasAll(['id', 'title', 'artist', 'album', 'genre', 'durationSec', 'year', 'sourceType', 'formatLabel', 'sampleRateLabel'])
+        && t.keys().hasOnly([
+          'id',
+          'canonicalId',
+          'title',
+          'artist',
+          'collaborators',
+          'artistBrowseId',
+          'album',
+          'genre',
+          'durationSec',
+          'year',
+          'coverUrl',
+          'sourceType',
+          'streamUrl',
+          'ytVideoId',
+          'streamProvider',
+          'isPreview',
+          'formatLabel',
+          'sampleRateLabel'
+        ])
+        && isValidId(t.id)
+        && t.title is string && t.title.size() >= 1 && t.title.size() <= 240
+        && t.artist is string && t.artist.size() >= 1 && t.artist.size() <= 200
+        && t.album is string && t.album.size() <= 200
+        && t.genre is string && t.genre.size() <= 80
+        && t.durationSec is number && t.durationSec >= 0 && t.durationSec <= 36000
+        && t.year is number && t.year >= 1900 && t.year <= 2100
+        && t.sourceType in ['synth', 'local', 'stream']
+        && t.formatLabel is string && t.formatLabel.size() <= 60
+        && t.sampleRateLabel is string && t.sampleRateLabel.size() <= 60
+        && (!('canonicalId' in t) || (t.canonicalId is string && t.canonicalId.size() <= 128))
+        && (!('artistBrowseId' in t) || (t.artistBrowseId is string && t.artistBrowseId.size() <= 120))
+        && (!('coverUrl' in t) || (t.coverUrl is string && t.coverUrl.size() <= 600))
+        && (!('streamUrl' in t) || (t.streamUrl is string && t.streamUrl.size() <= 800))
+        && (!('ytVideoId' in t) || (t.ytVideoId is string && t.ytVideoId.size() <= 40))
+        && (!('streamProvider' in t) || (t.streamProvider is string && t.streamProvider.size() <= 40))
+        && (!('isPreview' in t) || t.isPreview is bool)
+        && (!('collaborators' in t) || (t.collaborators is list && t.collaborators.size() <= 12));
+    }
+
+    function friendshipPairId(a, b) {
+      return a < b ? a + '__' + b : b + '__' + a;
+    }
+
+    function areFriends(a, b) {
+      return exists(/databases/$(database)/documents/friendships/$(friendshipPairId(a, b)));
+    }
+
+    function playlistDoc(playlistId) {
+      return get(/databases/$(database)/documents/sharedPlaylists/$(playlistId)).data;
+    }
+
+    function isPlaylistMember(playlistId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/sharedPlaylists/$(playlistId))
+        && (
+          playlistDoc(playlistId).ownerId == request.auth.uid
+          || request.auth.uid in playlistDoc(playlistId).memberUids
+        );
+    }
+
+    function isPlaylistEditor(playlistId) {
+      return isPlaylistMember(playlistId)
+        && (
+          playlistDoc(playlistId).ownerId == request.auth.uid
+          || (
+            exists(/databases/$(database)/documents/sharedPlaylists/$(playlistId)/members/$(request.auth.uid))
+            && get(/databases/$(database)/documents/sharedPlaylists/$(playlistId)/members/$(request.auth.uid)).data.role in ['owner', 'editor']
+          )
+        );
+    }
+
+    function roomDoc(roomId) {
+      return get(/databases/$(database)/documents/togetherRooms/$(roomId)).data;
+    }
+
+    function isRoomMember(roomId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/togetherRooms/$(roomId))
+        && (
+          roomDoc(roomId).ownerId == request.auth.uid
+          || request.auth.uid in roomDoc(roomId).memberUids
+        );
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'volume',
+          'eqPreset',
+          'eqGains',
+          'autoOpenLyricsOnPlay',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'volume',
+          'eqPreset',
+          'eqGains',
+          'autoOpenLyricsOnPlay',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.email is string
+        && data.email.size() >= 1
+        && data.email.size() <= 254
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.volume is number
+        && data.volume >= 0
+        && data.volume <= 1
+        && data.eqPreset is string
+        && data.eqPreset.size() >= 1
+        && data.eqPreset.size() <= 24
+        && data.eqGains is list
+        && data.eqGains.size() == 5
+        && data.eqGains[0] is number
+        && data.eqGains[1] is number
+        && data.eqGains[2] is number
+        && data.eqGains[3] is number
+        && data.eqGains[4] is number
+        && data.autoOpenLyricsOnPlay is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlaylist(data, userId, playlistId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'name',
+          'description',
+          'trackIds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'name',
+          'description',
+          'trackIds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == playlistId
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && data.description is string
+        && data.description.size() <= 240
+        && data.trackIds is list
+        && data.trackIds.size() <= 500
+        && (data.trackIds.size() == 0 || data.trackIds[0] is string)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudTrack(data, userId, trackId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'title',
+          'artist',
+          'album',
+          'genre',
+          'durationSec',
+          'year',
+          'streamProvider',
+          'formatLabel',
+          'sampleRateLabel',
+          'isFavorite',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'title',
+          'artist',
+          'artistBrowseId',
+          'album',
+          'genre',
+          'durationSec',
+          'year',
+          'coverUrl',
+          'streamUrl',
+          'ytVideoId',
+          'streamProvider',
+          'formatLabel',
+          'sampleRateLabel',
+          'isFavorite',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == trackId
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 200
+        && data.album is string && data.album.size() <= 200
+        && data.genre is string && data.genre.size() <= 80
+        && data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 36000
+        && data.year is number && data.year >= 1900 && data.year <= 2100
+        && data.streamProvider is string && data.streamProvider.size() <= 40
+        && data.formatLabel is string && data.formatLabel.size() <= 60
+        && data.sampleRateLabel is string && data.sampleRateLabel.size() <= 60
+        && data.isFavorite is bool
+        && data.updatedAt is timestamp
+        && (!('artistBrowseId' in data) || (data.artistBrowseId is string && data.artistBrowseId.size() <= 120))
+        && (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 600))
+        && (!('streamUrl' in data) || (data.streamUrl is string && data.streamUrl.size() <= 800))
+        && (!('ytVideoId' in data) || (data.ytVideoId is string && data.ytVideoId.size() <= 40));
+    }
+
+    function isValidListeningEvent(data, userId, eventId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'trackId',
+          'title',
+          'artist',
+          'album',
+          'genre',
+          'durationSec',
+          'listenedSec',
+          'dateKey',
+          'hour',
+          'playedAtMs',
+          'playedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'trackId',
+          'title',
+          'artist',
+          'album',
+          'genre',
+          'coverUrl',
+          'durationSec',
+          'listenedSec',
+          'dateKey',
+          'hour',
+          'playedAtMs',
+          'playedAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == eventId
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.trackId is string && data.trackId.size() >= 1 && data.trackId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 200
+        && data.album is string && data.album.size() <= 200
+        && data.genre is string && data.genre.size() <= 80
+        && (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 600))
+        && data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 36000
+        && data.listenedSec is number && data.listenedSec >= 1 && data.listenedSec <= 7200
+        && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.hour is number && data.hour >= 0 && data.hour <= 23
+        && data.playedAtMs is number && data.playedAtMs > 0
+        && data.playedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendCode(data, code) {
+      return data.keys().hasAll(['code', 'uid', 'displayName', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'uid', 'displayName', 'photoUrl', 'updatedAt'])
+        && data.code is string && data.code == code && data.code.size() >= 4 && data.code.size() <= 32
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 600))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmailHandle(data, emailHash) {
+      return data.keys().hasAll(['id', 'uid', 'displayName', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'uid', 'displayName', 'photoUrl', 'updatedAt'])
+        && data.id is string && data.id == emailHash && data.id.size() == 64 && data.id.matches('^[a-f0-9]{64}$')
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 600))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendRequest(data, requestId) {
+      return data.keys().hasAll(['id', 'fromUid', 'fromName', 'toUid', 'toName', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'fromUid', 'fromName', 'fromPhotoUrl', 'toUid', 'toName', 'toPhotoUrl', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.id) && data.id == requestId
+        && isValidId(data.fromUid) && isValidId(data.toUid)
+        && data.fromUid != data.toUid
+        && data.id == data.fromUid + '__' + data.toUid
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 80
+        && data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 80
+        && (!('fromPhotoUrl' in data) || (data.fromPhotoUrl is string && data.fromPhotoUrl.size() <= 600))
+        && (!('toPhotoUrl' in data) || (data.toPhotoUrl is string && data.toPhotoUrl.size() <= 600))
+        && data.status in ['pending', 'accepted', 'declined']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendship(data, pairId) {
+      return data.keys().hasAll(['id', 'uid1', 'uid2', 'memberUids', 'user1Name', 'user2Name', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'uid1', 'uid2', 'memberUids', 'user1Name', 'user1PhotoUrl', 'user2Name', 'user2PhotoUrl', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id) && data.id == pairId
+        && isValidId(data.uid1) && isValidId(data.uid2)
+        && data.uid1 < data.uid2
+        && data.id == data.uid1 + '__' + data.uid2
+        && data.memberUids is list && data.memberUids.size() == 2
+        && data.memberUids[0] == data.uid1 && data.memberUids[1] == data.uid2
+        && data.user1Name is string && data.user1Name.size() >= 1 && data.user1Name.size() <= 80
+        && data.user2Name is string && data.user2Name.size() >= 1 && data.user2Name.size() <= 80
+        && (!('user1PhotoUrl' in data) || (data.user1PhotoUrl is string && data.user1PhotoUrl.size() <= 600))
+        && (!('user2PhotoUrl' in data) || (data.user2PhotoUrl is string && data.user2PhotoUrl.size() <= 600))
+        && data.createdBy is string && (data.createdBy == data.uid1 || data.createdBy == data.uid2)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTogetherInvite(data, inviteId) {
+      return data.keys().hasAll(['id', 'kind', 'targetId', 'targetTitle', 'fromUid', 'fromName', 'toUid', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'kind', 'targetId', 'targetTitle', 'fromUid', 'fromName', 'fromPhotoUrl', 'toUid', 'role', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.id) && data.id == inviteId
+        && data.kind in ['room', 'playlist']
+        && isValidId(data.targetId)
+        && data.targetTitle is string && data.targetTitle.size() >= 1 && data.targetTitle.size() <= 120
+        && isValidId(data.fromUid) && isValidId(data.toUid)
+        && data.fromUid != data.toUid
+        && data.id == data.toUid + '__' + data.kind + '__' + data.targetId
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 80
+        && (!('fromPhotoUrl' in data) || (data.fromPhotoUrl is string && data.fromPhotoUrl.size() <= 600))
+        && data.role in ['participant', 'editor', 'viewer']
+        && data.status in ['pending', 'accepted', 'declined']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedPlaylist(data, playlistId) {
+      return data.keys().hasAll(['id', 'name', 'description', 'ownerId', 'ownerName', 'memberUids', 'allowMemberReorder', 'allowMemberDelete', 'allowMemberInvite', 'trackCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'description', 'ownerId', 'ownerName', 'ownerPhotoUrl', 'memberUids', 'allowMemberReorder', 'allowMemberDelete', 'allowMemberInvite', 'trackCount', 'coverUrl', 'createdAt', 'updatedAt'])
+        && isValidId(data.id) && data.id == playlistId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.description is string && data.description.size() <= 240
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
+        && (!('ownerPhotoUrl' in data) || (data.ownerPhotoUrl is string && data.ownerPhotoUrl.size() <= 600))
+        && data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 30
+        && data.ownerId in data.memberUids
+        && data.allowMemberReorder is bool
+        && data.allowMemberDelete is bool
+        && data.allowMemberInvite is bool
+        && data.trackCount is number && data.trackCount >= 0 && data.trackCount <= 500
+        && (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 600))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedPlaylistMember(data, memberUid) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'role', 'joinedAt'])
+        && isValidId(data.uid) && data.uid == memberUid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 600))
+        && data.role in ['owner', 'editor', 'viewer']
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidSharedPlaylistTrack(data, trackDocId) {
+      return data.keys().hasAll(['id', 'trackId', 'track', 'orderIndex', 'addedByUid', 'addedByName', 'addedAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'trackId', 'track', 'orderIndex', 'addedByUid', 'addedByName', 'addedByPhotoUrl', 'addedAt', 'updatedAt'])
+        && isValidId(data.id) && data.id == trackDocId
+        && isValidId(data.trackId) && data.trackId == trackDocId
+        && isValidTrackMap(data.track)
+        && data.track.id == data.trackId
+        && data.orderIndex is number && data.orderIndex >= 0 && data.orderIndex <= 1000000
+        && isValidId(data.addedByUid)
+        && data.addedByName is string && data.addedByName.size() >= 1 && data.addedByName.size() <= 80
+        && (!('addedByPhotoUrl' in data) || (data.addedByPhotoUrl is string && data.addedByPhotoUrl.size() <= 600))
+        && data.addedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTogetherRoom(data, roomId) {
+      return data.keys().hasAll(['id', 'name', 'ownerId', 'ownerName', 'memberUids', 'playbackPermission', 'queuePermission', 'isActive', 'currentTrack', 'isPlaying', 'positionSec', 'syncAt', 'syncTimestampMs', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'ownerId', 'ownerName', 'ownerPhotoUrl', 'memberUids', 'sourcePlaylistId', 'sourcePlaylistName', 'playbackPermission', 'queuePermission', 'isActive', 'currentTrack', 'isPlaying', 'positionSec', 'syncAt', 'syncTimestampMs', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id) && data.id == roomId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
+        && (!('ownerPhotoUrl' in data) || (data.ownerPhotoUrl is string && data.ownerPhotoUrl.size() <= 600))
+        && data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 25
+        && data.ownerId in data.memberUids
+        && (!('sourcePlaylistId' in data) || (isValidId(data.sourcePlaylistId)))
+        && (!('sourcePlaylistName' in data) || (data.sourcePlaylistName is string && data.sourcePlaylistName.size() <= 100))
+        && data.playbackPermission in ['host_only', 'everyone']
+        && data.queuePermission in ['host_only', 'everyone', 'suggest_only']
+        && data.isActive is bool
+        && (data.currentTrack == null || isValidTrackMap(data.currentTrack))
+        && data.isPlaying is bool
+        && data.positionSec is number && data.positionSec >= 0 && data.positionSec <= 86400
+        && data.syncAt is timestamp
+        && data.syncTimestampMs is number && data.syncTimestampMs > 0
+        && isValidId(data.updatedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTogetherParticipant(data, participantUid) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'isOnline', 'lastSeen', 'lastSeenMs'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'role', 'isOnline', 'lastSeen', 'lastSeenMs'])
+        && isValidId(data.uid) && data.uid == participantUid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 600))
+        && data.role in ['host', 'guest']
+        && data.isOnline is bool
+        && data.lastSeen is timestamp
+        && data.lastSeenMs is number && data.lastSeenMs > 0;
+    }
+
+    function isValidTogetherQueueItem(data, itemId) {
+      return data.keys().hasAll(['id', 'trackId', 'track', 'status', 'orderIndex', 'addedByUid', 'addedByName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'trackId', 'track', 'status', 'orderIndex', 'addedByUid', 'addedByName', 'addedByPhotoUrl', 'createdAt', 'updatedAt'])
+        && isValidId(data.id) && data.id == itemId
+        && isValidId(data.trackId)
+        && isValidTrackMap(data.track)
+        && data.status in ['queued', 'suggested']
+        && data.orderIndex is number && data.orderIndex >= 0 && data.orderIndex <= 1000000
+        && isValidId(data.addedByUid)
+        && data.addedByName is string && data.addedByName.size() >= 1 && data.addedByName.size() <= 80
+        && (!('addedByPhotoUrl' in data) || (data.addedByPhotoUrl is string && data.addedByPhotoUrl.size() <= 600))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTogetherReaction(data, reactionId) {
+      return data.keys().hasAll(['id', 'uid', 'displayName', 'emoji', 'createdAt', 'createdAtMs'])
+        && data.keys().hasOnly(['id', 'uid', 'displayName', 'emoji', 'createdAt', 'createdAtMs'])
+        && isValidId(data.id) && data.id == reactionId
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.emoji in ['🔥', '💜', '🎵', '👏', '🤯', '😢', '🕺', '⚡']
+        && data.createdAt is timestamp
+        && data.createdAtMs is number && data.createdAtMs > 0;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'volume',
+          'eqPreset',
+          'eqGains',
+          'autoOpenLyricsOnPlay',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /playlists/{playlistId} {
+        allow get: if isValidId(userId) && isValidId(playlistId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(playlistId)
+          && isOwner(userId)
+          && isValidPlaylist(incoming(), userId, playlistId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(playlistId)
+          && isOwner(userId)
+          && isValidPlaylist(incoming(), userId, playlistId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'description',
+            'trackIds',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(playlistId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /libraryTracks/{trackId} {
+        allow get: if isValidId(userId) && isValidId(trackId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(trackId)
+          && isOwner(userId)
+          && isValidCloudTrack(incoming(), userId, trackId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(trackId)
+          && isOwner(userId)
+          && isValidCloudTrack(incoming(), userId, trackId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'artist',
+            'artistBrowseId',
+            'album',
+            'genre',
+            'durationSec',
+            'year',
+            'coverUrl',
+            'streamUrl',
+            'ytVideoId',
+            'streamProvider',
+            'formatLabel',
+            'sampleRateLabel',
+            'isFavorite',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(trackId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /playEvents/{eventId} {
+        allow get: if isValidId(userId) && isValidId(eventId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(eventId)
+          && isOwner(userId)
+          && isValidListeningEvent(incoming(), userId, eventId)
+          && incoming().playedAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(eventId)
+          && isOwner(userId)
+          && isValidListeningEvent(incoming(), userId, eventId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().playedAt == existing().playedAt
+          && incoming().playedAtMs == existing().playedAtMs
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'listenedSec',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(eventId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    match /friendCodes/{code} {
+      allow get: if isValidId(code) && isSignedIn();
+      allow list: if false;
+      allow create: if isValidId(code)
+        && isSignedIn()
+        && isValidFriendCode(incoming(), code)
+        && incoming().uid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(code)
+        && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid))
+        && isValidFriendCode(incoming(), code)
+        && incoming().uid == existing().uid
+        && incoming().code == existing().code
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'updatedAt']);
+      allow delete: if isValidId(code) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+    }
+
+    match /emailHandles/{emailHash} {
+      allow get: if isValidId(emailHash) && isSignedIn();
+      allow list: if false;
+      allow create: if isValidId(emailHash)
+        && isSignedIn()
+        && isValidEmailHandle(incoming(), emailHash)
+        && incoming().uid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(emailHash)
+        && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid))
+        && isValidEmailHandle(incoming(), emailHash)
+        && incoming().uid == existing().uid
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'updatedAt']);
+      allow delete: if isValidId(emailHash) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+    }
+
+    match /friendRequests/{requestId} {
+      allow get: if isValidId(requestId)
+        && isSignedIn()
+        && (isAdmin() || existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+      allow list: if isSignedIn()
+        && (isAdmin() || resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      allow create: if isValidId(requestId)
+        && isSignedIn()
+        && isValidFriendRequest(incoming(), requestId)
+        && incoming().fromUid == request.auth.uid
+        && incoming().status == 'pending'
+        && !areFriends(incoming().fromUid, incoming().toUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isSignedIn()
+        && isValidFriendRequest(incoming(), requestId)
+        && incoming().id == existing().id
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().toUid == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status in ['accepted', 'declined']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          || (
+            existing().fromUid == request.auth.uid
+            && existing().status == 'declined'
+            && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fromName', 'fromPhotoUrl', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(requestId)
+        && isSignedIn()
+        && (isAdmin() || existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    match /friendships/{pairId} {
+      allow get: if isValidId(pairId)
+        && isSignedIn()
+        && (isAdmin() || request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn()
+        && (isAdmin() || request.auth.uid in resource.data.memberUids);
+      allow create: if isValidId(pairId)
+        && isSignedIn()
+        && isValidFriendship(incoming(), pairId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            (request.auth.uid == incoming().uid1 || request.auth.uid == incoming().uid2)
+            && incoming().createdBy == request.auth.uid
+            && (
+              (exists(/databases/$(database)/documents/friendRequests/$(incoming().uid1 + '__' + incoming().uid2))
+                && getAfter(/databases/$(database)/documents/friendRequests/$(incoming().uid1 + '__' + incoming().uid2)).data.toUid == request.auth.uid
+                && getAfter(/databases/$(database)/documents/friendRequests/$(incoming().uid1 + '__' + incoming().uid2)).data.status == 'accepted')
+              || (exists(/databases/$(database)/documents/friendRequests/$(incoming().uid2 + '__' + incoming().uid1))
+                && getAfter(/databases/$(database)/documents/friendRequests/$(incoming().uid2 + '__' + incoming().uid1)).data.toUid == request.auth.uid
+                && getAfter(/databases/$(database)/documents/friendRequests/$(incoming().uid2 + '__' + incoming().uid1)).data.status == 'accepted')
+            )
+          )
+        );
+      allow update: if isValidId(pairId)
+        && isSignedIn()
+        && isValidFriendship(incoming(), pairId)
+        && incoming().id == existing().id
+        && incoming().uid1 == existing().uid1
+        && incoming().uid2 == existing().uid2
+        && incoming().memberUids == existing().memberUids
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (request.auth.uid in existing().memberUids
+            && incoming().diff(existing()).affectedKeys().hasOnly(['user1Name', 'user1PhotoUrl', 'user2Name', 'user2PhotoUrl', 'updatedAt']))
+        );
+      allow delete: if isValidId(pairId)
+        && isSignedIn()
+        && (isAdmin() || request.auth.uid in existing().memberUids);
+    }
+
+    match /togetherInvites/{inviteId} {
+      allow get: if isValidId(inviteId)
+        && isSignedIn()
+        && (isAdmin() || existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
+      allow list: if isSignedIn()
+        && (isAdmin() || resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+      allow create: if isValidId(inviteId)
+        && isSignedIn()
+        && isValidTogetherInvite(incoming(), inviteId)
+        && incoming().fromUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || areFriends(incoming().fromUid, incoming().toUid)
+        )
+        && (
+          (incoming().kind == 'room' && isRoomMember(incoming().targetId))
+          || (incoming().kind == 'playlist' && (
+            playlistDoc(incoming().targetId).ownerId == request.auth.uid
+            || (isPlaylistMember(incoming().targetId) && playlistDoc(incoming().targetId).allowMemberInvite == true)
+          ))
+        );
+      allow update: if isValidId(inviteId)
+        && isSignedIn()
+        && isValidTogetherInvite(incoming(), inviteId)
+        && incoming().id == existing().id
+        && incoming().kind == existing().kind
+        && incoming().targetId == existing().targetId
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().toUid == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status in ['accepted', 'declined']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          || (
+            existing().fromUid == request.auth.uid
+            && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'role', 'targetTitle', 'fromName', 'fromPhotoUrl', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(inviteId)
+        && isSignedIn()
+        && (isAdmin() || existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
+    }
+
+    match /sharedPlaylists/{playlistId} {
+      allow get: if isValidId(playlistId)
+        && isSignedIn()
+        && (isAdmin() || existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn()
+        && (isAdmin() || resource.data.ownerId == request.auth.uid || request.auth.uid in resource.data.memberUids);
+      allow create: if isValidId(playlistId)
+        && isSignedIn()
+        && isValidSharedPlaylist(incoming(), playlistId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().memberUids.size() == 1
+        && incoming().memberUids[0] == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(playlistId)
+        && isSignedIn()
+        && isValidSharedPlaylist(incoming(), playlistId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name',
+              'description',
+              'memberUids',
+              'allowMemberReorder',
+              'allowMemberDelete',
+              'allowMemberInvite',
+              'trackCount',
+              'coverUrl',
+              'updatedAt'
+            ])
+          )
+          || (
+            !(request.auth.uid in existing().memberUids)
+            && (request.auth.uid in incoming().memberUids)
+            && incoming().memberUids.size() == existing().memberUids.size() + 1
+            && incoming().memberUids.hasAll(existing().memberUids)
+            && exists(/databases/$(database)/documents/togetherInvites/$(request.auth.uid + '__playlist__' + playlistId))
+            && getAfter(/databases/$(database)/documents/togetherInvites/$(request.auth.uid + '__playlist__' + playlistId)).data.status == 'accepted'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+          )
+          || (
+            request.auth.uid in existing().memberUids
+            && existing().ownerId != request.auth.uid
+            && !(request.auth.uid in incoming().memberUids)
+            && existing().memberUids.hasAll(incoming().memberUids)
+            && incoming().memberUids.size() == existing().memberUids.size() - 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+          )
+          || (
+            request.auth.uid in existing().memberUids
+            && incoming().diff(existing()).affectedKeys().hasOnly(['trackCount', 'coverUrl', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(playlistId)
+        && isSignedIn()
+        && (isAdmin() || existing().ownerId == request.auth.uid);
+
+      match /members/{memberUid} {
+        allow get: if isValidId(playlistId)
+          && isValidId(memberUid)
+          && (isAdmin() || isPlaylistMember(playlistId));
+        allow list: if isValidId(playlistId)
+          && (isAdmin() || isPlaylistMember(playlistId));
+        allow create: if isValidId(playlistId)
+          && isValidId(memberUid)
+          && isSignedIn()
+          && isValidSharedPlaylistMember(incoming(), memberUid)
+          && incoming().joinedAt == request.time
+          && (
+            isAdmin()
+            || (
+              memberUid == request.auth.uid
+              && (request.auth.uid in getAfter(/databases/$(database)/documents/sharedPlaylists/$(playlistId)).data.memberUids)
+              && (
+                (incoming().role == 'owner' && getAfter(/databases/$(database)/documents/sharedPlaylists/$(playlistId)).data.ownerId == request.auth.uid)
+                || (
+                  exists(/databases/$(database)/documents/togetherInvites/$(request.auth.uid + '__playlist__' + playlistId))
+                  && getAfter(/databases/$(database)/documents/togetherInvites/$(request.auth.uid + '__playlist__' + playlistId)).data.status == 'accepted'
+                  && incoming().role == get(/databases/$(database)/documents/togetherInvites/$(request.auth.uid + '__playlist__' + playlistId)).data.role
+                )
+              )
+            )
+          );
+        allow update: if isValidId(playlistId)
+          && isValidId(memberUid)
+          && isSignedIn()
+          && isValidSharedPlaylistMember(incoming(), memberUid)
+          && incoming().uid == existing().uid
+          && incoming().joinedAt == existing().joinedAt
+          && (
+            isAdmin()
+            || (
+              playlistDoc(playlistId).ownerId == request.auth.uid
+              && memberUid != playlistDoc(playlistId).ownerId
+              && incoming().role in ['editor', 'viewer']
+              && incoming().diff(existing()).affectedKeys().hasOnly(['role'])
+            )
+            || (
+              memberUid == request.auth.uid
+              && incoming().role == existing().role
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl'])
+            )
+          );
+        allow delete: if isValidId(playlistId)
+          && isValidId(memberUid)
+          && isSignedIn()
+          && (
+            isAdmin()
+            || (playlistDoc(playlistId).ownerId == request.auth.uid && memberUid != playlistDoc(playlistId).ownerId)
+            || (memberUid == request.auth.uid && playlistDoc(playlistId).ownerId != request.auth.uid)
+          );
+      }
+
+      match /tracks/{trackDocId} {
+        allow get: if isValidId(playlistId)
+          && isValidId(trackDocId)
+          && (isAdmin() || isPlaylistMember(playlistId));
+        allow list: if isValidId(playlistId)
+          && (isAdmin() || isPlaylistMember(playlistId));
+        allow create: if isValidId(playlistId)
+          && isValidId(trackDocId)
+          && isSignedIn()
+          && isValidSharedPlaylistTrack(incoming(), trackDocId)
+          && incoming().addedAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin()
+            || (
+              incoming().addedByUid == request.auth.uid
+              && (
+                getAfter(/databases/$(database)/documents/sharedPlaylists/$(playlistId)).data.ownerId == request.auth.uid
+                || isPlaylistEditor(playlistId)
+              )
+            )
+          );
+        allow update: if isValidId(playlistId)
+          && isValidId(trackDocId)
+          && isSignedIn()
+          && isValidSharedPlaylistTrack(incoming(), trackDocId)
+          && incoming().id == existing().id
+          && incoming().trackId == existing().trackId
+          && incoming().addedByUid == existing().addedByUid
+          && incoming().addedAt == existing().addedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'updatedAt'])
+          && (
+            isAdmin()
+            || playlistDoc(playlistId).ownerId == request.auth.uid
+            || (isPlaylistEditor(playlistId) && playlistDoc(playlistId).allowMemberReorder == true)
+          );
+        allow delete: if isValidId(playlistId)
+          && isValidId(trackDocId)
+          && isSignedIn()
+          && (
+            isAdmin()
+            || playlistDoc(playlistId).ownerId == request.auth.uid
+            || (isPlaylistEditor(playlistId) && existing().addedByUid == request.auth.uid)
+            || (isPlaylistEditor(playlistId) && playlistDoc(playlistId).allowMemberDelete == true)
+          );
+      }
+    }
+
+    match /togetherRooms/{roomId} {
+      allow get: if isValidId(roomId)
+        && isSignedIn()
+        && (isAdmin() || existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn()
+        && (isAdmin() || resource.data.ownerId == request.auth.uid || request.auth.uid in resource.data.memberUids);
+      allow create: if isValidId(roomId)
+        && isSignedIn()
+        && isValidTogetherRoom(incoming(), roomId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().memberUids.size() == 1
+        && incoming().memberUids[0] == request.auth.uid
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().syncAt == request.time
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(roomId)
+        && isSignedIn()
+        && isValidTogetherRoom(incoming(), roomId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().ownerId == request.auth.uid
+            && incoming().updatedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name',
+              'memberUids',
+              'playbackPermission',
+              'queuePermission',
+              'isActive',
+              'currentTrack',
+              'isPlaying',
+              'positionSec',
+              'syncAt',
+              'syncTimestampMs',
+              'updatedByUid',
+              'updatedAt'
+            ])
+          )
+          || (
+            !(request.auth.uid in existing().memberUids)
+            && (request.auth.uid in incoming().memberUids)
+            && incoming().memberUids.size() == existing().memberUids.size() + 1
+            && incoming().memberUids.hasAll(existing().memberUids)
+            && exists(/databases/$(database)/documents/togetherInvites/$(request.auth.uid + '__room__' + roomId))
+            && getAfter(/databases/$(database)/documents/togetherInvites/$(request.auth.uid + '__room__' + roomId)).data.status == 'accepted'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+          )
+          || (
+            request.auth.uid in existing().memberUids
+            && existing().ownerId != request.auth.uid
+            && !(request.auth.uid in incoming().memberUids)
+            && existing().memberUids.hasAll(incoming().memberUids)
+            && incoming().memberUids.size() == existing().memberUids.size() - 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+          )
+          || (
+            request.auth.uid in existing().memberUids
+            && existing().playbackPermission == 'everyone'
+            && incoming().updatedByUid == request.auth.uid
+            && incoming().syncAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'currentTrack',
+              'isPlaying',
+              'positionSec',
+              'syncAt',
+              'syncTimestampMs',
+              'updatedByUid',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(roomId)
+        && isSignedIn()
+        && (isAdmin() || existing().ownerId == request.auth.uid);
+
+      match /participants/{participantUid} {
+        allow get: if isValidId(roomId)
+          && isValidId(participantUid)
+          && (isAdmin() || isRoomMember(roomId));
+        allow list: if isValidId(roomId)
+          && (isAdmin() || isRoomMember(roomId));
+        allow create: if isValidId(roomId)
+          && isValidId(participantUid)
+          && isSignedIn()
+          && isValidTogetherParticipant(incoming(), participantUid)
+          && incoming().lastSeen == request.time
+          && (
+            isAdmin()
+            || (
+              participantUid == request.auth.uid
+              && (request.auth.uid in getAfter(/databases/$(database)/documents/togetherRooms/$(roomId)).data.memberUids)
+            )
+          );
+        allow update: if isValidId(roomId)
+          && isValidId(participantUid)
+          && isSignedIn()
+          && isValidTogetherParticipant(incoming(), participantUid)
+          && incoming().uid == existing().uid
+          && incoming().role == existing().role
+          && incoming().lastSeen == request.time
+          && (
+            isAdmin()
+            || (
+              participantUid == request.auth.uid
+              && isRoomMember(roomId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'isOnline', 'lastSeen', 'lastSeenMs'])
+            )
+          );
+        allow delete: if isValidId(roomId)
+          && isValidId(participantUid)
+          && isSignedIn()
+          && (isAdmin() || roomDoc(roomId).ownerId == request.auth.uid || participantUid == request.auth.uid);
+      }
+
+      match /queue/{itemId} {
+        allow get: if isValidId(roomId)
+          && isValidId(itemId)
+          && (isAdmin() || isRoomMember(roomId));
+        allow list: if isValidId(roomId)
+          && (isAdmin() || isRoomMember(roomId));
+        allow create: if isValidId(roomId)
+          && isValidId(itemId)
+          && isSignedIn()
+          && isValidTogetherQueueItem(incoming(), itemId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin()
+            || (
+              incoming().addedByUid == request.auth.uid
+              && (request.auth.uid in getAfter(/databases/$(database)/documents/togetherRooms/$(roomId)).data.memberUids)
+              && (
+                getAfter(/databases/$(database)/documents/togetherRooms/$(roomId)).data.ownerId == request.auth.uid
+                || (roomDoc(roomId).queuePermission == 'everyone' && incoming().status in ['queued', 'suggested'])
+                || (roomDoc(roomId).queuePermission == 'suggest_only' && incoming().status == 'suggested')
+              )
+            )
+          );
+        allow update: if isValidId(roomId)
+          && isValidId(itemId)
+          && isSignedIn()
+          && isValidTogetherQueueItem(incoming(), itemId)
+          && incoming().id == existing().id
+          && incoming().trackId == existing().trackId
+          && incoming().addedByUid == existing().addedByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'orderIndex', 'updatedAt'])
+          && (
+            isAdmin()
+            || roomDoc(roomId).ownerId == request.auth.uid
+            || (isRoomMember(roomId) && roomDoc(roomId).queuePermission == 'everyone')
+          );
+        allow delete: if isValidId(roomId)
+          && isValidId(itemId)
+          && isSignedIn()
+          && (
+            isAdmin()
+            || roomDoc(roomId).ownerId == request.auth.uid
+            || (
+              isRoomMember(roomId)
+              && (
+                existing().addedByUid == request.auth.uid
+                || roomDoc(roomId).queuePermission == 'everyone'
+                || roomDoc(roomId).playbackPermission == 'everyone'
+              )
+            )
+          );
+      }
+
+      match /reactions/{reactionId} {
+        allow get: if isValidId(roomId)
+          && isValidId(reactionId)
+          && (isAdmin() || isRoomMember(roomId));
+        allow list: if isValidId(roomId)
+          && (isAdmin() || isRoomMember(roomId));
+        allow create: if isValidId(roomId)
+          && isValidId(reactionId)
+          && isSignedIn()
+          && isValidTogetherReaction(incoming(), reactionId)
+          && incoming().uid == request.auth.uid
+          && isRoomMember(roomId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(roomId)
+          && isValidId(reactionId)
+          && isSignedIn()
+          && (isAdmin() || roomDoc(roomId).ownerId == request.auth.uid || existing().uid == request.auth.uid);
+      }
+    }
+  }
+}

@@ -1,0 +1,133 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'capacitor.config.ts'
+      - 'package.json'
+      - '.github/workflows/build-android-apk.yml'
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'Live MeloDix server URL loaded inside the Android APK (leave default for published AI Studio URL)'
+        required: false
+        default: 'https://ais-pre-gll7u4ka5spu42dsx2uzu2-728295746620.europe-west3.run.app'
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Configure Android SDK licenses
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          mkdir -p "$SDK_ROOT/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" > "$SDK_ROOT/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd" > "$SDK_ROOT/licenses/android-sdk-preview-license"
+          if command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          fi
+
+      - name: Install web dependencies and build dist
+        run: |
+          npm install --legacy-peer-deps
+          npm run build
+
+      - name: Install Capacitor Android tooling
+        run: npm install --no-save --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
+
+      - name: Generate Android project & sync assets
+        env:
+          MELODIX_SERVER_URL: ${{ github.event.inputs.server_url || 'https://ais-pre-gll7u4ka5spu42dsx2uzu2-728295746620.europe-west3.run.app' }}
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Apply MeloDix app icons and Android permissions
+        run: |
+          python3 - <<'PY'
+          import os, shutil, xml.etree.ElementTree as ET
+
+          icon_512 = "public/pwa-512x512.png"
+          icon_192 = "public/pwa-192x192.png"
+          res_dir = "android/app/src/main/res"
+          for density in ["mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"]:
+              target_dir = os.path.join(res_dir, density)
+              if os.path.isdir(target_dir):
+                  src = icon_512 if density in ("mipmap-xxhdpi", "mipmap-xxxhdpi") else icon_192
+                  if os.path.exists(src):
+                      shutil.copyfile(src, os.path.join(target_dir, "ic_launcher.png"))
+                      shutil.copyfile(src, os.path.join(target_dir, "ic_launcher_round.png"))
+                      shutil.copyfile(src, os.path.join(target_dir, "ic_launcher_foreground.png"))
+
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          if os.path.exists(manifest_path):
+              ET.register_namespace('android', 'http://schemas.android.com/apk/res/android')
+              tree = ET.parse(manifest_path)
+              root = tree.getroot()
+              ns = '{http://schemas.android.com/apk/res/android}'
+              perms = {elem.get(ns + 'name') for elem in root.findall('uses-permission')}
+              for needed in ['android.permission.INTERNET', 'android.permission.WAKE_LOCK']:
+                  if needed not in perms:
+                      el = ET.Element('uses-permission')
+                      el.set(ns + 'name', needed)
+                      root.insert(0, el)
+              tree.write(manifest_path, encoding='utf-8', xml_declaration=True)
+          PY
+
+      - name: Build Android APK with Gradle
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Prepare APK release filenames
+        run: |
+          mkdir -p release-artifacts
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-artifacts/MeloDix.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-artifacts/MeloDix-v0.4-universal.apk
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MeloDix-Android-APK
+          path: release-artifacts/MeloDix.apk
+
+      - name: Publish APK to GitHub Releases (latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.4-android
+          name: MeloDix v0.4 Android APK
+          make_latest: true
+          body: |
+            Compilación universal de **MeloDix** para Android 8.0+.
+            Descarga e instala `MeloDix.apk` directamente en tu dispositivo.
+          files: |
+            release-artifacts/MeloDix.apk
+            release-artifacts/MeloDix-v0.4-universal.apk
