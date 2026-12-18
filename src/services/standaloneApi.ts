@@ -693,6 +693,80 @@ async function enrichDirect(tracks: ApiTrack[], maxCount = 6): Promise<ApiTrack[
   return [...enriched, ...tail];
 }
 
+const ytStreamCache = new Map<string, { url: string; durationSec?: number; expiresAt: number }>();
+
+async function resolveYouTubeAudioStream(
+  videoId: string,
+): Promise<{ url: string; durationSec?: number } | null> {
+  const cleanId = videoId.trim();
+  if (!cleanId) return null;
+  const cached = ytStreamCache.get(cleanId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { url: cached.url, durationSec: cached.durationSec };
+  }
+
+  try {
+    const payload = await httpJson<{
+      playabilityStatus?: { status?: string };
+      videoDetails?: { lengthSeconds?: string };
+      streamingData?: {
+        adaptiveFormats?: Array<{
+          url?: string;
+          mimeType?: string;
+          bitrate?: number;
+        }>;
+      };
+    }>('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent':
+          'com.google.android.apps.youtube.vr.oculus/1.57.29 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+      },
+      body: {
+        context: {
+          client: {
+            clientName: 'ANDROID_VR',
+            clientVersion: '1.57.29',
+            androidSdkVersion: 32,
+            hl: 'es',
+            gl: 'ES',
+          },
+        },
+        videoId: cleanId,
+      },
+      timeoutMs: 5500,
+    });
+
+    if (payload.playabilityStatus?.status !== 'OK') return null;
+    const formats = (payload.streamingData?.adaptiveFormats ?? []).filter(
+      (f) => Boolean(f.url) && (f.mimeType ?? '').startsWith('audio/'),
+    );
+    if (formats.length === 0) return null;
+
+    const mp4Audio = formats
+      .filter((f) => (f.mimeType ?? '').startsWith('audio/mp4'))
+      .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
+    const webmAudio = formats
+      .filter((f) => (f.mimeType ?? '').startsWith('audio/webm'))
+      .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
+
+    const best = mp4Audio[0] ?? webmAudio[0] ?? formats[0];
+    if (!best?.url) return null;
+
+    const lenSec = Number(payload.videoDetails?.lengthSeconds);
+    const durationSec = Number.isFinite(lenSec) && lenSec > 10 ? Math.round(lenSec) : undefined;
+    ytStreamCache.set(cleanId, {
+      url: best.url,
+      durationSec,
+      expiresAt: Date.now() + 90 * 60 * 1000,
+    });
+    return { url: best.url, durationSec };
+  } catch {
+    return null;
+  }
+}
+
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
     status,
@@ -915,6 +989,17 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     return jsonResponse({ slug: normText(artist), name: artist, addedReleases: 0 });
   }
 
+  if (pathname === '/api/music/yt-stream') {
+    const videoId = url.searchParams.get('videoId')?.trim() ?? '';
+    if (!videoId) return jsonResponse({ error: 'Falta videoId' }, 400);
+    const stream = await resolveYouTubeAudioStream(videoId);
+    if (!stream) return jsonResponse({ error: 'No disponible' }, 404);
+    return jsonResponse({
+      streamUrl: stream.url,
+      durationSec: stream.durationSec,
+    });
+  }
+
   if (pathname === '/api/music/resolve') {
     const title = url.searchParams.get('title')?.trim() ?? '';
     const artist = url.searchParams.get('artist')?.trim() ?? '';
@@ -934,10 +1019,19 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
       ) ?? ytSongs[0];
     if (!exact) return jsonResponse({ error: 'No encontrado' }, 404);
     const [enriched] = await enrichDirect([exact], 1);
+    let directStreamUrl = enriched.streamUrl;
+    let resolvedDuration = enriched.durationSec;
+    if (!directStreamUrl && enriched.ytVideoId) {
+      const ytAudio = await resolveYouTubeAudioStream(enriched.ytVideoId);
+      if (ytAudio?.url) {
+        directStreamUrl = ytAudio.url;
+        if (ytAudio.durationSec) resolvedDuration = ytAudio.durationSec;
+      }
+    }
     return jsonResponse({
       ytVideoId: enriched.ytVideoId,
-      streamUrl: enriched.streamUrl,
-      durationSec: enriched.durationSec,
+      streamUrl: directStreamUrl,
+      durationSec: resolvedDuration,
       formatLabel: enriched.formatLabel,
       sampleRateLabel: enriched.sampleRateLabel,
     });
@@ -1302,7 +1396,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     return jsonResponse({
       available: true,
       downloadUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix.apk',
-      version: 'v0.4',
+      version: 'v1.0.1',
       sizeBytes: null,
       releasesPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases',
       actionsPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/actions',

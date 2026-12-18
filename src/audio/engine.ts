@@ -200,7 +200,7 @@ export class SonataAudioEngine {
     if (isRemote) {
       if (!this.remoteAudioEl) {
         const el = new Audio();
-        el.preload = 'metadata';
+        el.preload = 'auto';
         el.addEventListener('loadedmetadata', () => {
           if (
             this.activeMode === 'remote' &&

@@ -71,6 +71,11 @@ import {
   subscribeRoomLive,
   updateRoomPlaybackState,
 } from './services/togetherSync';
+import {
+  registerNativeMediaHandler,
+  syncNativeMediaSession,
+} from './services/nativeMedia';
+import { isCapacitorNative } from './services/standaloneApi';
 import type {
   AppPreferences,
   ArtistAlbum,
@@ -996,8 +1001,46 @@ export default function App() {
     const engine = engineRef.current;
     if (!engine) return;
 
-    if (track.sourceType !== 'stream' || track.streamUrl || track.ytVideoId) {
+    if (track.sourceType !== 'stream' || track.streamUrl) {
       engine.loadTrack(track, autoPlay);
+      return;
+    }
+
+    if (track.ytVideoId) {
+      if (!isCapacitorNative()) {
+        engine.loadTrack(track, autoPlay);
+        return;
+      }
+
+      void fetch(`/api/music/yt-stream?videoId=${encodeURIComponent(track.ytVideoId)}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { streamUrl?: string; durationSec?: number } | null) => {
+          if (currentTrackIdRef.current !== track.id) return;
+          if (data?.streamUrl) {
+            const patched: Track = {
+              ...track,
+              streamUrl: data.streamUrl,
+              durationSec:
+                data.durationSec && data.durationSec > 45
+                  ? data.durationSec
+                  : track.durationSec,
+            };
+            setStreamSessionTracks((prev) =>
+              prev.map((t) => (t.id === track.id ? patched : t)),
+            );
+            setSavedStreamTracks((prev) =>
+              prev.map((t) => (t.id === track.id ? patched : t)),
+            );
+            engineRef.current?.loadTrack(patched, autoPlay);
+          } else {
+            engineRef.current?.loadTrack(track, autoPlay);
+          }
+        })
+        .catch(() => {
+          if (currentTrackIdRef.current === track.id) {
+            engineRef.current?.loadTrack(track, autoPlay);
+          }
+        });
       return;
     }
 
@@ -1486,9 +1529,96 @@ export default function App() {
     engineRef.current?.setMuted(nextMuted);
   };
 
-  const handleCycleRepeat = () => {
+  const handleCycleRepeat = useCallback(() => {
     setRepeatMode((prev) => (prev === 'off' ? 'all' : prev === 'all' ? 'one' : 'off'));
+  }, []);
+
+  const mediaControlsRef = useRef({
+    play: () => {},
+    pause: () => {},
+    toggle: () => {},
+    next: () => {},
+    prev: () => {},
+    seek: (_sec: number) => {},
+    favorite: () => {},
+    repeat: () => {},
+  });
+
+  mediaControlsRef.current = {
+    play: () => {
+      if (activeSyncedRoomRef.current && canControlSyncedRoom(activeSyncedRoomRef.current)) {
+        if (!isPlayingRef.current) handleSyncedTogglePlay();
+        return;
+      }
+      if (!currentTrackRef.current) return;
+      engineRef.current?.play();
+      setIsPlaying(true);
+    },
+    pause: () => {
+      if (activeSyncedRoomRef.current && canControlSyncedRoom(activeSyncedRoomRef.current)) {
+        if (isPlayingRef.current) handleSyncedTogglePlay();
+        return;
+      }
+      engineRef.current?.pause();
+      setIsPlaying(false);
+    },
+    toggle: () => {
+      if (activeSyncedRoomRef.current && canControlSyncedRoom(activeSyncedRoomRef.current)) {
+        handleSyncedTogglePlay();
+        return;
+      }
+      const engine = engineRef.current;
+      if (!engine || !currentTrackRef.current) return;
+      if (isPlayingRef.current) {
+        engine.pause();
+        setIsPlaying(false);
+      } else {
+        engine.play();
+        setIsPlaying(true);
+      }
+    },
+    next: () => advanceRef.current('next', false),
+    prev: () => advanceRef.current('prev', false),
+    seek: (sec: number) => {
+      if (activeSyncedRoomRef.current && canControlSyncedRoom(activeSyncedRoomRef.current)) {
+        handleSyncedSeek(sec);
+        return;
+      }
+      engineRef.current?.seek(sec);
+      setCurrentTimeSec(sec);
+    },
+    favorite: () => {
+      if (currentTrackRef.current) {
+        handleToggleFavoriteTrack(currentTrackRef.current);
+      }
+    },
+    repeat: () => handleCycleRepeat(),
   };
+
+  useEffect(() => {
+    return registerNativeMediaHandler((action, value) => {
+      const ctrl = mediaControlsRef.current;
+      if (action === 'play') ctrl.play();
+      else if (action === 'pause') ctrl.pause();
+      else if (action === 'toggle') ctrl.toggle();
+      else if (action === 'next') ctrl.next();
+      else if (action === 'prev') ctrl.prev();
+      else if (action === 'seek' && typeof value === 'number') ctrl.seek(value);
+      else if (action === 'favorite') ctrl.favorite();
+      else if (action === 'repeat') ctrl.repeat();
+    });
+  }, []);
+
+  useEffect(() => {
+    const isFav = currentTrack ? favoriteIds.includes(currentTrack.id) : false;
+    syncNativeMediaSession({
+      track: currentTrack,
+      isPlaying,
+      currentTimeSec,
+      isFavorite: isFav,
+      repeatMode,
+    });
+  }, [currentTrack, isPlaying, currentTimeSec, favoriteIds, repeatMode]);
 
   const handleSelectEqPreset = (presetId: EqPresetId) => {
     const gains = getPresetGains(presetId);
