@@ -40,15 +40,23 @@ jobs:
           cp public/assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png _site/assets/aistudio/Emblema_M_met_lico_ultravioleta_b5347fda.png
 
       - name: Setup Pages
+        id: setup_pages
+        continue-on-error: true
         uses: actions/configure-pages@v5
         with:
           enablement: true
 
       - name: Upload artifact
+        if: steps.setup_pages.outcome == 'success'
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
 
       - name: Deploy to GitHub Pages
         id: deployment
+        if: steps.setup_pages.outcome == 'success'
         uses: actions/deploy-pages@v4
+
+      - name: Pages not enabled notice
+        if: steps.setup_pages.outcome != 'success'
+        run: echo "GitHub Pages no está activado aún en Settings -> Pages (Source: GitHub Actions) o el repositorio es privado. Se omitió el despliegue web sin fallar."
