@@ -1,0 +1,15 @@
+{
+  "appId": "com.melodix.app",
+  "appName": "MeloDix",
+  "webDir": "dist",
+  "backgroundColor": "#090611",
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#090611",
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

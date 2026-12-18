@@ -2354,7 +2354,7 @@ async function startServer() {
   } | null = null;
 
   app.get('/api/releases/apk-status', async (_req: Request, res: Response) => {
-    const repoSlug = 'josemanueldob-bit/MeloDix';
+    const repoSlug = 'josemanueldob-bit/MeloDix0.5';
     const fallbackUrl = `https://github.com/${repoSlug}/releases/latest/download/MeloDix.apk`;
     const releasesPageUrl = `https://github.com/${repoSlug}/releases`;
     const actionsPageUrl = `https://github.com/${repoSlug}/actions`;

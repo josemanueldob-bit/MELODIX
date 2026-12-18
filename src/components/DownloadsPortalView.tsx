@@ -35,11 +35,11 @@ interface ApkReleaseStatus {
 
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
-  downloadUrl: 'https://github.com/josemanueldob-bit/MeloDix/releases/latest/download/MeloDix.apk',
+  downloadUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix.apk',
   version: 'v0.4',
   sizeBytes: null,
-  releasesPageUrl: 'https://github.com/josemanueldob-bit/MeloDix/releases',
-  actionsPageUrl: 'https://github.com/josemanueldob-bit/MeloDix/actions',
+  releasesPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases',
+  actionsPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/actions',
 };
 
 const METRICS = [

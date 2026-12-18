@@ -8,7 +8,7 @@ on:
     paths:
       - 'src/**'
       - 'public/**'
-      - 'capacitor.config.ts'
+      - 'capacitor.config.json'
       - 'package.json'
       - '.github/workflows/build-android-apk.yml'
   workflow_dispatch:
@@ -16,7 +16,7 @@ on:
       server_url:
         description: 'Live MeloDix server URL loaded inside the Android APK (leave default for published AI Studio URL)'
         required: false
-        default: 'https://ais-pre-gll7u4ka5spu42dsx2uzu2-728295746620.europe-west3.run.app'
+        default: 'https://ais-pre-ihpuvzdcxjukdwfz7mv3x2-1033956877470.europe-west2.run.app'
 
 permissions:
   contents: write
@@ -62,8 +62,21 @@ jobs:
 
       - name: Generate Android project & sync assets
         env:
-          MELODIX_SERVER_URL: ${{ github.event.inputs.server_url || 'https://ais-pre-gll7u4ka5spu42dsx2uzu2-728295746620.europe-west3.run.app' }}
+          MELODIX_SERVER_URL: ${{ github.event.inputs.server_url || 'https://ais-pre-ihpuvzdcxjukdwfz7mv3x2-1033956877470.europe-west2.run.app' }}
         run: |
+          node -e "
+            const fs = require('fs');
+            const cfg = JSON.parse(fs.readFileSync('capacitor.config.json', 'utf8'));
+            const url = (process.env.MELODIX_SERVER_URL || '').trim();
+            if (url) {
+              cfg.server = {
+                url,
+                cleartext: url.startsWith('http://'),
+                androidScheme: 'https'
+              };
+            }
+            fs.writeFileSync('capacitor.config.json', JSON.stringify(cfg, null, 2) + '\n');
+          "
           if [ ! -d "android" ]; then
             npx cap add android
           fi
