@@ -3,7 +3,8 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-const { app, BrowserWindow, shell } = require('electron');
+const { app, BrowserWindow, dialog, shell } = require('electron');
+const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
@@ -17,25 +18,22 @@ process.env.MELODIX_APP_ROOT = appRoot;
 let mainWindow = null;
 let localServer = null;
 
-const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) {
-  app.quit();
-} else {
-  app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
-  });
-}
-
 async function createAppWindow() {
   const serverEntry = path.join(appRoot, 'dist-electron', 'server.mjs');
-  const { startServer } = await import(pathToFileURL(serverEntry).href);
-  const { port, server } = await startServer();
+  if (!fs.existsSync(serverEntry)) {
+    throw new Error(`No se encontró el servidor interno en: ${serverEntry}`);
+  }
+
+  const serverModule = await import(pathToFileURL(serverEntry).href);
+  if (typeof serverModule.startServer !== 'function') {
+    throw new Error('El módulo del servidor interno no exporta startServer().');
+  }
+
+  const { port, server } = await serverModule.startServer();
   localServer = server;
 
-  mainWindow = new BrowserWindow({
+  const iconPath = path.join(appRoot, 'public', 'pwa-512x512.png');
+  const windowOptions = {
     width: 1280,
     height: 820,
     minWidth: 900,
@@ -43,11 +41,18 @@ async function createAppWindow() {
     title: 'MeloDix',
     backgroundColor: '#090611',
     autoHideMenuBar: true,
-    icon: path.join(appRoot, 'public', 'pwa-512x512.png'),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  };
+  if (fs.existsSync(iconPath)) {
+    windowOptions.icon = iconPath;
+  }
+
+  mainWindow = new BrowserWindow(windowOptions);
+  mainWindow.on('closed', () => {
+    mainWindow = null;
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -84,29 +89,55 @@ async function createAppWindow() {
   await mainWindow.loadURL(`http://127.0.0.1:${port}/`);
 }
 
-app.whenReady().then(() => {
-  void createAppWindow();
+function handleStartupError(err) {
+  const detail = err && err.stack ? err.stack : String(err);
+  console.error('MeloDix desktop startup error:', detail);
+  try {
+    dialog.showErrorBox(
+      'MeloDix — Error al iniciar',
+      `No se pudo iniciar la aplicación de escritorio.\n\n${err?.message || String(err)}`,
+    );
+  } catch {
+    // Ignore if dialog cannot be shown
+  }
+  app.quit();
+}
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      void createAppWindow();
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
     }
   });
-});
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
-});
+  app.whenReady().then(() => {
+    createAppWindow().catch(handleStartupError);
 
-app.on('will-quit', () => {
-  if (localServer) {
-    try {
-      localServer.close();
-    } catch {
-      // Ignore shutdown error
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createAppWindow().catch(handleStartupError);
+      }
+    });
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit();
     }
-    localServer = null;
-  }
-});
+  });
+
+  app.on('will-quit', () => {
+    if (localServer) {
+      try {
+        localServer.close();
+      } catch {
+        // Ignore shutdown error
+      }
+      localServer = null;
+    }
+  });
+}

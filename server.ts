@@ -1140,7 +1140,7 @@ function dedupeTracks(lists: ApiTrack[][]): ApiTrack[] {
   return out;
 }
 
-async function startServer() {
+export async function startServer() {
   const app = express();
   app.use(express.json({ limit: '64kb' }));
 
@@ -2359,9 +2359,11 @@ async function startServer() {
     desktopWindowsUrl?: string;
     desktopPortableUrl?: string;
     desktopLinuxUrl?: string;
+    releaseNotes?: string;
+    publishedAt?: string | null;
   } | null = null;
 
-  app.get('/api/releases/apk-status', async (_req: Request, res: Response) => {
+  app.get('/api/releases/apk-status', async (req: Request, res: Response) => {
     const repoSlug = 'josemanueldob-bit/MeloDix0.5';
     const fallbackUrl = `https://github.com/${repoSlug}/releases/latest/download/MeloDix.apk`;
     const fallbackWinUrl = `https://github.com/${repoSlug}/releases/latest/download/MeloDix-Windows-Setup.exe`;
@@ -2369,8 +2371,9 @@ async function startServer() {
     const fallbackLinuxUrl = `https://github.com/${repoSlug}/releases/latest/download/MeloDix-Linux.AppImage`;
     const releasesPageUrl = `https://github.com/${repoSlug}/releases`;
     const actionsPageUrl = `https://github.com/${repoSlug}/actions`;
+    const forceFresh = req.query.fresh === '1';
 
-    if (apkStatusCache && Date.now() - apkStatusCache.checkedAt < 120_000) {
+    if (!forceFresh && apkStatusCache && Date.now() - apkStatusCache.checkedAt < 120_000) {
       res.json(apkStatusCache);
       return;
     }
@@ -2388,6 +2391,8 @@ async function startServer() {
         const release = (await ghRes.json()) as {
           tag_name?: string;
           html_url?: string;
+          body?: string;
+          published_at?: string;
           assets?: Array<{
             name?: string;
             browser_download_url?: string;
@@ -2404,7 +2409,12 @@ async function startServer() {
         );
         const linuxAsset = assets.find((a) => (a.name ?? '').toLowerCase().endsWith('.appimage'));
 
-        if (apkAsset?.browser_download_url || winSetupAsset?.browser_download_url || linuxAsset?.browser_download_url) {
+        if (
+          release.tag_name ||
+          apkAsset?.browser_download_url ||
+          winSetupAsset?.browser_download_url ||
+          linuxAsset?.browser_download_url
+        ) {
           apkStatusCache = {
             checkedAt: Date.now(),
             available: Boolean(apkAsset?.browser_download_url),
@@ -2419,6 +2429,8 @@ async function startServer() {
             desktopWindowsUrl: winSetupAsset?.browser_download_url || fallbackWinUrl,
             desktopPortableUrl: winPortableAsset?.browser_download_url || fallbackWinPortableUrl,
             desktopLinuxUrl: linuxAsset?.browser_download_url || fallbackLinuxUrl,
+            releaseNotes: typeof release.body === 'string' ? release.body.trim().slice(0, 2000) : '',
+            publishedAt: release.published_at || null,
           };
           res.json(apkStatusCache);
           return;
@@ -2440,6 +2452,8 @@ async function startServer() {
       desktopWindowsUrl: fallbackWinUrl,
       desktopPortableUrl: fallbackWinPortableUrl,
       desktopLinuxUrl: fallbackLinuxUrl,
+      releaseNotes: '',
+      publishedAt: null,
     };
     res.json(apkStatusCache);
   });
@@ -2484,8 +2498,10 @@ async function startServer() {
     });
   }
 
-  return await new Promise<{ port: number; server: http.Server }>((resolve) => {
+  return await new Promise<{ port: number; server: http.Server }>((resolve, reject) => {
+    httpServer.once('error', reject);
     httpServer.listen(PORT, HOST, () => {
+      httpServer.off('error', reject);
       const addr = httpServer.address() as AddressInfo | null;
       const boundPort = addr?.port ?? PORT;
       console.log(`MeloDix server listening on http://localhost:${boundPort}`);

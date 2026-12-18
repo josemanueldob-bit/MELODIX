@@ -1410,17 +1410,84 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
   }
 
   if (pathname === '/api/releases/apk-status') {
+    const repoSlug = 'josemanueldob-bit/MeloDix0.5';
+    const fallbackUrl = `https://github.com/${repoSlug}/releases/latest/download/MeloDix.apk`;
+    const fallbackWinUrl = `https://github.com/${repoSlug}/releases/latest/download/MeloDix-Windows-Setup.exe`;
+    const fallbackWinPortableUrl = `https://github.com/${repoSlug}/releases/latest/download/MeloDix-Windows-Portable.exe`;
+    const fallbackLinuxUrl = `https://github.com/${repoSlug}/releases/latest/download/MeloDix-Linux.AppImage`;
+    const releasesPageUrl = `https://github.com/${repoSlug}/releases`;
+    const actionsPageUrl = `https://github.com/${repoSlug}/actions`;
+
+    try {
+      const ghRes = await getOriginalFetch()(
+        `https://api.github.com/repos/${repoSlug}/releases/latest`,
+        {
+          headers: { Accept: 'application/vnd.github+json' },
+          signal: AbortSignal.timeout(4500),
+        },
+      );
+      if (ghRes.ok) {
+        const release = (await ghRes.json()) as {
+          tag_name?: string;
+          html_url?: string;
+          body?: string;
+          published_at?: string;
+          assets?: Array<{
+            name?: string;
+            browser_download_url?: string;
+            size?: number;
+          }>;
+        };
+        const assets = release.assets ?? [];
+        const apkAsset = assets.find((a) => (a.name ?? '').toLowerCase().endsWith('.apk'));
+        const winSetupAsset = assets.find(
+          (a) =>
+            (a.name ?? '').toLowerCase().includes('setup') &&
+            (a.name ?? '').toLowerCase().endsWith('.exe'),
+        );
+        const winPortableAsset = assets.find(
+          (a) =>
+            (a.name ?? '').toLowerCase().includes('portable') &&
+            (a.name ?? '').toLowerCase().endsWith('.exe'),
+        );
+        const linuxAsset = assets.find((a) => (a.name ?? '').toLowerCase().endsWith('.appimage'));
+
+        return jsonResponse({
+          available: Boolean(apkAsset?.browser_download_url),
+          downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
+          version: release.tag_name || 'v1.2',
+          sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
+          releasesPageUrl: release.html_url || releasesPageUrl,
+          actionsPageUrl,
+          desktopAvailable: Boolean(
+            winSetupAsset?.browser_download_url ||
+              winPortableAsset?.browser_download_url ||
+              linuxAsset?.browser_download_url,
+          ),
+          desktopWindowsUrl: winSetupAsset?.browser_download_url || fallbackWinUrl,
+          desktopPortableUrl: winPortableAsset?.browser_download_url || fallbackWinPortableUrl,
+          desktopLinuxUrl: linuxAsset?.browser_download_url || fallbackLinuxUrl,
+          releaseNotes: typeof release.body === 'string' ? release.body.trim().slice(0, 2000) : '',
+          publishedAt: release.published_at || null,
+        });
+      }
+    } catch {
+      // Offline or rate-limited fallback below
+    }
+
     return jsonResponse({
-      available: true,
-      downloadUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix.apk',
+      available: false,
+      downloadUrl: fallbackUrl,
       version: 'v1.2',
       sizeBytes: null,
-      releasesPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases',
-      actionsPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/actions',
-      desktopAvailable: true,
-      desktopWindowsUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix-Windows-Setup.exe',
-      desktopPortableUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix-Windows-Portable.exe',
-      desktopLinuxUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix-Linux.AppImage',
+      releasesPageUrl,
+      actionsPageUrl,
+      desktopAvailable: false,
+      desktopWindowsUrl: fallbackWinUrl,
+      desktopPortableUrl: fallbackWinPortableUrl,
+      desktopLinuxUrl: fallbackLinuxUrl,
+      releaseNotes: '',
+      publishedAt: null,
     });
   }
 

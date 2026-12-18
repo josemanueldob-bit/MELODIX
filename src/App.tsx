@@ -28,6 +28,7 @@ import { SonataAudioEngine } from './audio/engine';
 import { DEFAULT_PLAYLISTS } from './data/catalog';
 import { AboutView } from './components/AboutView';
 import { AlbumView } from './components/AlbumView';
+import { AppUpdateModal } from './components/AppUpdateModal';
 import { ArtistView } from './components/ArtistView';
 import { AuthModal } from './components/AuthModal';
 import { DesktopStartupSplash } from './components/DesktopStartupSplash';
@@ -2682,6 +2683,10 @@ export default function App() {
       />
 
       <LicenseModal open={licenseOpen} onClose={() => setLicenseOpen(false)} />
+      <AppUpdateModal
+        reducedMotion={preferences.reducedMotion}
+        onOpenDownloads={() => navigateTo({ type: 'portal' })}
+      />
       <QuickWebInstallModal />
       <OfflineIndicator />
     </div>
