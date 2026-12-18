@@ -97,6 +97,7 @@ export function AuthModal({
 
     setSubmitting(true);
     setErrorMsg('');
+    setUnauthorizedUrl('');
     setInfoMsg('');
     try {
       if (mode === 'register') {
@@ -107,7 +108,9 @@ export function AuthModal({
       setPassword('');
       onClose();
     } catch (err) {
-      setErrorMsg(mapAuthErrorMessage(err).message);
+      const mapped = mapAuthErrorMessage(err);
+      setErrorMsg(mapped.message);
+      setUnauthorizedUrl(mapped.unauthorizedDomainUrl ?? '');
     } finally {
       setSubmitting(false);
     }
@@ -122,6 +125,7 @@ export function AuthModal({
     }
     setSubmitting(true);
     setErrorMsg('');
+    setUnauthorizedUrl('');
     setInfoMsg('');
     try {
       await resetPasswordWithEmail(cleanEmail);
@@ -129,7 +133,9 @@ export function AuthModal({
         `Hemos enviado un enlace a ${cleanEmail} para crear o restablecer tu contraseña (revisa también la carpeta de spam).`,
       );
     } catch (err) {
-      setErrorMsg(mapAuthErrorMessage(err).message);
+      const mapped = mapAuthErrorMessage(err);
+      setErrorMsg(mapped.message);
+      setUnauthorizedUrl(mapped.unauthorizedDomainUrl ?? '');
     } finally {
       setSubmitting(false);
     }
@@ -465,9 +471,13 @@ export function AuthModal({
                       rel="noopener noreferrer"
                       className="inline-flex self-start items-center gap-1.5 rounded-md bg-[#F87171]/20 hover:bg-[#F87171]/30 border border-[#F87171]/40 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors"
                     >
-                      {language === 'en'
-                        ? 'Open Firebase Console → Authorized domains'
-                        : 'Abrir Firebase Console → Authorized domains'}
+                      {unauthorizedUrl.includes('/settings/general')
+                        ? (language === 'en'
+                            ? 'Open Firebase Console → Project settings'
+                            : 'Abrir Firebase Console → Configuración del proyecto')
+                        : (language === 'en'
+                            ? 'Open Firebase Console → Authorized domains'
+                            : 'Abrir Firebase Console → Authorized domains')}
                     </a>
                   )}
                 </div>

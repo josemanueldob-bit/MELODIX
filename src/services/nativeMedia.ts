@@ -41,6 +41,8 @@ interface CapacitorMediaPlugin {
   setVolume?: (opts: { volume: number }) => Promise<void> | void;
   setRate?: (opts: { playbackRate: number }) => Promise<void> | void;
   stop?: () => Promise<void> | void;
+  signInWithGoogle?: (opts: { webClientId: string }) => Promise<{ idToken?: string }> | { idToken?: string };
+  signOutGoogle?: () => Promise<void> | void;
   addListener?: (
     eventName: string,
     listener: (data: Record<string, unknown>) => void,
@@ -132,6 +134,33 @@ function getLegacyAndroidBridge(): AndroidMediaBridge | null {
 export function hasNativeAudioPlayer(): boolean {
   const plugin = getNativeMediaPlugin();
   return Boolean(plugin?.playStream);
+}
+
+export function hasNativeGoogleSignIn(): boolean {
+  const plugin = getNativeMediaPlugin();
+  return Boolean(plugin?.signInWithGoogle);
+}
+
+export async function nativeSignInWithGoogle(webClientId: string): Promise<string> {
+  const plugin = getNativeMediaPlugin();
+  if (!plugin?.signInWithGoogle) {
+    const err = new Error('Native Google Sign-In no disponible') as Error & { code?: string };
+    err.code = 'auth/native-google-update-required';
+    throw err;
+  }
+  const result = await plugin.signInWithGoogle({ webClientId });
+  const idToken = typeof result?.idToken === 'string' ? result.idToken.trim() : '';
+  if (!idToken) {
+    const err = new Error('Google no devolvió un token válido') as Error & { code?: string };
+    err.code = 'auth/native-google-missing-token';
+    throw err;
+  }
+  return idToken;
+}
+
+export function nativeGoogleSignOut(): void {
+  const plugin = getNativeMediaPlugin();
+  safeInvokePlugin(plugin?.signOutGoogle ? () => plugin.signOutGoogle?.() : undefined);
 }
 
 export function nativeAudioPlayStream(opts: {
