@@ -23,25 +23,27 @@ export interface NativePlaybackSnapshot {
   isPlaying: boolean;
 }
 
+type ListenerHandle = { remove?: () => Promise<void> | void };
+
 interface CapacitorMediaPlugin {
-  updateState?: (opts: Record<string, unknown>) => Promise<void>;
+  updateState?: (opts: Record<string, unknown>) => Promise<void> | void;
   playStream?: (opts: {
     url: string;
     positionSec?: number;
     volume?: number;
     playbackRate?: number;
     autoPlay?: boolean;
-  }) => Promise<void>;
-  pauseAudio?: () => Promise<void>;
-  resumeAudio?: () => Promise<void>;
-  seekAudio?: (opts: { positionSec: number }) => Promise<void>;
-  setVolume?: (opts: { volume: number }) => Promise<void>;
-  setRate?: (opts: { playbackRate: number }) => Promise<void>;
-  stop?: () => Promise<void>;
+  }) => Promise<void> | void;
+  pauseAudio?: () => Promise<void> | void;
+  resumeAudio?: () => Promise<void> | void;
+  seekAudio?: (opts: { positionSec: number }) => Promise<void> | void;
+  setVolume?: (opts: { volume: number }) => Promise<void> | void;
+  setRate?: (opts: { playbackRate: number }) => Promise<void> | void;
+  stop?: () => Promise<void> | void;
   addListener?: (
     eventName: string,
     listener: (data: Record<string, unknown>) => void,
-  ) => Promise<{ remove: () => Promise<void> }>;
+  ) => Promise<ListenerHandle> | ListenerHandle | void;
 }
 
 interface AndroidMediaBridge {
@@ -56,6 +58,61 @@ let activeHandler: MediaActionHandler | null = null;
 let activePlaybackHandler: PlaybackStateHandler | null = null;
 let lastAndroidSyncAt = 0;
 let lastAndroidKey = '';
+
+function isThenable<T = unknown>(value: unknown): value is PromiseLike<T> {
+  return (
+    value !== null &&
+    (typeof value === 'object' || typeof value === 'function') &&
+    typeof (value as { then?: unknown }).then === 'function'
+  );
+}
+
+function safeInvokePlugin(
+  fn: (() => unknown) | undefined,
+  onError?: () => void,
+): void {
+  if (typeof fn !== 'function') return;
+  try {
+    const result = fn();
+    if (isThenable(result)) {
+      Promise.resolve(result).catch(() => {
+        onError?.();
+      });
+    }
+  } catch {
+    onError?.();
+  }
+}
+
+function safeRemoveHandle(handle: ListenerHandle | null | undefined): void {
+  if (!handle || typeof handle.remove !== 'function') return;
+  safeInvokePlugin(() => handle.remove?.());
+}
+
+function safeAddPluginListener(
+  plugin: CapacitorMediaPlugin,
+  eventName: string,
+  listener: (data: Record<string, unknown>) => void,
+  onHandle: (handle: ListenerHandle) => void,
+): void {
+  if (typeof plugin.addListener !== 'function') return;
+  try {
+    const result = plugin.addListener(eventName, listener);
+    if (isThenable<ListenerHandle | undefined>(result)) {
+      Promise.resolve(result)
+        .then((handle) => {
+          if (handle && typeof handle === 'object') {
+            onHandle(handle);
+          }
+        })
+        .catch(() => {});
+    } else if (result && typeof result === 'object') {
+      onHandle(result as ListenerHandle);
+    }
+  } catch {
+    // Ignore listener registration failures on mismatched Capacitor bridges
+  }
+}
 
 function getNativeMediaPlugin(): CapacitorMediaPlugin | null {
   if (typeof window === 'undefined') return null;
@@ -85,29 +142,43 @@ export function nativeAudioPlayStream(opts: {
 }): void {
   const plugin = getNativeMediaPlugin();
   if (!plugin?.playStream) return;
-  void plugin.playStream(opts).catch(() => {
-    activeHandler?.('nativeError');
-  });
+  safeInvokePlugin(
+    () => plugin.playStream?.(opts),
+    () => {
+      activeHandler?.('nativeError');
+    },
+  );
 }
 
 export function nativeAudioPause(): void {
-  void getNativeMediaPlugin()?.pauseAudio?.().catch(() => {});
+  const plugin = getNativeMediaPlugin();
+  safeInvokePlugin(plugin?.pauseAudio ? () => plugin.pauseAudio?.() : undefined);
 }
 
 export function nativeAudioResume(): void {
-  void getNativeMediaPlugin()?.resumeAudio?.().catch(() => {});
+  const plugin = getNativeMediaPlugin();
+  safeInvokePlugin(plugin?.resumeAudio ? () => plugin.resumeAudio?.() : undefined);
 }
 
 export function nativeAudioSeek(positionSec: number): void {
-  void getNativeMediaPlugin()?.seekAudio?.({ positionSec }).catch(() => {});
+  const plugin = getNativeMediaPlugin();
+  safeInvokePlugin(
+    plugin?.seekAudio ? () => plugin.seekAudio?.({ positionSec }) : undefined,
+  );
 }
 
 export function nativeAudioSetVolume(volume: number): void {
-  void getNativeMediaPlugin()?.setVolume?.({ volume }).catch(() => {});
+  const plugin = getNativeMediaPlugin();
+  safeInvokePlugin(
+    plugin?.setVolume ? () => plugin.setVolume?.({ volume }) : undefined,
+  );
 }
 
 export function nativeAudioSetRate(playbackRate: number): void {
-  void getNativeMediaPlugin()?.setRate?.({ playbackRate }).catch(() => {});
+  const plugin = getNativeMediaPlugin();
+  safeInvokePlugin(
+    plugin?.setRate ? () => plugin.setRate?.({ playbackRate }) : undefined,
+  );
 }
 
 export function registerNativeMediaHandler(
@@ -149,21 +220,27 @@ export function registerNativeMediaHandler(
   }
 
   let removed = false;
-  const handles: Array<{ remove: () => Promise<void> }> = [];
+  const handles: ListenerHandle[] = [];
+  const registerHandle = (h: ListenerHandle) => {
+    if (removed) safeRemoveHandle(h);
+    else handles.push(h);
+  };
+
   const plugin = getNativeMediaPlugin();
   if (plugin?.addListener) {
-    void plugin
-      .addListener('mediaAction', (data) => {
+    safeAddPluginListener(
+      plugin,
+      'mediaAction',
+      (data) => {
         dispatchAction(data?.action, data?.value);
-      })
-      .then((h) => {
-        if (removed) void h.remove();
-        else handles.push(h);
-      })
-      .catch(() => {});
+      },
+      registerHandle,
+    );
 
-    void plugin
-      .addListener('playbackState', (data) => {
+    safeAddPluginListener(
+      plugin,
+      'playbackState',
+      (data) => {
         const positionSec =
           typeof data?.positionSec === 'number' && Number.isFinite(data.positionSec)
             ? data.positionSec
@@ -174,12 +251,9 @@ export function registerNativeMediaHandler(
             : 0;
         const isPlaying = Boolean(data?.isPlaying);
         activePlaybackHandler?.({ positionSec, durationSec, isPlaying });
-      })
-      .then((h) => {
-        if (removed) void h.remove();
-        else handles.push(h);
-      })
-      .catch(() => {});
+      },
+      registerHandle,
+    );
   }
 
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
@@ -210,7 +284,7 @@ export function registerNativeMediaHandler(
     activeHandler = null;
     activePlaybackHandler = null;
     for (const h of handles) {
-      void h.remove().catch(() => {});
+      safeRemoveHandle(h);
     }
   };
 }
@@ -228,7 +302,7 @@ export function syncNativeMediaSession(params: {
   const legacyBridge = getLegacyAndroidBridge();
 
   if (!track) {
-    void plugin?.stop?.().catch(() => {});
+    safeInvokePlugin(plugin?.stop ? () => plugin.stop?.() : undefined);
     try {
       legacyBridge?.stop?.();
     } catch {
@@ -263,7 +337,7 @@ export function syncNativeMediaSession(params: {
     };
 
     if (plugin?.updateState) {
-      void plugin.updateState(payload).catch(() => {});
+      safeInvokePlugin(() => plugin.updateState?.(payload));
     } else if (legacyBridge?.updateState) {
       try {
         legacyBridge.updateState(JSON.stringify(payload));

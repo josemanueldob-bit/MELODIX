@@ -922,13 +922,13 @@ export function SettingsView({
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-white">Color de la aplicación</p>
                       <p className="text-xs text-white/60 mt-0.5">
-                        Elige entre 4 temas de color. Morado es siempre el tema principal.
+                        Elige entre 5 temas de color. Morado es siempre el tema principal.
                       </p>
                     </div>
                   </div>
 
                   <div
-                    className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1"
+                    className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 pt-1"
                     role="radiogroup"
                     aria-label="Color de la aplicación"
                   >

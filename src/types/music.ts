@@ -35,7 +35,7 @@ export type LyricsAlign = 'right' | 'center' | 'left';
 export type LyricsFontSize = 'normal' | 'large' | 'cinema';
 export type StartupView = 'home' | 'explore' | 'library';
 export type PreferredSource = 'all' | 'ytmusic' | 'audius';
-export type AccentTheme = 'purple' | 'blue' | 'green' | 'rose';
+export type AccentTheme = 'purple' | 'blue' | 'green' | 'rose' | 'pink';
 
 export interface AppPreferences {
   autoOpenLyricsOnPlay: boolean;

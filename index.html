@@ -31,7 +31,7 @@
       try {
         var raw = localStorage.getItem('melodix_prefs_v1');
         var t = raw && JSON.parse(raw).accentTheme;
-        if (t === 'blue' || t === 'green' || t === 'rose' || t === 'purple') {
+        if (t === 'blue' || t === 'green' || t === 'rose' || t === 'pink' || t === 'purple') {
           document.documentElement.setAttribute('data-accent', t);
         }
       } catch (e) {}

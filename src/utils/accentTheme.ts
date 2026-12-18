@@ -46,10 +46,23 @@ export const ACCENT_THEMES: AccentThemeOption[] = [
     swatchSecondary: '#FB7185',
     themeColor: '#14070B',
   },
+  {
+    id: 'pink',
+    name: 'Rosa',
+    swatch: '#EC4899',
+    swatchSecondary: '#F472B6',
+    themeColor: '#140710',
+  },
 ];
 
 export function isValidAccentTheme(value: unknown): value is AccentTheme {
-  return value === 'purple' || value === 'blue' || value === 'green' || value === 'rose';
+  return (
+    value === 'purple' ||
+    value === 'blue' ||
+    value === 'green' ||
+    value === 'rose' ||
+    value === 'pink'
+  );
 }
 
 export function applyAccentTheme(theme: AccentTheme): void {

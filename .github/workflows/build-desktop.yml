@@ -65,7 +65,8 @@ jobs:
           npm install --legacy-peer-deps
           npm run build
           mkdir -p dist-electron
-          npx esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-electron/server.mjs
+          npx esbuild server.ts --bundle --platform=node --format=esm --external:vite --define:process.env.NODE_ENV='"production"' --banner:js="import { createRequire as __melodixCreateRequire } from 'node:module'; const require = __melodixCreateRequire(import.meta.url);" --outfile=dist-electron/server.mjs
+          MELODIX_ELECTRON=1 NODE_ENV=production node --input-type=module -e "import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { pathToFileURL } from 'node:url'; process.env.MELODIX_APP_ROOT = process.cwd(); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'melodix-verify-')); const target = path.join(dir, 'server.mjs'); fs.copyFileSync('dist-electron/server.mjs', target); try { const m = await import(pathToFileURL(target).href); if (typeof m.startServer !== 'function') throw new Error('Missing startServer export'); console.log('Desktop server bundle verified with zero external deps!'); } finally { fs.rmSync(dir, { recursive: true, force: true }); }"
 
       - name: Prepare desktop icons & electron-builder config
         shell: bash

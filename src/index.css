@@ -134,116 +134,148 @@ html[data-accent="rose"] {
   --mx-border-focus: #6B334A;
 }
 
-/* Global theme remap when user selects Azul, Esmeralda or Carmesí (Morado stays native zero-cost) */
+html[data-accent="pink"] {
+  --mx-primary: #EC4899;
+  --mx-hover: #F472B6;
+  --mx-bright: #F9A8D4;
+  --mx-light: #FBCFE8;
+  --mx-soft: #FCE7F3;
+  --mx-deep: #DB2777;
+  --mx-darker: #BE185D;
+  --mx-darkest: #831843;
+  --mx-tint: #500724;
+  --mx-bg-base: #12060E;
+  --mx-bg-chrome: #140710;
+  --mx-bg-surface: #210C1A;
+  --mx-bg-card: #1C0A16;
+  --mx-bg-raised: #291021;
+  --mx-bg-active: #35142B;
+  --mx-bg-hover: #3B1730;
+  --mx-bg-chip: #401934;
+  --mx-bg-grad-a: #36122B;
+  --mx-bg-grad-b: #2B0D22;
+  --mx-bg-grad-c: #1B0915;
+  --mx-bg-grad-d: #1A0814;
+  --mx-border-subtle: #38192E;
+  --mx-border: #441E38;
+  --mx-border-mid: #471F3A;
+  --mx-border-input: #522544;
+  --mx-border-strong: #572848;
+  --mx-border-active: #692F57;
+  --mx-border-focus: #6E335C;
+}
+
+/* Global theme remap when user selects Azul, Esmeralda, Carmesí or Rosa (Morado stays native zero-cost) */
 html[data-accent="blue"] body,
 html[data-accent="green"] body,
-html[data-accent="rose"] body {
+html[data-accent="rose"] body,
+html[data-accent="pink"] body {
   background-color: var(--mx-bg-base);
 }
 
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#090611\] { background-color: var(--mx-bg-base); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#0A0713\] { background-color: var(--mx-bg-chrome); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#100B1C\] { background-color: var(--mx-bg-grad-c); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#130C22\] { background-color: var(--mx-bg-card); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#140E24\] { background-color: var(--mx-bg-surface); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#140E24\]\/90 { background-color: color-mix(in srgb, var(--mx-bg-surface) 90%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#19112E\] { background-color: var(--mx-bg-raised); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#21153D\] { background-color: var(--mx-bg-active); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#241842\] { background-color: var(--mx-bg-hover); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#251845\] { background-color: var(--mx-bg-chip); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#2E1065\]\/55 { background-color: color-mix(in srgb, var(--mx-tint) 55%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#9333EA\] { background-color: var(--mx-primary); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#9333EA\]\/12 { background-color: color-mix(in srgb, var(--mx-primary) 12%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#9333EA\]\/15 { background-color: color-mix(in srgb, var(--mx-primary) 15%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#9333EA\]\/20 { background-color: color-mix(in srgb, var(--mx-primary) 20%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#9333EA\]\/25 { background-color: color-mix(in srgb, var(--mx-primary) 25%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#9333EA\]\/80 { background-color: color-mix(in srgb, var(--mx-primary) 80%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#A855F7\] { background-color: var(--mx-hover); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .bg-\[\#C084FC\] { background-color: var(--mx-bright); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#090611\] { background-color: var(--mx-bg-base); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#0A0713\] { background-color: var(--mx-bg-chrome); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#100B1C\] { background-color: var(--mx-bg-grad-c); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#130C22\] { background-color: var(--mx-bg-card); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#140E24\] { background-color: var(--mx-bg-surface); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#140E24\]\/90 { background-color: color-mix(in srgb, var(--mx-bg-surface) 90%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#19112E\] { background-color: var(--mx-bg-raised); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#21153D\] { background-color: var(--mx-bg-active); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#241842\] { background-color: var(--mx-bg-hover); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#251845\] { background-color: var(--mx-bg-chip); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#2E1065\]\/55 { background-color: color-mix(in srgb, var(--mx-tint) 55%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#9333EA\] { background-color: var(--mx-primary); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#9333EA\]\/12 { background-color: color-mix(in srgb, var(--mx-primary) 12%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#9333EA\]\/15 { background-color: color-mix(in srgb, var(--mx-primary) 15%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#9333EA\]\/20 { background-color: color-mix(in srgb, var(--mx-primary) 20%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#9333EA\]\/25 { background-color: color-mix(in srgb, var(--mx-primary) 25%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#9333EA\]\/80 { background-color: color-mix(in srgb, var(--mx-primary) 80%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#A855F7\] { background-color: var(--mx-hover); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#C084FC\] { background-color: var(--mx-bright); }
 
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:bg-\[\#19112E\]:hover { background-color: var(--mx-bg-raised); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:bg-\[\#241842\]:hover { background-color: var(--mx-bg-hover); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:bg-\[\#7E22CE\]:hover { background-color: var(--mx-deep); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:bg-\[\#9333EA\]:hover { background-color: var(--mx-primary); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:bg-\[\#A855F7\]:hover { background-color: var(--mx-hover); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#19112E\]:hover { background-color: var(--mx-bg-raised); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#241842\]:hover { background-color: var(--mx-bg-hover); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#7E22CE\]:hover { background-color: var(--mx-deep); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#9333EA\]:hover { background-color: var(--mx-primary); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#A855F7\]:hover { background-color: var(--mx-hover); }
 
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .text-\[\#090611\] { color: var(--mx-bg-base); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .text-\[\#0A0713\] { color: var(--mx-bg-chrome); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .text-\[\#A855F7\] { color: var(--mx-hover); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .text-\[\#C084FC\] { color: var(--mx-bright); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .text-\[\#D8B4FE\] { color: var(--mx-light); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .text-\[\#E9D5FF\] { color: var(--mx-soft); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .text-\[\#E9D5FF\]\/85 { color: color-mix(in srgb, var(--mx-soft) 85%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .text-\[\#E9D5FF\]\/90 { color: color-mix(in srgb, var(--mx-soft) 90%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .text-\[\#090611\] { color: var(--mx-bg-base); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .text-\[\#0A0713\] { color: var(--mx-bg-chrome); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .text-\[\#A855F7\] { color: var(--mx-hover); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .text-\[\#C084FC\] { color: var(--mx-bright); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .text-\[\#D8B4FE\] { color: var(--mx-light); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .text-\[\#E9D5FF\] { color: var(--mx-soft); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .text-\[\#E9D5FF\]\/85 { color: color-mix(in srgb, var(--mx-soft) 85%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .text-\[\#E9D5FF\]\/90 { color: color-mix(in srgb, var(--mx-soft) 90%, transparent); }
 
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:text-\[\#C084FC\]:hover { color: var(--mx-bright); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:text-\[\#D8B4FE\]:hover { color: var(--mx-light); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:text-\[\#E9D5FF\]:hover { color: var(--mx-soft); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:text-\[\#C084FC\]:hover { color: var(--mx-bright); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:text-\[\#D8B4FE\]:hover { color: var(--mx-light); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:text-\[\#E9D5FF\]:hover { color: var(--mx-soft); }
 
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#130C22\] { border-color: var(--mx-bg-card); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#241A3D\] { border-color: var(--mx-border-subtle); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#2C204A\] { border-color: var(--mx-border); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#2D204D\] { border-color: var(--mx-border-mid); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#352759\] { border-color: var(--mx-border-input); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#38275E\] { border-color: var(--mx-border-strong); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#38275E\]\/80 { border-color: color-mix(in srgb, var(--mx-border-strong) 80%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#432D75\] { border-color: var(--mx-border-active); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#463178\] { border-color: var(--mx-border-focus); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#7E22CE\] { border-color: var(--mx-deep); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#7E22CE\]\/60 { border-color: color-mix(in srgb, var(--mx-deep) 60%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#9333EA\] { border-color: var(--mx-primary); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#9333EA\]\/30 { border-color: color-mix(in srgb, var(--mx-primary) 30%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#A855F7\] { border-color: var(--mx-hover); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#A855F7\]\/40 { border-color: color-mix(in srgb, var(--mx-hover) 40%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#A855F7\]\/45 { border-color: color-mix(in srgb, var(--mx-hover) 45%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#A855F7\]\/50 { border-color: color-mix(in srgb, var(--mx-hover) 50%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#A855F7\]\/60 { border-color: color-mix(in srgb, var(--mx-hover) 60%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#A855F7\]\/65 { border-color: color-mix(in srgb, var(--mx-hover) 65%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#A855F7\]\/70 { border-color: color-mix(in srgb, var(--mx-hover) 70%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#C084FC\]\/30 { border-color: color-mix(in srgb, var(--mx-bright) 30%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#C084FC\]\/35 { border-color: color-mix(in srgb, var(--mx-bright) 35%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#C084FC\]\/40 { border-color: color-mix(in srgb, var(--mx-bright) 40%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#C084FC\]\/45 { border-color: color-mix(in srgb, var(--mx-bright) 45%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#C084FC\]\/50 { border-color: color-mix(in srgb, var(--mx-bright) 50%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#C084FC\]\/60 { border-color: color-mix(in srgb, var(--mx-bright) 60%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .border-\[\#C084FC\]\/70 { border-color: color-mix(in srgb, var(--mx-bright) 70%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#130C22\] { border-color: var(--mx-bg-card); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#241A3D\] { border-color: var(--mx-border-subtle); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#2C204A\] { border-color: var(--mx-border); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#2D204D\] { border-color: var(--mx-border-mid); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#352759\] { border-color: var(--mx-border-input); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#38275E\] { border-color: var(--mx-border-strong); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#38275E\]\/80 { border-color: color-mix(in srgb, var(--mx-border-strong) 80%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#432D75\] { border-color: var(--mx-border-active); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#463178\] { border-color: var(--mx-border-focus); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#7E22CE\] { border-color: var(--mx-deep); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#7E22CE\]\/60 { border-color: color-mix(in srgb, var(--mx-deep) 60%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#9333EA\] { border-color: var(--mx-primary); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#9333EA\]\/30 { border-color: color-mix(in srgb, var(--mx-primary) 30%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#A855F7\] { border-color: var(--mx-hover); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#A855F7\]\/40 { border-color: color-mix(in srgb, var(--mx-hover) 40%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#A855F7\]\/45 { border-color: color-mix(in srgb, var(--mx-hover) 45%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#A855F7\]\/50 { border-color: color-mix(in srgb, var(--mx-hover) 50%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#A855F7\]\/60 { border-color: color-mix(in srgb, var(--mx-hover) 60%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#A855F7\]\/65 { border-color: color-mix(in srgb, var(--mx-hover) 65%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#A855F7\]\/70 { border-color: color-mix(in srgb, var(--mx-hover) 70%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#C084FC\]\/30 { border-color: color-mix(in srgb, var(--mx-bright) 30%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#C084FC\]\/35 { border-color: color-mix(in srgb, var(--mx-bright) 35%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#C084FC\]\/40 { border-color: color-mix(in srgb, var(--mx-bright) 40%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#C084FC\]\/45 { border-color: color-mix(in srgb, var(--mx-bright) 45%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#C084FC\]\/50 { border-color: color-mix(in srgb, var(--mx-bright) 50%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#C084FC\]\/60 { border-color: color-mix(in srgb, var(--mx-bright) 60%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#C084FC\]\/70 { border-color: color-mix(in srgb, var(--mx-bright) 70%, transparent); }
 
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:border-\[\#7E22CE\]:hover { border-color: var(--mx-deep); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:border-\[\#9333EA\]:hover { border-color: var(--mx-primary); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:border-\[\#A855F7\]:hover { border-color: var(--mx-hover); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .hover\:border-\[\#A855F7\]\/65:hover { border-color: color-mix(in srgb, var(--mx-hover) 65%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .focus\:border-\[\#A855F7\]:focus { border-color: var(--mx-hover); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .focus\:border-\[\#C084FC\]\/70:focus { border-color: color-mix(in srgb, var(--mx-bright) 70%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:border-\[\#7E22CE\]:hover { border-color: var(--mx-deep); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:border-\[\#9333EA\]:hover { border-color: var(--mx-primary); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:border-\[\#A855F7\]:hover { border-color: var(--mx-hover); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:border-\[\#A855F7\]\/65:hover { border-color: color-mix(in srgb, var(--mx-hover) 65%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .focus\:border-\[\#A855F7\]:focus { border-color: var(--mx-hover); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .focus\:border-\[\#C084FC\]\/70:focus { border-color: color-mix(in srgb, var(--mx-bright) 70%, transparent); }
 
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .from-\[\#090611\] { --tw-gradient-from: var(--mx-bg-base); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .from-\[\#1A0E33\] { --tw-gradient-from: var(--mx-bg-grad-b); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .from-\[\#20133D\] { --tw-gradient-from: var(--mx-bg-grad-a); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .from-\[\#4C1D95\] { --tw-gradient-from: var(--mx-darkest); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .from-\[\#6B21A8\] { --tw-gradient-from: var(--mx-darker); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .from-\[\#7E22CE\] { --tw-gradient-from: var(--mx-deep); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .from-\[\#9333EA\] { --tw-gradient-from: var(--mx-primary); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .from-\[\#9333EA\]\/22 { --tw-gradient-from: color-mix(in srgb, var(--mx-primary) 22%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .from-\[\#090611\] { --tw-gradient-from: var(--mx-bg-base); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .from-\[\#1A0E33\] { --tw-gradient-from: var(--mx-bg-grad-b); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .from-\[\#20133D\] { --tw-gradient-from: var(--mx-bg-grad-a); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .from-\[\#4C1D95\] { --tw-gradient-from: var(--mx-darkest); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .from-\[\#6B21A8\] { --tw-gradient-from: var(--mx-darker); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .from-\[\#7E22CE\] { --tw-gradient-from: var(--mx-deep); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .from-\[\#9333EA\] { --tw-gradient-from: var(--mx-primary); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .from-\[\#9333EA\]\/22 { --tw-gradient-from: color-mix(in srgb, var(--mx-primary) 22%, transparent); }
 
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .via-\[\#10091E\] { --tw-gradient-via: var(--mx-bg-grad-d); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .via-\[\#140E24\] { --tw-gradient-via: var(--mx-bg-surface); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .via-\[\#9333EA\] { --tw-gradient-via: var(--mx-primary); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .via-\[\#C084FC\] { --tw-gradient-via: var(--mx-bright); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .via-\[\#10091E\] { --tw-gradient-via: var(--mx-bg-grad-d); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .via-\[\#140E24\] { --tw-gradient-via: var(--mx-bg-surface); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .via-\[\#9333EA\] { --tw-gradient-via: var(--mx-primary); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .via-\[\#C084FC\] { --tw-gradient-via: var(--mx-bright); }
 
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .to-\[\#090611\] { --tw-gradient-to: var(--mx-bg-base); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .to-\[\#0A0713\] { --tw-gradient-to: var(--mx-bg-chrome); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .to-\[\#100B1C\] { --tw-gradient-to: var(--mx-bg-grad-c); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .to-\[\#1A0E33\] { --tw-gradient-to: var(--mx-bg-grad-b); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .to-\[\#4C1D95\] { --tw-gradient-to: var(--mx-darkest); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .to-\[\#6B21A8\] { --tw-gradient-to: var(--mx-darker); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .to-\[\#9333EA\] { --tw-gradient-to: var(--mx-primary); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .to-\[\#A855F7\] { --tw-gradient-to: var(--mx-hover); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .to-\[\#090611\] { --tw-gradient-to: var(--mx-bg-base); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .to-\[\#0A0713\] { --tw-gradient-to: var(--mx-bg-chrome); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .to-\[\#100B1C\] { --tw-gradient-to: var(--mx-bg-grad-c); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .to-\[\#1A0E33\] { --tw-gradient-to: var(--mx-bg-grad-b); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .to-\[\#4C1D95\] { --tw-gradient-to: var(--mx-darkest); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .to-\[\#6B21A8\] { --tw-gradient-to: var(--mx-darker); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .to-\[\#9333EA\] { --tw-gradient-to: var(--mx-primary); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .to-\[\#A855F7\] { --tw-gradient-to: var(--mx-hover); }
 
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .ring-\[\#A855F7\]\/40 { --tw-ring-color: color-mix(in srgb, var(--mx-hover) 40%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .shadow-\[\#9333EA\]\/20 { --tw-shadow-color: color-mix(in srgb, var(--mx-primary) 20%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .shadow-\[\#9333EA\]\/25 { --tw-shadow-color: color-mix(in srgb, var(--mx-primary) 25%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .shadow-\[\#9333EA\]\/30 { --tw-shadow-color: color-mix(in srgb, var(--mx-primary) 30%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .shadow-\[\#9333EA\]\/35 { --tw-shadow-color: color-mix(in srgb, var(--mx-primary) 35%, transparent); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"]) .shadow-\[\#9333EA\]\/40 { --tw-shadow-color: color-mix(in srgb, var(--mx-primary) 40%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .ring-\[\#A855F7\]\/40 { --tw-ring-color: color-mix(in srgb, var(--mx-hover) 40%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .shadow-\[\#9333EA\]\/20 { --tw-shadow-color: color-mix(in srgb, var(--mx-primary) 20%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .shadow-\[\#9333EA\]\/25 { --tw-shadow-color: color-mix(in srgb, var(--mx-primary) 25%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .shadow-\[\#9333EA\]\/30 { --tw-shadow-color: color-mix(in srgb, var(--mx-primary) 30%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .shadow-\[\#9333EA\]\/35 { --tw-shadow-color: color-mix(in srgb, var(--mx-primary) 35%, transparent); }
+html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .shadow-\[\#9333EA\]\/40 { --tw-shadow-color: color-mix(in srgb, var(--mx-primary) 40%, transparent); }
 
 @media (max-width: 1023px) and (display-mode: standalone),
        (max-width: 1023px) and (display-mode: fullscreen) {
