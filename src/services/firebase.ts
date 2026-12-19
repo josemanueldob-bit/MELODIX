@@ -32,7 +32,7 @@ import {
   nativeGoogleSignOut,
   nativeSignInWithGoogle,
 } from './nativeMedia';
-import { isCapacitorNative } from './standaloneApi';
+import { isCapacitorNative } from './platform';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);

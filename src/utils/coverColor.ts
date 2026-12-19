@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { isCapacitorNative } from '../services/standaloneApi';
+import { isCapacitorNative } from '../services/platform';
 
 export interface AdaptiveRgb {
   r: number;

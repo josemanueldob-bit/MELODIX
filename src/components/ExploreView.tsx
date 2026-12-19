@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ArtistAlbum, ArtistSummary, FollowedArtist, Track } from '../types/music';
+import { extractAdaptivePalette, type AdaptivePalette } from '../utils/coverColor';
 import { isArtistFollowed } from '../utils/followedArtists';
 import { formatDuration } from '../utils/playerLogic';
 import type { HomeFeedData } from './HomeView';
@@ -47,6 +48,24 @@ const clientSearchCache = new Map<
   string,
   { artist: ArtistSummary | null; tracks: Track[]; didYouMean: string | null; expiresAt: number }
 >();
+
+const NEUTRAL_ARTIST_PALETTE: AdaptivePalette = {
+  primary: { r: 82, g: 98, b: 120 },
+  secondary: { r: 52, g: 64, b: 82 },
+  accent: { r: 196, g: 210, b: 228 },
+  soft: { r: 236, g: 242, b: 248 },
+};
+
+const prefetchedArtists = new Set<string>();
+function prefetchArtistProfile(name: string, browseId?: string): void {
+  const key = `${(browseId || '').trim().toLowerCase()}|${name.trim().toLowerCase()}`;
+  if (!name.trim() || prefetchedArtists.has(key)) return;
+  prefetchedArtists.add(key);
+  const params = new URLSearchParams();
+  if (browseId) params.set('id', browseId);
+  params.set('name', name);
+  void fetch(`/api/music/artist?${params.toString()}`, { priority: 'low' } as RequestInit).catch(() => {});
+}
 
 interface ExploreViewProps {
   initialFeed: HomeFeedData | null;
@@ -94,6 +113,7 @@ export function ExploreView({
   }, [defaultSource]);
 
   const [matchedArtist, setMatchedArtist] = useState<ArtistSummary | null>(null);
+  const [artistPalette, setArtistPalette] = useState<AdaptivePalette>(NEUTRAL_ARTIST_PALETTE);
   const [searchResults, setSearchResults] = useState<Track[]>([]);
   const [didYouMean, setDidYouMean] = useState<string | null>(null);
   const [loading, setLoading] = useState(Boolean(initialExtQuery));
@@ -103,6 +123,20 @@ export function ExploreView({
   const sourceFilterRef = useRef<SearchSource>(sourceFilter);
   sourceFilterRef.current = sourceFilter;
   const exploreSuggest = useSearchSuggestions(queryInput, searchFocused);
+
+  useEffect(() => {
+    let active = true;
+    if (!matchedArtist?.avatarUrl) {
+      setArtistPalette(NEUTRAL_ARTIST_PALETTE);
+      return;
+    }
+    void extractAdaptivePalette(matchedArtist.avatarUrl).then((palette) => {
+      if (active) setArtistPalette(palette);
+    });
+    return () => {
+      active = false;
+    };
+  }, [matchedArtist?.avatarUrl]);
 
   useEffect(() => () => {
     if (searchAbortRef.current) {
@@ -445,93 +479,158 @@ export function ExploreView({
         )}
 
       {/* Matched Artist Card when searching an artist */}
-      {!loading && activeQuery && matchedArtist && (
-        <div className="rounded-2xl border border-[#3B2A66] bg-gradient-to-r from-[#241347] via-[#170E2E] to-[#130C24] p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <button
-            type="button"
-            onClick={() => onOpenArtist(matchedArtist.name, matchedArtist.browseId)}
-            className="flex items-center gap-4 min-w-0 text-left group"
-          >
-            <div className="h-16 w-16 sm:h-20 sm:w-20 shrink-0 rounded-full overflow-hidden border-2 border-[#C084FC]/60 bg-[#1B1230]">
-              <img
-                src={matchedArtist.avatarUrl || FALLBACK_ART}
-                alt={`Artista ${matchedArtist.name}`}
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
-                    e.currentTarget.src = FALLBACK_ART;
-                  }
-                }}
-                className="h-full w-full object-cover"
-              />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs text-[#C084FC]">
-                <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{matchedArtist.subtitle}</span>
-              </div>
-              <h3 className="font-display text-xl sm:text-2xl font-bold text-white truncate group-hover:text-[#E9D5FF] transition-colors">
-                {matchedArtist.name}
-              </h3>
-            </div>
-          </button>
+      {!loading && activeQuery && matchedArtist && (() => {
+        const { r: pr, g: pg, b: pb } = artistPalette.primary;
+        const { r: sr, g: sg, b: sb } = artistPalette.secondary;
+        const { r: ar, g: ag, b: ab } = artistPalette.accent;
+        const primaryLum = (0.299 * pr + 0.587 * pg + 0.114 * pb) / 255;
+        const playBtnText = primaryLum > 0.62 ? '#0B0D14' : '#FFFFFF';
+        const openProfile = () => onOpenArtist(matchedArtist.name, matchedArtist.browseId);
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {displayedTracks.length > 0 && (
-              <button
-                type="button"
-                onClick={() => onPlayTrack(displayedTracks[0], displayedTracks, false)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#9333EA] hover:bg-[#A855F7] text-white text-xs font-semibold transition-colors whitespace-nowrap"
-              >
-                <Play className="h-3.5 w-3.5 fill-current" />
-                <span>Reproducir</span>
-              </button>
+        return (
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label={`Abrir perfil de ${matchedArtist.name}`}
+            onClick={openProfile}
+            onMouseEnter={() => prefetchArtistProfile(matchedArtist.name, matchedArtist.browseId)}
+            onFocus={() => prefetchArtistProfile(matchedArtist.name, matchedArtist.browseId)}
+            onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return;
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                openProfile();
+              }
+            }}
+            style={{
+              background: `linear-gradient(110deg, rgba(${pr}, ${pg}, ${pb}, 0.38) 0%, rgba(${sr}, ${sg}, ${sb}, 0.24) 46%, rgba(16, 18, 26, 0.88) 100%)`,
+              borderColor: `rgba(${ar}, ${ag}, ${ab}, 0.36)`,
+              boxShadow: `0 12px 32px -18px rgba(${pr}, ${pg}, ${pb}, 0.55)`,
+            }}
+            className="group relative overflow-hidden rounded-2xl border p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 cursor-pointer transition-all duration-200 hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+          >
+            {/* Subtle blurred portrait atmosphere on the right edge */}
+            {matchedArtist.avatarUrl && (
+              <img
+                src={matchedArtist.avatarUrl}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                decoding="async"
+                className="pointer-events-none select-none absolute right-0 top-1/2 -translate-y-1/2 h-[180%] w-1/2 object-cover opacity-[0.18] blur-2xl saturate-125"
+                style={{
+                  maskImage: 'linear-gradient(to left, black 10%, transparent 100%)',
+                  WebkitMaskImage: 'linear-gradient(to left, black 10%, transparent 100%)',
+                }}
+              />
             )}
-            {onToggleFollowArtist && (() => {
-              const isFollowing = isArtistFollowed(followedArtists, matchedArtist.name, matchedArtist.browseId);
-              return (
+
+            <div className="relative z-10 flex items-center gap-4 min-w-0">
+              <div
+                className="h-16 w-16 sm:h-20 sm:w-20 shrink-0 rounded-full overflow-hidden border-2 shadow-lg shadow-black/45 transition-transform duration-200 group-hover:scale-[1.03]"
+                style={{
+                  borderColor: `rgba(${ar}, ${ag}, ${ab}, 0.72)`,
+                  boxShadow: `0 0 0 4px rgba(${pr}, ${pg}, ${pb}, 0.22), 0 10px 24px -8px rgba(0,0,0,0.65)`,
+                  backgroundColor: 'rgba(14, 16, 22, 0.9)',
+                }}
+              >
+                <img
+                  src={matchedArtist.avatarUrl || FALLBACK_ART}
+                  alt={`Artista ${matchedArtist.name}`}
+                  referrerPolicy="no-referrer"
+                  decoding="async"
+                  onError={(e) => {
+                    if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
+                      e.currentTarget.src = FALLBACK_ART;
+                    }
+                  }}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+              <div className="min-w-0">
+                <div
+                  className="flex items-center gap-1.5 text-xs font-medium"
+                  style={{ color: `rgb(${ar}, ${ag}, ${ab})` }}
+                >
+                  <UserCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{matchedArtist.subtitle}</span>
+                </div>
+                <h3 className="font-display text-xl sm:text-2xl font-bold text-white truncate tracking-tight">
+                  {matchedArtist.name}
+                </h3>
+              </div>
+            </div>
+
+            <div className="relative z-10 flex items-center gap-2.5 shrink-0">
+              {displayedTracks.length > 0 && (
                 <button
                   type="button"
-                  onClick={() =>
-                    onToggleFollowArtist({
-                      name: matchedArtist.name,
-                      browseId: matchedArtist.browseId,
-                      avatarUrl: matchedArtist.avatarUrl,
-                      subtitle: matchedArtist.subtitle,
-                    })
-                  }
-                  aria-pressed={isFollowing}
-                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full border text-xs font-semibold transition-colors whitespace-nowrap ${
-                    isFollowing
-                      ? 'border-[#C084FC]/60 bg-[#9333EA]/25 text-[#F3E8FF] hover:bg-[#9333EA]/35'
-                      : 'border-white/20 bg-white/10 hover:bg-white/20 text-white'
-                  }`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPlayTrack(displayedTracks[0], displayedTracks, false);
+                  }}
+                  style={{
+                    backgroundColor: `rgb(${pr}, ${pg}, ${pb})`,
+                    color: playBtnText,
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full hover:brightness-110 text-xs font-semibold transition-all whitespace-nowrap shadow-md shadow-black/25"
                 >
-                  {isFollowing ? (
-                    <>
-                      <UserCheck className="h-3.5 w-3.5 text-[#D8B4FE]" aria-hidden="true" />
-                      <span>Siguiendo</span>
-                    </>
-                  ) : (
-                    <>
-                      <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Seguir</span>
-                    </>
-                  )}
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  <span>Reproducir</span>
                 </button>
-              );
-            })()}
-            <button
-              type="button"
-              onClick={() => onOpenArtist(matchedArtist.name, matchedArtist.browseId)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#453175] bg-[#160E29] hover:bg-[#231742] text-[#F5F3FF] text-xs font-medium transition-colors whitespace-nowrap"
-            >
-              <span>Ver artista</span>
-              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
+              )}
+              {onToggleFollowArtist && (() => {
+                const isFollowing = isArtistFollowed(followedArtists, matchedArtist.name, matchedArtist.browseId);
+                return (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleFollowArtist({
+                        name: matchedArtist.name,
+                        browseId: matchedArtist.browseId,
+                        avatarUrl: matchedArtist.avatarUrl,
+                        subtitle: matchedArtist.subtitle,
+                      });
+                    }}
+                    aria-pressed={isFollowing}
+                    style={
+                      isFollowing
+                        ? {
+                            borderColor: `rgba(${ar}, ${ag}, ${ab}, 0.58)`,
+                            backgroundColor: `rgba(${pr}, ${pg}, ${pb}, 0.3)`,
+                            color: '#FFFFFF',
+                          }
+                        : undefined
+                    }
+                    className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full border text-xs font-semibold transition-colors whitespace-nowrap ${
+                      isFollowing
+                        ? 'hover:brightness-110'
+                        : 'border-white/22 bg-white/10 hover:bg-white/20 text-white'
+                    }`}
+                  >
+                    {isFollowing ? (
+                      <>
+                        <UserCheck className="h-3.5 w-3.5" style={{ color: `rgb(${ar}, ${ag}, ${ab})` }} aria-hidden="true" />
+                        <span>Siguiendo</span>
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Seguir</span>
+                      </>
+                    )}
+                  </button>
+                );
+              })()}
+              <ChevronRight
+                className="h-4 w-4 text-white/65 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-white shrink-0 ml-0.5"
+                aria-hidden="true"
+              />
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {loading ? (
         <div className="rounded-xl border border-[#2C204A] bg-[#140E24] divide-y divide-[#1E1536]">

@@ -67,9 +67,16 @@ export function getFilteredTracks(params: {
       scoped = [];
     } else {
       const trackMap = new Map(tracks.map((t) => [t.id, t]));
-      scoped = playlist.trackIds
-        .map((id) => trackMap.get(id))
-        .filter((t): t is Track => Boolean(t));
+      const seenIds = new Set<string>();
+      scoped = [];
+      for (const id of playlist.trackIds) {
+        if (seenIds.has(id)) continue;
+        const found = trackMap.get(id);
+        if (found) {
+          seenIds.add(id);
+          scoped.push(found);
+        }
+      }
     }
   }
 

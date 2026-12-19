@@ -40,7 +40,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix.apk',
-  version: 'v1.3',
+  version: 'v1.4',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/actions',
@@ -58,6 +58,17 @@ const METRICS = [
 ];
 
 const RELEASE_NOTES = [
+  {
+    version: 'v1.4 · Letras en Pantalla Completa y Ajustes por Defecto',
+    date: 'Diciembre 2026',
+    title: 'Fondo adaptativo real en pantalla completa, tipografía ampliada y alineación izquierda L por defecto',
+    bullets: [
+      'Configuración predeterminada de letras fijada en Alineación izquierda y Tamaño L para todos los usuarios.',
+      'Pantalla completa de letras conserva el fondo dinámico difuminado de la portada (también en tema Cristal) en lugar de pasar a negro.',
+      'Escala tipográfica ampliada y ancho de lectura expandido en pantalla completa para que los versos se lean cómodos a distancia.',
+      'Actualización de versión global del proyecto, compilación y lanzamientos a v1.4.0.',
+    ],
+  },
   {
     version: 'v1.3 · Idioma Inglés, Recomendaciones y Mejoras PC/Android',
     date: 'Diciembre 2026',

@@ -52,7 +52,13 @@ import type {
   RepeatMode,
   Track,
 } from '../types/music';
-import { extractDominantColor, type AdaptiveRgb } from '../utils/coverColor';
+import {
+  DEFAULT_GLASS_PALETTE,
+  extractAdaptivePalette,
+  extractDominantColor,
+  type AdaptivePalette,
+  type AdaptiveRgb,
+} from '../utils/coverColor';
 import { formatHumanTimeSpan } from '../utils/listeningStats';
 import { getActiveLyricIndex, parseLrc } from '../utils/lyrics';
 import { formatDuration } from '../utils/playerLogic';
@@ -126,6 +132,8 @@ export function LyricsView({
   const [manualTrack, setManualTrack] = useState('');
   const [manualArtist, setManualArtist] = useState('');
   const [adaptiveRgb, setAdaptiveRgb] = useState<AdaptiveRgb>(DEFAULT_RGB);
+  const [adaptivePalette, setAdaptivePalette] = useState<AdaptivePalette>(DEFAULT_GLASS_PALETTE);
+  const [fullscreenArtError, setFullscreenArtError] = useState(false);
 
   const stageRef = useRef<HTMLElement | null>(null);
   const desktopActiveLineRef = useRef<HTMLButtonElement | null>(null);
@@ -175,13 +183,22 @@ export function LyricsView({
   }, [track, fetchLyrics]);
 
   useEffect(() => {
+    setFullscreenArtError(false);
+  }, [track?.coverUrl]);
+
+  useEffect(() => {
     if (!track || !preferences.lyricsAdaptiveColor) {
       setAdaptiveRgb(DEFAULT_RGB);
+      setAdaptivePalette(DEFAULT_GLASS_PALETTE);
       return;
     }
     let cancelled = false;
-    void extractDominantColor(track.coverUrl || FALLBACK_ART).then((rgb) => {
+    const coverSrc = track.coverUrl || FALLBACK_ART;
+    void extractDominantColor(coverSrc).then((rgb) => {
       if (!cancelled) setAdaptiveRgb(rgb);
+    });
+    void extractAdaptivePalette(coverSrc).then((pal) => {
+      if (!cancelled) setAdaptivePalette(pal);
     });
     return () => {
       cancelled = true;
@@ -371,31 +388,50 @@ export function LyricsView({
     }
   > = {
     normal: {
-      active: 'text-2xl sm:text-3xl lg:text-[34px]',
-      idle: 'text-xl sm:text-2xl lg:text-[27px]',
-      plain: 'text-xl sm:text-2xl lg:text-[26px]',
+      active: isFullscreen
+        ? 'text-3xl sm:text-4xl lg:text-[42px] xl:text-[48px]'
+        : 'text-2xl sm:text-3xl lg:text-[34px]',
+      idle: isFullscreen
+        ? 'text-2xl sm:text-3xl lg:text-[32px] xl:text-[36px]'
+        : 'text-xl sm:text-2xl lg:text-[27px]',
+      plain: isFullscreen
+        ? 'text-2xl sm:text-3xl lg:text-[30px] xl:text-[34px]'
+        : 'text-xl sm:text-2xl lg:text-[26px]',
       mobileActive: 'text-[21px] leading-[1.4]',
       mobileIdle: 'text-[19px] leading-[1.45]',
       mobilePlain: 'text-[18px] leading-[1.6]',
     },
     large: {
-      active: 'text-3xl sm:text-4xl lg:text-[42px]',
-      idle: 'text-2xl sm:text-3xl lg:text-[33px]',
-      plain: 'text-2xl sm:text-3xl lg:text-[31px]',
+      active: isFullscreen
+        ? 'text-4xl sm:text-5xl lg:text-[52px] xl:text-[58px]'
+        : 'text-3xl sm:text-4xl lg:text-[42px]',
+      idle: isFullscreen
+        ? 'text-3xl sm:text-4xl lg:text-[38px] xl:text-[42px]'
+        : 'text-2xl sm:text-3xl lg:text-[33px]',
+      plain: isFullscreen
+        ? 'text-3xl sm:text-4xl lg:text-[34px] xl:text-[38px]'
+        : 'text-2xl sm:text-3xl lg:text-[31px]',
       mobileActive: 'text-[25px] leading-[1.36]',
       mobileIdle: 'text-[22px] leading-[1.42]',
       mobilePlain: 'text-[21px] leading-[1.58]',
     },
     cinema: {
-      active: 'text-4xl sm:text-5xl lg:text-[52px]',
-      idle: 'text-3xl sm:text-4xl lg:text-[40px]',
-      plain: 'text-3xl sm:text-4xl lg:text-[36px]',
+      active: isFullscreen
+        ? 'text-4xl sm:text-5xl lg:text-[62px] xl:text-[72px]'
+        : 'text-4xl sm:text-5xl lg:text-[52px]',
+      idle: isFullscreen
+        ? 'text-3xl sm:text-4xl lg:text-[44px] xl:text-[50px]'
+        : 'text-3xl sm:text-4xl lg:text-[40px]',
+      plain: isFullscreen
+        ? 'text-3xl sm:text-4xl lg:text-[40px] xl:text-[46px]'
+        : 'text-3xl sm:text-4xl lg:text-[36px]',
       mobileActive: 'text-[29px] leading-[1.32]',
       mobileIdle: 'text-[26px] leading-[1.38]',
       mobilePlain: 'text-[24px] leading-[1.55]',
     },
   };
 
+  const isGlassTheme = preferences.accentTheme === 'glass';
   const activeSizeClass = sizeClasses[preferences.lyricsFontSize].active;
   const idleSizeClass = sizeClasses[preferences.lyricsFontSize].idle;
   const plainSizeClass = sizeClasses[preferences.lyricsFontSize].plain;
@@ -408,7 +444,11 @@ export function LyricsView({
       ref={stageRef}
       aria-label={`Reproductor y letra de ${track.title}`}
       className={`relative overflow-hidden select-none ${
-        preferences.accentTheme === 'glass' ? 'bg-transparent' : 'bg-[#120726]'
+        isGlassTheme
+          ? isFullscreen
+            ? 'bg-[#070812]'
+            : 'bg-transparent'
+          : 'bg-[#120726]'
       } ${
         isFullscreen
           ? 'h-screen w-screen rounded-none'
@@ -420,27 +460,70 @@ export function LyricsView({
         aria-hidden="true"
         className="lg:hidden absolute inset-0 pointer-events-none transition-colors duration-700"
         style={{
-          background:
-            preferences.accentTheme === 'glass'
-              ? `linear-gradient(178deg, rgba(${r}, ${g}, ${b}, 0.28) 0%, rgba(10, 12, 22, 0.36) 55%, rgba(8, 10, 18, 0.58) 100%)`
-              : `linear-gradient(178deg, rgb(${r}, ${g}, ${b}) 0%, rgb(${midR}, ${midG}, ${midB}) 36%, rgb(46, 17, 92) 64%, rgb(24, 9, 48) 84%, rgb(13, 6, 26) 100%)`,
+          background: isGlassTheme
+            ? `linear-gradient(178deg, rgba(${r}, ${g}, ${b}, 0.28) 0%, rgba(10, 12, 22, 0.36) 55%, rgba(8, 10, 18, 0.58) 100%)`
+            : `linear-gradient(178deg, rgb(${r}, ${g}, ${b}) 0%, rgb(${midR}, ${midG}, ${midB}) 36%, rgb(46, 17, 92) 64%, rgb(24, 9, 48) 84%, rgb(13, 6, 26) 100%)`,
         }}
       />
 
-      {/* Desktop background: cohesive MeloDix deep purple or translucent glass tint */}
-      <div
-        aria-hidden="true"
-        className="hidden lg:block absolute inset-0 pointer-events-none transition-colors duration-700"
-        style={{
-          background:
-            preferences.accentTheme === 'glass'
+      {/* Desktop background: cohesive MeloDix deep purple or full dynamic cover backdrop in fullscreen */}
+      {isFullscreen ? (
+        <div
+          aria-hidden="true"
+          className="hidden lg:block absolute inset-0 pointer-events-none overflow-hidden"
+          style={{
+            background: isGlassTheme
+              ? '#070812'
+              : `radial-gradient(circle at 18% 50%, rgba(${r}, ${g}, ${b}, 0.28) 0%, rgba(42, 16, 84, 0.96) 44%, rgb(24, 9, 50) 76%, rgb(14, 6, 30) 100%)`,
+          }}
+        >
+          {(isGlassTheme || preferences.lyricsAdaptiveColor) && !fullscreenArtError && (
+            <img
+              key={`fs-bg-${artSrc}`}
+              src={artSrc}
+              alt=""
+              referrerPolicy="no-referrer"
+              onError={() => setFullscreenArtError(true)}
+              className={`absolute -inset-12 h-[calc(100%+6rem)] w-[calc(100%+6rem)] object-cover blur-[28px] saturate-150 scale-110 transform-gpu will-change-transform transition-opacity duration-700 ${
+                isGlassTheme ? 'opacity-60' : 'opacity-35'
+              }`}
+            />
+          )}
+          <div
+            className="glass-orb-a absolute -top-[18%] -left-[12%] h-[68vmax] w-[68vmax] rounded-full opacity-75 transform-gpu transition-[background] duration-700"
+            style={{
+              background: `radial-gradient(circle, rgba(${adaptivePalette.primary.r}, ${adaptivePalette.primary.g}, ${adaptivePalette.primary.b}, 0.6) 0%, transparent 68%)`,
+            }}
+          />
+          <div
+            className="glass-orb-b absolute -bottom-[20%] -right-[10%] h-[72vmax] w-[72vmax] rounded-full opacity-70 transform-gpu transition-[background] duration-700"
+            style={{
+              background: `radial-gradient(circle, rgba(${adaptivePalette.secondary.r}, ${adaptivePalette.secondary.g}, ${adaptivePalette.secondary.b}, 0.54) 0%, transparent 68%)`,
+            }}
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background: isGlassTheme
+                ? 'radial-gradient(circle at 50% 0%, rgba(10, 12, 22, 0.22) 0%, rgba(7, 8, 16, 0.64) 100%)'
+                : 'radial-gradient(circle at 30% 50%, rgba(14, 6, 30, 0.25) 0%, rgba(14, 6, 30, 0.72) 100%)',
+            }}
+          />
+        </div>
+      ) : (
+        <div
+          aria-hidden="true"
+          className="hidden lg:block absolute inset-0 pointer-events-none transition-colors duration-700"
+          style={{
+            background: isGlassTheme
               ? `radial-gradient(circle at 20% 45%, rgba(${r}, ${g}, ${b}, 0.22) 0%, rgba(10, 12, 22, 0.16) 58%, rgba(8, 10, 18, 0.26) 100%)`
               : `radial-gradient(circle at 18% 50%, rgba(${r}, ${g}, ${b}, 0.18) 0%, rgba(42, 16, 84, 0.96) 40%, rgb(24, 9, 50) 74%, rgb(14, 6, 30) 100%)`,
-        }}
-      />
+          }}
+        />
+      )}
 
       {/* ===================== MOBILE SPOTIFY-STYLE NOW PLAYING ===================== */}
-      <div className="lg:hidden relative z-10 flex-1 min-h-0 flex flex-col px-5 pt-[calc(0.5rem+var(--safe-top))] pb-[calc(0.75rem+var(--safe-bottom))] gap-4 max-w-md w-full mx-auto">
+      <div className="lg:hidden relative z-10 flex-1 min-h-0 flex flex-col px-5 pt-[calc(0.65rem+var(--safe-top))] pb-[calc(1.1rem+var(--safe-bottom))] gap-3 max-w-md w-full mx-auto">
         {/* Top Bar: Collapse (v) · Reproduciendo · Options (⋮) */}
         <div className="flex items-center justify-between gap-3 h-10 shrink-0">
           <button
@@ -470,43 +553,45 @@ export function LyricsView({
           </button>
         </div>
 
-        {/* Unified Mobile Content Slot (pulls controls up tight below cover) */}
+        {/* Unified Mobile Content Slot */}
         <div
           className={`flex-1 min-h-0 flex flex-col ${
-            mobileLyricsActive ? 'gap-3' : 'justify-center gap-3.5 pb-4'
+            mobileLyricsActive ? 'gap-3' : 'justify-between pt-2 pb-1'
           }`}
         >
         {/* Middle Stage: Artwork + Live Lyric Line OR Compact "Letra chica" inside the same slot */}
         {!mobileLyricsActive ? (
-          <div className="flex flex-col items-center justify-center gap-2.5">
-            <div className="w-[min(82vw,42dvh)] max-w-[330px] aspect-square rounded-xl overflow-hidden shadow-[0_22px_56px_rgba(0,0,0,0.58)] bg-[#120B21] shrink-0">
+          <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-4 w-full max-w-[344px] mx-auto">
+            <div className="w-[min(86vw,43dvh)] max-w-[344px] aspect-square rounded-2xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.62)] ring-1 ring-white/10 bg-[#12141C] shrink-0">
               <img
                 src={artSrc}
                 alt={`Portada de ${track.album || track.title}`}
                 referrerPolicy="no-referrer"
+                decoding="async"
+                fetchPriority="high"
                 onError={(e) => {
                   if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
                     e.currentTarget.src = FALLBACK_ART;
                   }
                 }}
                 className={`h-full w-full object-cover transition-transform duration-1000 ${
-                  isPlaying && !preferences.reducedMotion ? 'scale-[1.02]' : 'scale-100'
+                  isPlaying && !preferences.reducedMotion ? 'scale-[1.025]' : 'scale-100'
                 }`}
               />
             </div>
 
-            {/* Live Single Lyric Line right beneath the cover (exact Spotify placement) */}
+            {/* Live Single Lyric Line right beneath the cover */}
             <button
               type="button"
               onClick={() => setMobileLyricsActive(true)}
               aria-label="Abrir letra de la canción"
-              className="w-full max-w-[340px] flex items-center justify-between gap-3 py-0.5 text-left group"
+              className="w-full flex items-center justify-between gap-3 py-0.5 text-left group"
             >
               <span className="text-[16px] font-semibold text-white/95 group-hover:text-white truncate">
                 {teaserLyric}
               </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/12 group-hover:bg-white/20 text-[11px] font-semibold text-white/90 shrink-0 transition-colors">
-                <MicVocal className="h-3 w-3" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/12 group-hover:bg-white/20 text-[11px] font-semibold text-white/95 shrink-0 transition-colors">
+                <MicVocal className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Letra</span>
               </span>
             </button>
@@ -681,16 +766,16 @@ export function LyricsView({
         )}
 
         {/* Bottom Player Block: Title/Artist + Save to Favorites/Playlist (+) + Seek Bar + 5 Controls */}
-        <div className="w-full max-w-[340px] mx-auto flex flex-col gap-2 shrink-0">
+        <div className="w-full max-w-[344px] mx-auto flex flex-col gap-3 shrink-0 pt-1">
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <h2 className="font-display text-xl sm:text-[22px] font-bold tracking-tight text-white truncate leading-tight">
+              <h2 className="font-display text-[22px] font-bold tracking-tight text-white truncate leading-tight">
                 {track.title}
               </h2>
               <button
                 type="button"
                 onClick={() => onOpenArtist(track.artist, track.artistBrowseId)}
-                className="text-sm font-medium text-white/75 hover:text-white hover:underline truncate max-w-full block text-left"
+                className="text-sm font-medium text-white/75 hover:text-white hover:underline truncate max-w-full block text-left mt-0.5"
               >
                 {track.artist}
               </button>
@@ -705,22 +790,22 @@ export function LyricsView({
                   : 'Añadir a favoritos o playlist'
               }
               title="Añadir a favoritos o playlist"
-              className={`h-8 w-8 rounded-full flex items-center justify-center transition-all shrink-0 ${
+              className={`h-9 w-9 rounded-full flex items-center justify-center transition-all shrink-0 ${
                 isFavorite || isInPlaylist
-                  ? 'bg-[#A855F7] text-white shadow-md shadow-[#9333EA]/40'
+                  ? 'bg-[#A855F7] text-white shadow-md shadow-black/35'
                   : 'border-2 border-white/75 text-white hover:border-white hover:bg-white/10'
               }`}
             >
               {isFavorite || isInPlaylist ? (
-                <Check className="h-4 w-4 stroke-[3]" />
+                <Check className="h-4.5 w-4.5 stroke-[3]" />
               ) : (
-                <Plus className="h-4 w-4 stroke-[2.5]" />
+                <Plus className="h-4.5 w-4.5 stroke-[2.5]" />
               )}
             </button>
           </div>
 
           {/* Seek Bar */}
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-1.5">
             <input
               type="range"
               min={0}
@@ -738,18 +823,18 @@ export function LyricsView({
             </div>
           </div>
 
-          {/* 5-Button Transport Controls (Play in center + Shuffle/Prev/Next/Repeat) */}
-          <div className="flex items-center justify-between gap-2">
+          {/* 5-Button Transport Controls (Large 72px Play/Pause centered + scaled flanking buttons) */}
+          <div className="flex items-center justify-between gap-2 pt-1.5 pb-0.5">
             <button
               type="button"
               onClick={onToggleShuffle}
               aria-label={shuffle ? 'Desactivar aleatorio' : 'Activar aleatorio'}
               aria-pressed={shuffle}
-              className={`relative p-2 transition-colors ${
+              className={`relative p-2.5 transition-colors ${
                 shuffle ? 'text-[#C084FC]' : 'text-white/75 hover:text-white'
               }`}
             >
-              <Shuffle className="h-5 w-5" />
+              <Shuffle className="h-[22px] w-[22px]" />
               {shuffle && (
                 <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full bg-[#C084FC]" />
               )}
@@ -759,21 +844,21 @@ export function LyricsView({
               type="button"
               onClick={onPrev}
               aria-label="Canción anterior"
-              className="p-2 text-white hover:scale-105 active:scale-95 transition-transform"
+              className="p-2.5 text-white hover:scale-105 active:scale-95 transition-transform"
             >
-              <SkipBack className="h-7 w-7 fill-current" />
+              <SkipBack className="h-8 w-8 fill-current" />
             </button>
 
             <button
               type="button"
               onClick={onTogglePlay}
               aria-label={isPlaying ? 'Pausar' : 'Reproducir'}
-              className="h-14 w-14 rounded-full bg-white text-[#120B21] hover:scale-105 active:scale-95 shadow-xl shadow-black/40 flex items-center justify-center transition-transform"
+              className="h-[72px] w-[72px] rounded-full bg-white text-[#0E1016] hover:scale-[1.04] active:scale-95 shadow-[0_14px_34px_rgba(0,0,0,0.48)] flex items-center justify-center transition-transform shrink-0"
             >
               {isPlaying ? (
-                <Pause className="h-6 w-6 fill-current" />
+                <Pause className="h-8 w-8 fill-current" />
               ) : (
-                <Play className="h-6 w-6 fill-current ml-0.5" />
+                <Play className="h-8 w-8 fill-current ml-1" />
               )}
             </button>
 
@@ -781,20 +866,24 @@ export function LyricsView({
               type="button"
               onClick={onNext}
               aria-label="Siguiente canción"
-              className="p-2 text-white hover:scale-105 active:scale-95 transition-transform"
+              className="p-2.5 text-white hover:scale-105 active:scale-95 transition-transform"
             >
-              <SkipForward className="h-7 w-7 fill-current" />
+              <SkipForward className="h-8 w-8 fill-current" />
             </button>
 
             <button
               type="button"
               onClick={onCycleRepeat}
               aria-label={`Repetición: ${repeatMode}`}
-              className={`relative p-2 transition-colors ${
+              className={`relative p-2.5 transition-colors ${
                 repeatMode !== 'off' ? 'text-[#C084FC]' : 'text-white/75 hover:text-white'
               }`}
             >
-              {repeatMode === 'one' ? <Repeat1 className="h-5 w-5" /> : <Repeat className="h-5 w-5" />}
+              {repeatMode === 'one' ? (
+                <Repeat1 className="h-[22px] w-[22px]" />
+              ) : (
+                <Repeat className="h-[22px] w-[22px]" />
+              )}
               {repeatMode !== 'off' && (
                 <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full bg-[#C084FC]" />
               )}
@@ -805,7 +894,11 @@ export function LyricsView({
       </div>
 
       {/* ===================== DESKTOP LEFT ARTWORK ===================== */}
-      <div className="hidden lg:block relative h-full w-[48%] shrink-0 overflow-hidden group">
+      <div
+        className={`hidden lg:block relative h-full shrink-0 overflow-hidden group transition-[width] duration-300 ${
+          isFullscreen ? 'w-[43%]' : 'w-[48%]'
+        }`}
+      >
         <img
           src={artSrc}
           alt={`Portada de ${track.album || track.title}`}
@@ -1023,7 +1116,11 @@ export function LyricsView({
       </div>
 
       {/* ===================== DESKTOP RIGHT COLUMN LYRICS ===================== */}
-      <div className="hidden lg:flex relative z-10 flex-1 min-h-0 flex-col justify-center pl-4 pr-14 py-12">
+      <div
+        className={`hidden lg:flex relative z-10 flex-1 min-h-0 flex-col justify-center ${
+          isFullscreen ? 'pl-8 pr-16 xl:pl-12 xl:pr-20 py-14' : 'pl-4 pr-14 py-12'
+        }`}
+      >
         <div
           className={`flex items-center gap-2 pb-2 ${
             preferences.lyricsAlign === 'right'
@@ -1102,7 +1199,7 @@ export function LyricsView({
             </div>
           ) : syncedLines.length > 0 ? (
             <div
-              className={`flex flex-col gap-6 ${alignClass}`}
+              className={`flex flex-col ${isFullscreen ? 'gap-7' : 'gap-6'} ${alignClass}`}
               role="list"
               aria-label="Versos sincronizados"
             >
@@ -1115,7 +1212,9 @@ export function LyricsView({
                     ref={isActive ? desktopActiveLineRef : undefined}
                     type="button"
                     onClick={() => onSeek(line.timeSec)}
-                    className={`group max-w-2xl transition-all duration-300 flex items-baseline gap-3 ${
+                    className={`group ${
+                      isFullscreen ? 'max-w-4xl' : 'max-w-2xl'
+                    } transition-all duration-300 flex items-baseline gap-3 ${
                       preferences.lyricsAlign === 'right'
                         ? 'flex-row-reverse text-right'
                         : preferences.lyricsAlign === 'center'

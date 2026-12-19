@@ -6,7 +6,7 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
-  let appVersion = '1.3.0';
+  let appVersion = '1.4.0';
   try {
     const pkgRaw = fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8');
     const pkg = JSON.parse(pkgRaw) as { version?: string };
@@ -118,6 +118,40 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+        },
+      },
+      {
+        name: 'prune-unused-aistudio-dist-assets',
+        apply: 'build',
+        closeBundle(error?: Error): void {
+          if (error) return;
+          const distAistudio = path.resolve(__dirname, 'dist/assets/aistudio');
+          if (!fs.existsSync(distAistudio)) return;
+          const collectText = (dir: string): string => {
+            if (!fs.existsSync(dir)) return '';
+            let out = '';
+            for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) out += collectText(full);
+              else if (/\.(ts|tsx|js|jsx|css|html|json)$/.test(entry.name)) {
+                out += fs.readFileSync(full, 'utf8');
+              }
+            }
+            return out;
+          };
+          const refs =
+            collectText(path.resolve(__dirname, 'src')) +
+            (fs.existsSync(path.resolve(__dirname, 'index.html'))
+              ? fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf8')
+              : '') +
+            (fs.existsSync(path.resolve(__dirname, 'public/descargas.html'))
+              ? fs.readFileSync(path.resolve(__dirname, 'public/descargas.html'), 'utf8')
+              : '');
+          for (const entry of fs.readdirSync(distAistudio)) {
+            if (!refs.includes(entry)) {
+              fs.rmSync(path.join(distAistudio, entry), {recursive: true, force: true});
+            }
           }
         },
       },

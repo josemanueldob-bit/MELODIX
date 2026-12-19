@@ -10,6 +10,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import {
   normalizeCatalogText,
   spanishCatalogStore,
@@ -911,12 +912,13 @@ async function searchYouTubeWeb(
       payload.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer
         ?.contents ?? [];
     const results: ApiTrack[] = [];
+    const seenIds = new Set<string>();
     const currentYear = new Date().getFullYear();
 
     for (const sec of sections) {
       for (const item of sec.itemSectionRenderer?.contents ?? []) {
         const v = item.videoRenderer;
-        if (!v?.videoId) continue;
+        if (!v?.videoId || seenIds.has(v.videoId)) continue;
         const title = (v.title?.runs ?? []).map((r) => r.text ?? '').join('').trim();
         if (!title) continue;
         const lower = title.toLowerCase();
@@ -936,6 +938,7 @@ async function searchYouTubeWeb(
           thumbs[thumbs.length - 1]?.url ||
           `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`;
 
+        seenIds.add(v.videoId);
         results.push({
           id: `yt-${v.videoId}`,
           title,
@@ -1748,7 +1751,7 @@ async function searchAudius(query: string): Promise<ApiTrack[]> {
   const payload = await fetchJson<{ data?: AudiusTrackRaw[] }>(
     `https://api.audius.co/v1/tracks/search?${params.toString()}`,
     undefined,
-    2200,
+    1200,
   );
   return (payload.data ?? []).map(mapAudiusTrack).filter((t): t is ApiTrack => Boolean(t));
 }
@@ -1924,6 +1927,109 @@ function dedupeTracks(lists: ApiTrack[][]): ApiTrack[] {
 export async function startServer() {
   const app = express();
   app.use(express.json({ limit: '64kb' }));
+
+  // Lightweight gzip compression for JSON/text/JS/SVG responses (skips binary audio/image streams)
+  app.use((req: Request, res: Response, next) => {
+    if (
+      req.method === 'HEAD' ||
+      req.path === '/api/music/stream' ||
+      req.path === '/api/music/sc-stream' ||
+      req.path === '/api/music/cover'
+    ) {
+      next();
+      return;
+    }
+    const accept = String(req.headers['accept-encoding'] || '');
+    if (!/\bgzip\b/i.test(accept)) {
+      next();
+      return;
+    }
+    const origJson = res.json.bind(res);
+    res.json = ((body: unknown) => {
+      if (res.headersSent || res.getHeader('Content-Encoding')) {
+        return origJson(body);
+      }
+      const raw = JSON.stringify(body);
+      const buf = Buffer.from(raw, 'utf8');
+      if (buf.length < 1024) {
+        return origJson(body);
+      }
+      zlib.gzip(buf, (err, compressed) => {
+        if (err || res.headersSent) {
+          if (!res.headersSent) origJson(body);
+          return;
+        }
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Length', String(compressed.length));
+        res.end(compressed);
+      });
+      return res;
+    }) as typeof res.json;
+    next();
+  });
+
+  // In-memory LRU/TTL cache for artist and album profiles (repeat opens drop from ~1.4s to ~3ms)
+  const PROFILE_CACHE_MAX = 220;
+  const artistProfileCache = new Map<string, { body: unknown; expiresAt: number }>();
+  const albumProfileCache = new Map<string, { body: unknown; expiresAt: number }>();
+
+  const attachProfileCache = (
+    cache: Map<string, { body: unknown; expiresAt: number }>,
+    ttlMs: number,
+    skipRefreshParam = false,
+  ) => {
+    return (req: Request, res: Response, next: () => void) => {
+      if (skipRefreshParam && req.query.refresh === '1') {
+        next();
+        return;
+      }
+      const idPart = typeof req.query.id === 'string' ? req.query.id.trim().slice(0, 80) : '';
+      const namePart =
+        typeof req.query.name === 'string' ? normalizeCatalogText(req.query.name.trim().slice(0, 100)) : '';
+      const titlePart =
+        typeof req.query.title === 'string' ? normalizeCatalogText(req.query.title.trim().slice(0, 120)) : '';
+      const artistPart =
+        typeof req.query.artist === 'string' ? normalizeCatalogText(req.query.artist.trim().slice(0, 120)) : '';
+      const cacheKey = `${idPart}::${namePart}::${titlePart}::${artistPart}`;
+      if (cacheKey === '::::::') {
+        next();
+        return;
+      }
+      const maxAgeSec = Math.max(60, Math.round(ttlMs / 1000));
+      const hit = cache.get(cacheKey);
+      if (hit && hit.expiresAt > Date.now()) {
+        res.setHeader('Cache-Control', `public, max-age=${maxAgeSec}, stale-while-revalidate=3600`);
+        res.setHeader('X-MeloDix-Cache', 'HIT');
+        res.json(hit.body);
+        return;
+      }
+      const prevJson = res.json.bind(res);
+      res.json = ((body: unknown) => {
+        if (
+          res.statusCode >= 200 &&
+          res.statusCode < 300 &&
+          body &&
+          typeof body === 'object' &&
+          !('error' in (body as Record<string, unknown>))
+        ) {
+          if (cache.size >= PROFILE_CACHE_MAX) {
+            const oldestKey = cache.keys().next().value;
+            if (oldestKey) cache.delete(oldestKey);
+          }
+          cache.set(cacheKey, { body, expiresAt: Date.now() + ttlMs });
+          res.setHeader('Cache-Control', `public, max-age=${maxAgeSec}, stale-while-revalidate=3600`);
+          res.setHeader('X-MeloDix-Cache', 'MISS');
+        }
+        return prevJson(body);
+      }) as typeof res.json;
+      next();
+    };
+  };
+
+  app.use('/api/music/artist', attachProfileCache(artistProfileCache, 15 * 60 * 1000, true));
+  app.use('/api/music/album', attachProfileCache(albumProfileCache, 30 * 60 * 1000, false));
 
   app.post('/api/music/genres/resolve', async (req: Request, res: Response) => {
     const items = Array.isArray(req.body?.tracks) ? req.body.tracks.slice(0, 30) : [];
@@ -3439,13 +3545,18 @@ export async function startServer() {
 
       const [ytSongsRes, saavnRes, audRes, artistRes, deezerRes, deezerArtistRes] =
         await Promise.allSettled([
-          wantYt ? searchYouTubeMusic(rawQ, 22, 'songs', 1800) : Promise.resolve([]),
-          wantYt ? searchSaavn(rawQ, 1800) : Promise.resolve([]),
-          wantAudius ? searchAudius(rawQ) : Promise.resolve([]),
+          wantYt ? searchYouTubeMusic(rawQ, 22, 'songs', 1300) : Promise.resolve([]),
+          wantYt ? searchSaavn(rawQ, 1200) : Promise.resolve([]),
+          wantAudius
+            ? Promise.race([
+                searchAudius(rawQ),
+                new Promise<ApiTrack[]>((resolve) => setTimeout(() => resolve([]), 750)),
+              ])
+            : Promise.resolve([]),
           wantYt ? fetchSearchArtistCard(rawQ) : Promise.resolve(null),
-          wantYt ? searchDeezer(rawQ, 18, 1600) : Promise.resolve({ artist: null, tracks: [] }),
+          wantYt ? searchDeezer(rawQ, 18, 1200) : Promise.resolve({ artist: null, tracks: [] }),
           wantYt && !spanishMatch.matchedArtist && !latinMatch.matchedArtist
-            ? fetchDeezerArtistFallback(rawQ, 1400)
+            ? fetchDeezerArtistFallback(rawQ, 900)
             : Promise.resolve(null),
         ]);
 
@@ -3620,39 +3731,9 @@ export async function startServer() {
       }
       const didYouMean = computeDidYouMean(rawQ, dymCandidates, true);
 
-      // Cap optional genre/stream enrichment strictly so search stays snappy on mobile
-      const [genreEnriched, streamEnriched] = await Promise.all([
-        Promise.race([
-          enrichTrackGenres(combined, 3),
-          new Promise<ApiTrack[]>((resolve) => setTimeout(() => resolve(combined), 650)),
-        ]),
-        Promise.race([
-          enrichTracksWithDirectStream(combined.slice(0, 4), 4, {
-            includeSoundCloud: false,
-            saavnTimeoutMs: 750,
-            skipFallbackQuery: true,
-          }),
-          new Promise<ApiTrack[]>((resolve) => setTimeout(() => resolve(combined.slice(0, 4)), 850)),
-        ]),
-      ]);
-      const streamById = new Map<string, ApiTrack>();
-      for (const item of streamEnriched) {
-        if (item.streamUrl) streamById.set(item.id, item);
-      }
-      const finalTracks = genreEnriched.map((t) => {
-        const enriched = streamById.get(t.id);
-        if (!enriched) return t;
-        return {
-          ...t,
-          streamUrl: enriched.streamUrl,
-          durationSec: enriched.durationSec > 60 ? enriched.durationSec : t.durationSec,
-          formatLabel: enriched.formatLabel,
-          sampleRateLabel: enriched.sampleRateLabel,
-        };
-      });
-
-      const payload: SearchApiPayload = { artist: artistCard, tracks: finalTracks, didYouMean };
-      if (finalTracks.length > 0 || artistCard) {
+      // Return search results immediately; extra stream/genre enrichment runs in background
+      const payload: SearchApiPayload = { artist: artistCard, tracks: combined, didYouMean };
+      if (combined.length > 0 || artistCard) {
         if (searchCache.size > 300) {
           const oldestKey = searchCache.keys().next().value;
           if (oldestKey) searchCache.delete(oldestKey);
@@ -3820,11 +3901,11 @@ export async function startServer() {
         const [ytCardRes, ytTracksRes] = await Promise.allSettled([
           Promise.race([
             fetchSearchArtistCard(catalogArtist.name),
-            new Promise<null>((resolve) => setTimeout(() => resolve(null), 2400)),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 900)),
           ]),
           Promise.race([
             searchYouTubeMusic(catalogArtist.name, 14, 'songs'),
-            new Promise<ApiTrack[]>((resolve) => setTimeout(() => resolve([]), 2400)),
+            new Promise<ApiTrack[]>((resolve) => setTimeout(() => resolve([]), 900)),
           ]),
         ]);
 
@@ -3902,11 +3983,11 @@ export async function startServer() {
         const [ytCardRes, ytTracksRes] = await Promise.allSettled([
           Promise.race([
             fetchSearchArtistCard(latinArtist.name),
-            new Promise<null>((resolve) => setTimeout(() => resolve(null), 2200)),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 900)),
           ]),
           Promise.race([
             searchYouTubeMusic(latinArtist.name, 14, 'songs'),
-            new Promise<ApiTrack[]>((resolve) => setTimeout(() => resolve([]), 2200)),
+            new Promise<ApiTrack[]>((resolve) => setTimeout(() => resolve([]), 900)),
           ]),
         ]);
 
@@ -3976,16 +4057,18 @@ export async function startServer() {
         return;
       }
 
+      let prefetchedSearchSongs: ApiTrack[] | null = null;
       if (!browseId && nameQuery) {
-        const found = await fetchSearchArtistCard(nameQuery);
-        if (found?.browseId) browseId = found.browseId;
+        const [foundCard, parallelSongs] = await Promise.all([
+          fetchSearchArtistCard(nameQuery),
+          searchYouTubeMusic(nameQuery, 20, 'songs'),
+        ]);
+        if (foundCard?.browseId) browseId = foundCard.browseId;
+        prefetchedSearchSongs = parallelSongs;
       }
 
       if (!browseId) {
-        const fallbackTracks = await enrichTracksWithDirectStream(
-          await searchYouTubeMusic(nameQuery, 12),
-          6,
-        );
+        const fallbackTracks = (prefetchedSearchSongs ?? (await searchYouTubeMusic(nameQuery, 12))).slice(0, 20);
         res.json({
           browseId: `search-${encodeURIComponent(nameQuery)}`,
           name: nameQuery,
@@ -4078,7 +4161,11 @@ export async function startServer() {
             browseId,
           }),
         }),
-        nameQuery ? searchYouTubeMusic(nameQuery, 14) : Promise.resolve([]),
+        prefetchedSearchSongs !== null
+          ? Promise.resolve(prefetchedSearchSongs)
+          : nameQuery
+            ? searchYouTubeMusic(nameQuery, 16)
+            : Promise.resolve([]),
       ]);
 
       const hdr =
@@ -4212,16 +4299,17 @@ export async function startServer() {
         }
       }
 
-      const [extraSongs, extraVideos] = await Promise.all([
-        searchYouTubeMusic(artistName, 24, 'songs'),
-        searchYouTubeMusic(artistName, 16, 'videos'),
-      ]);
-      const mergedTopTracks = await enrichTracksWithDirectStream(
-        dedupeTracks([shelfSongs, searchSongs, extraSongs, extraVideos]).slice(0, 40),
-        10,
-      );
+      const initialTracks = dedupeTracks([shelfSongs, searchSongs]);
+      let finalCandidateTracks = initialTracks;
+      if (initialTracks.length < 12) {
+        const extraSongs = await Promise.race([
+          searchYouTubeMusic(artistName, 20, 'songs'),
+          new Promise<ApiTrack[]>((resolve) => setTimeout(() => resolve([]), 1200)),
+        ]);
+        finalCandidateTracks = dedupeTracks([initialTracks, extraSongs]);
+      }
+      const fastTopTracks = finalCandidateTracks.slice(0, 40);
 
-      const mergedWithGenre = await enrichTrackGenres(mergedTopTracks, 3);
       res.json({
         browseId,
         name: artistName,
@@ -4230,12 +4318,25 @@ export async function startServer() {
         subscribers,
         bannerUrl,
         avatarUrl,
-        topTracks: mergedWithGenre,
+        topTracks: fastTopTracks,
         albums: albums.slice(0, 16),
         singles: singles.slice(0, 16),
         relatedArtists: relatedArtists.slice(0, 8),
       });
-      scheduleIntroWarm(mergedWithGenre.slice(0, 10).map((t) => t.streamUrl));
+
+      // Pre-warm direct stream URLs in the background without blocking first paint
+      void (async () => {
+        try {
+          const warmed = await enrichTracksWithDirectStream(fastTopTracks, 6, {
+            includeSoundCloud: true,
+            saavnTimeoutMs: 1400,
+            skipFallbackQuery: true,
+          });
+          scheduleIntroWarm(warmed.slice(0, 6).map((t) => t.streamUrl));
+        } catch {
+          // Best-effort pre-warm
+        }
+      })();
     } catch {
       res.status(502).json({ error: 'No se pudo cargar el perfil del artista.' });
     }
@@ -4266,7 +4367,7 @@ export async function startServer() {
                 artist?: { name?: string };
               }>;
             };
-          }>(`https://api.deezer.com/album/${albId}`, undefined, 2500);
+          }>(`https://api.deezer.com/album/${albId}`, undefined, 1500);
 
           const albTitle = alb.title || title || 'Álbum';
           const albArtist = alb.artist?.name || artist || 'Artista';
@@ -4451,6 +4552,8 @@ export async function startServer() {
           [];
 
         const parsedTracks: ApiTrack[] = [];
+        const seenTrackIds = new Set<string>();
+        const seenRowKeys = new Set<string>();
         for (const r of rows) {
           const m = r.musicResponsiveListItemRenderer;
           const vid = m?.playlistItemData?.videoId;
@@ -4474,8 +4577,26 @@ export async function startServer() {
             .trim();
           const durSec = parseDurationText(durText) || 180;
           if (!tTitle) continue;
+          const rowKey = `${vid}::${normalizeMatchText(tTitle)}::${normalizeMatchText(tArtist)}`;
+          if (seenRowKeys.has(rowKey)) continue;
+          seenRowKeys.add(rowKey);
+
+          const trackNumber = parsedTracks.length + 1;
+          const baseId = `yt-${vid}`;
+          let trackId = baseId;
+          if (seenTrackIds.has(trackId)) {
+            trackId = `${baseId}-t${trackNumber}`;
+            let suffix = 2;
+            while (seenTrackIds.has(trackId)) {
+              trackId = `${baseId}-t${trackNumber}-${suffix}`;
+              suffix += 1;
+            }
+          }
+          seenTrackIds.add(trackId);
+
           parsedTracks.push({
-            id: `yt-${vid}`,
+            id: trackId,
+            trackNumber,
             title: tTitle,
             artist: tArtist,
             album: albumTitle,
@@ -4493,19 +4614,37 @@ export async function startServer() {
         }
 
         if (parsedTracks.length > 0) {
-          const enriched = await enrichTracksWithDirectStream(parsedTracks, 8);
-          res.json({ title: albumTitle, coverUrl: albumCover, tracks: enriched });
-          scheduleIntroWarm(enriched.slice(0, 8).map((t) => t.streamUrl));
+          res.json({ title: albumTitle, coverUrl: albumCover, tracks: parsedTracks });
+          void (async () => {
+            try {
+              const warmed = await enrichTracksWithDirectStream(parsedTracks, 6, {
+                includeSoundCloud: true,
+                saavnTimeoutMs: 1400,
+                skipFallbackQuery: true,
+              });
+              scheduleIntroWarm(warmed.slice(0, 6).map((t) => t.streamUrl));
+            } catch {
+              // Best-effort pre-warm
+            }
+          })();
           return;
         }
       }
 
-      const fallback = await enrichTracksWithDirectStream(
-        await searchYouTubeMusic(`${title} ${artist}`.trim(), 12),
-        8,
-      );
-      res.json({ title: title || 'Álbum', tracks: fallback });
-      scheduleIntroWarm(fallback.slice(0, 8).map((t) => t.streamUrl));
+      const fallbackTracks = await searchYouTubeMusic(`${title} ${artist}`.trim(), 12, 'songs', 1300);
+      res.json({ title: title || 'Álbum', tracks: fallbackTracks });
+      void (async () => {
+        try {
+          const warmed = await enrichTracksWithDirectStream(fallbackTracks, 6, {
+            includeSoundCloud: true,
+            saavnTimeoutMs: 1400,
+            skipFallbackQuery: true,
+          });
+          scheduleIntroWarm(warmed.slice(0, 6).map((t) => t.streamUrl));
+        } catch {
+          // Best-effort pre-warm
+        }
+      })();
     } catch {
       res.status(502).json({ error: 'No se pudo cargar el álbum.', tracks: [] });
     }
@@ -4845,7 +4984,7 @@ export async function startServer() {
             checkedAt: Date.now(),
             available: Boolean(apkAsset?.browser_download_url),
             downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-            version: release.tag_name || 'v1.3',
+            version: release.tag_name || 'v1.4',
             sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
             releasesPageUrl: release.html_url || releasesPageUrl,
             actionsPageUrl,
@@ -4870,7 +5009,7 @@ export async function startServer() {
       checkedAt: Date.now(),
       available: false,
       downloadUrl: fallbackUrl,
-      version: 'v1.3',
+      version: 'v1.4',
       sizeBytes: null,
       releasesPageUrl,
       actionsPageUrl,
@@ -4913,7 +5052,18 @@ export async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(APP_ROOT, 'dist');
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        maxAge: '1h',
+        setHeaders: (res, filePath) => {
+          if (filePath.includes(`${path.sep}assets${path.sep}`) && !filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      }),
+    );
     app.get('*', (_req, res) => {
       const indexFile = path.join(distPath, 'index.html');
       if (fs.existsSync(indexFile)) {

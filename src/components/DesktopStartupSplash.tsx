@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ArrowRight, Volume2 } from 'lucide-react';
 import { createIntroSoundController, type IntroSoundHandle } from '../audio/introSound';
-import { isCapacitorNative } from '../services/standaloneApi';
+import { isCapacitorNative } from '../services/platform';
 
 interface DesktopStartupSplashProps {
   reducedMotion?: boolean;
@@ -75,7 +75,7 @@ export function DesktopStartupSplash({
         }, 180)
       : null;
 
-    const maxWaitMs = reducedMotion ? 300 : isMobileOrNative ? 1500 : 1900;
+    const maxWaitMs = reducedMotion ? 300 : 3050;
     const endTimer = window.setTimeout(() => {
       skipIntro();
     }, maxWaitMs);
@@ -100,7 +100,7 @@ export function DesktopStartupSplash({
   useEffect(() => {
     if (!mounted || !isReady || exitStartedRef.current) return;
     const elapsed = Date.now() - mountedAtRef.current;
-    const minDisplayMs = reducedMotion ? 150 : isMobileOrNative ? 650 : 900;
+    const minDisplayMs = reducedMotion ? 150 : 2700;
     const remaining = Math.max(0, minDisplayMs - elapsed);
     const timer = window.setTimeout(() => {
       skipIntro();
@@ -110,7 +110,7 @@ export function DesktopStartupSplash({
 
   if (!mounted) return null;
 
-  const splashDuration = isMobileOrNative ? '1.35s' : '1.75s';
+  const splashDuration = '2.85s';
 
   return (
     <div
@@ -118,7 +118,7 @@ export function DesktopStartupSplash({
       aria-modal="true"
       aria-label="Entrada de MeloDix"
       onPointerDown={unlockAudio}
-      style={{ '--splash-duration': splashDuration } as CSSProperties}
+      style={{ '--splash-duration': splashDuration, contain: 'layout style paint' } as CSSProperties}
       className={`fixed inset-0 z-[100] flex items-center justify-center overflow-hidden bg-[#05020B] select-none transition-opacity duration-200 ${
         manualExiting
           ? 'opacity-0 pointer-events-none'
@@ -137,7 +137,7 @@ export function DesktopStartupSplash({
         }}
       />
 
-      {/* Acoustic pulse rings triggered cleanly in sync with sub-bass impact */}
+      {/* Acoustic pulse rings + studio horizon hairline synced with the sub-bass impact */}
       {!reducedMotion && (
         <>
           <div
@@ -147,6 +147,10 @@ export function DesktopStartupSplash({
           <div
             aria-hidden="true"
             className="pointer-events-none absolute h-56 w-56 sm:h-72 sm:w-72 rounded-full border border-[#9333EA]/30 splash-pulse-ring-2"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute h-[1px] w-[min(76vw,540px)] bg-gradient-to-r from-transparent via-[#E9D5FF]/45 to-transparent splash-horizon-anim"
           />
         </>
       )}

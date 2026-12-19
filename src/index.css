@@ -1107,19 +1107,19 @@ input[type="range"].spotify-slider::-moz-range-thumb {
 @keyframes splashMStage {
   0% {
     opacity: 0;
-    transform: scale(0.88);
+    transform: translate3d(0, 8px, 0) scale(0.88);
   }
   12% {
     opacity: 1;
-    transform: scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
-  54% {
+  58% {
     opacity: 1;
-    transform: scale(1.04);
+    transform: translate3d(0, 0, 0) scale(1.045);
   }
   100% {
     opacity: 0;
-    transform: scale(1.24);
+    transform: translate3d(0, -4px, 0) scale(1.22);
   }
 }
 
@@ -1151,12 +1151,12 @@ input[type="range"].spotify-slider::-moz-range-thumb {
 }
 
 @keyframes splashMSheenSweep {
-  0%, 24% {
+  0%, 22% {
     transform: translateX(0) skewX(-24deg);
     opacity: 0;
   }
-  34% {
-    opacity: 0.9;
+  33% {
+    opacity: 0.92;
   }
   50% {
     transform: translateX(460px) skewX(-24deg);
@@ -1165,6 +1165,25 @@ input[type="range"].spotify-slider::-moz-range-thumb {
   100% {
     transform: translateX(460px) skewX(-24deg);
     opacity: 0;
+  }
+}
+
+@keyframes splashHorizonAnim {
+  0%, 8% {
+    opacity: 0;
+    transform: scaleX(0.06);
+  }
+  20% {
+    opacity: 0.8;
+    transform: scaleX(1);
+  }
+  56% {
+    opacity: 0.25;
+    transform: scaleX(1.18);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1.35);
   }
 }
 
@@ -1230,20 +1249,17 @@ input[type="range"].spotify-slider::-moz-range-thumb {
 }
 
 @keyframes splashWordmarkSequence {
-  0%, 20% {
+  0%, 19% {
     opacity: 0;
-    transform: translateY(10px);
-    letter-spacing: 0.34em;
+    transform: translate3d(0, 11px, 0) scale(0.95);
   }
-  34%, 52% {
+  33%, 56% {
     opacity: 1;
-    transform: translateY(0);
-    letter-spacing: 0.24em;
+    transform: translate3d(0, 0, 0) scale(1);
   }
-  90%, 100% {
+  92%, 100% {
     opacity: 0;
-    transform: translateY(-5px);
-    letter-spacing: 0.28em;
+    transform: translate3d(0, -6px, 0) scale(1.03);
   }
 }
 
@@ -1299,14 +1315,84 @@ input[type="range"].spotify-slider::-moz-range-thumb {
 
 .splash-wordmark-anim {
   will-change: transform, opacity;
-  animation: splashWordmarkSequence var(--splash-duration, 3s) ease-out forwards;
+  animation: splashWordmarkSequence var(--splash-duration, 3s) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.splash-horizon-anim {
+  will-change: transform, opacity;
+  transform-origin: center;
+  animation: splashHorizonAnim var(--splash-duration, 3s) cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *:not(.splash-container-anim):not(.splash-m-stage):not(.splash-m-stroke):not(.splash-m-fill):not(.splash-m-sheen):not(.splash-pulse-ring-1):not(.splash-pulse-ring-2):not(.splash-spectrum-stage):not(.splash-spectrum-bar):not(.splash-glow-anim):not(.splash-wordmark-anim),
+  *:not(.splash-container-anim):not(.splash-m-stage):not(.splash-m-stroke):not(.splash-m-fill):not(.splash-m-sheen):not(.splash-pulse-ring-1):not(.splash-pulse-ring-2):not(.splash-spectrum-stage):not(.splash-spectrum-bar):not(.splash-glow-anim):not(.splash-wordmark-anim):not(.splash-horizon-anim),
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Chill, ultra-subtle seasonal ambient motion */
+@keyframes seasonalDriftSlow {
+  0% {
+    transform: translate3d(0, -10px, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(10px, 32px, 0) rotate(35deg);
+  }
+  100% {
+    transform: translate3d(-4px, 76px, 0) rotate(70deg);
+  }
+}
+
+@keyframes seasonalDriftLeaf {
+  0% {
+    transform: translate3d(0, -12px, 0) rotate(-14deg);
+  }
+  50% {
+    transform: translate3d(16px, 34px, 0) rotate(18deg);
+  }
+  100% {
+    transform: translate3d(-6px, 82px, 0) rotate(-8deg);
+  }
+}
+
+@keyframes seasonalMoteFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(8px, -10px, 0);
+  }
+}
+
+.seasonal-drift-slow {
+  backface-visibility: hidden;
+  animation: seasonalDriftSlow 20s ease-in-out infinite alternate;
+}
+
+.seasonal-drift-leaf {
+  backface-visibility: hidden;
+  animation: seasonalDriftLeaf 24s ease-in-out infinite alternate;
+}
+
+.seasonal-mote {
+  backface-visibility: hidden;
+  animation: seasonalMoteFloat 18s ease-in-out infinite;
+}
+
+[data-season-paused='true'] .seasonal-drift-slow,
+[data-season-paused='true'] .seasonal-drift-leaf,
+[data-season-paused='true'] .seasonal-mote {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seasonal-drift-slow,
+  .seasonal-drift-leaf,
+  .seasonal-mote {
+    animation: none !important;
+  }
+}
+

@@ -36,6 +36,7 @@ import { DEFAULT_PLAYLISTS } from './data/catalog';
 import { DesktopStartupSplash } from './components/DesktopStartupSplash';
 import { ExploreView } from './components/ExploreView';
 import { HomeView, type HomeFeedData } from './components/HomeView';
+import { SeasonalBackdrop } from './components/SeasonalBackdrop';
 import {
   AddToPlaylistModal,
   LicenseModal,
@@ -91,7 +92,7 @@ import {
   registerNativeMediaHandler,
   syncNativeMediaSession,
 } from './services/nativeMedia';
-import { isCapacitorNative } from './services/standaloneApi';
+import { isCapacitorNative } from './services/platform';
 import type {
   AppPreferences,
   ArtistAlbum,
@@ -142,6 +143,10 @@ import {
   getTranslations,
   isValidLanguage,
 } from './utils/i18n';
+import {
+  isValidSeasonTheme,
+  resolveEffectiveSeason,
+} from './utils/season';
 
 const STORAGE_KEY = 'melodix_state_v1';
 const LEGACY_STORAGE_KEY = 'sonata_libre_state_v1';
@@ -270,11 +275,13 @@ function loadInitialState(): PersistedLibraryState {
   }
 }
 
+const LYRICS_DEFAULTS_V14_KEY = 'melodix_lyrics_defaults_v14';
+
 const DEFAULT_PREFERENCES: AppPreferences = {
   autoOpenLyricsOnPlay: true,
   lyricsAdaptiveColor: true,
-  lyricsAlign: 'right',
-  lyricsFontSize: 'large',
+  lyricsAlign: 'left',
+  lyricsFontSize: 'cinema',
   lyricsShowTimestamps: false,
   defaultStartupView: 'home',
   trackListeningStats: true,
@@ -285,6 +292,7 @@ const DEFAULT_PREFERENCES: AppPreferences = {
   compactCards: false,
   accentTheme: DEFAULT_ACCENT_THEME,
   language: DEFAULT_LANGUAGE,
+  seasonOverride: 'auto',
 };
 
 function loadInitialPreferences(): AppPreferences {
@@ -293,6 +301,10 @@ function loadInitialPreferences(): AppPreferences {
     const raw = window.localStorage.getItem(PREFS_KEY);
     if (!raw) return DEFAULT_PREFERENCES;
     const p = JSON.parse(raw) as Partial<AppPreferences>;
+    const migratedV14 = window.localStorage.getItem(LYRICS_DEFAULTS_V14_KEY) === '1';
+    if (!migratedV14) {
+      window.localStorage.setItem(LYRICS_DEFAULTS_V14_KEY, '1');
+    }
     return {
       autoOpenLyricsOnPlay:
         typeof p.autoOpenLyricsOnPlay === 'boolean'
@@ -303,11 +315,11 @@ function loadInitialPreferences(): AppPreferences {
           ? p.lyricsAdaptiveColor
           : DEFAULT_PREFERENCES.lyricsAdaptiveColor,
       lyricsAlign:
-        p.lyricsAlign === 'left' || p.lyricsAlign === 'center' || p.lyricsAlign === 'right'
+        migratedV14 && (p.lyricsAlign === 'left' || p.lyricsAlign === 'center' || p.lyricsAlign === 'right')
           ? p.lyricsAlign
           : DEFAULT_PREFERENCES.lyricsAlign,
       lyricsFontSize:
-        p.lyricsFontSize === 'normal' || p.lyricsFontSize === 'large' || p.lyricsFontSize === 'cinema'
+        migratedV14 && (p.lyricsFontSize === 'normal' || p.lyricsFontSize === 'large' || p.lyricsFontSize === 'cinema')
           ? p.lyricsFontSize
           : DEFAULT_PREFERENCES.lyricsFontSize,
       lyricsShowTimestamps:
@@ -352,6 +364,9 @@ function loadInitialPreferences(): AppPreferences {
       language: isValidLanguage(p.language)
         ? p.language
         : DEFAULT_PREFERENCES.language,
+      seasonOverride: isValidSeasonTheme(p.seasonOverride)
+        ? p.seasonOverride
+        : DEFAULT_PREFERENCES.seasonOverride,
     };
   } catch {
     return DEFAULT_PREFERENCES;
@@ -1943,6 +1958,20 @@ export default function App() {
             const patched: Track = { ...effectiveTrack, ...patch };
             patchTrackEverywhere(patched);
             engineRef.current?.preloadTrack(patched);
+            // On mobile web, upgrade active YouTube playback early so leaving the app keeps playing
+            const isMobileBrowser =
+              !isCapacitorNative() &&
+              typeof navigator !== 'undefined' &&
+              (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+                (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+            if (
+              isMobileBrowser &&
+              currentTrackIdRef.current === patched.id &&
+              engineRef.current?.getActiveMode() === 'youtube' &&
+              (engineRef.current.getCurrentTimeSec() || 0) <= 3.5
+            ) {
+              engineRef.current.tryUpgradeToDirectStream(patched);
+            }
           })
           .catch(() => {});
         return;
@@ -1970,7 +1999,41 @@ export default function App() {
         return;
       }
 
+      const isMobileBrowser =
+        !native &&
+        typeof navigator !== 'undefined' &&
+        (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+          (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
       if (effectiveTrack.ytVideoId && !native) {
+        if (isMobileBrowser && autoPlay) {
+          // On mobile web, give direct <audio> a quick head-start so background playback won't pause
+          let settled = false;
+          const fallbackTimer = window.setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            if (currentTrackIdRef.current !== track.id) return;
+            engineRef.current?.loadTrack(effectiveTrack, autoPlay);
+          }, 950);
+          void fetchResolvedTrackPatch(effectiveTrack).then((patched) => {
+            if (currentTrackIdRef.current !== track.id) {
+              window.clearTimeout(fallbackTimer);
+              return;
+            }
+            if (!settled) {
+              settled = true;
+              window.clearTimeout(fallbackTimer);
+              if (patched?.streamUrl) {
+                engineRef.current?.loadTrack(patched, autoPlay);
+              } else {
+                engineRef.current?.loadTrack(effectiveTrack, autoPlay);
+              }
+            } else if (patched?.streamUrl && engineRef.current?.getActiveMode() === 'youtube') {
+              engineRef.current.tryUpgradeToDirectStream(patched);
+            }
+          });
+          return;
+        }
         engine.loadTrack(effectiveTrack, autoPlay);
         // Pre-resolve direct MP4/AAC backup in parallel in case YouTube blocks embedding (101/150)
         if (autoPlay) {
@@ -2034,14 +2097,25 @@ export default function App() {
     const next1 = queue[idx + 1];
     if (next1) {
       prefetchTrack(next1);
+      if (next1.title) {
+        const lyrParams = new URLSearchParams({ track: next1.title });
+        if (next1.artist) lyrParams.set('artist', next1.artist);
+        if (next1.album) lyrParams.set('album', next1.album);
+        void fetch(`/api/music/lyrics?${lyrParams.toString()}`).catch(() => {});
+      }
     }
     const native = isCapacitorNative();
+    const isMobileBrowser =
+      !native &&
+      typeof navigator !== 'undefined' &&
+      (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
     const rest = [queue[idx + 2], queue[idx + 3]].filter(
       (t): t is Track =>
         Boolean(t) &&
         t.sourceType === 'stream' &&
         !t.streamUrl &&
-        (native || !t.ytVideoId),
+        (native || isMobileBrowser || !t.ytVideoId),
     );
     for (const item of rest) {
       void fetchResolvedTrackPatch(item);
@@ -2597,7 +2671,7 @@ export default function App() {
       (action, value) => {
         const ctrl = mediaControlsRef.current;
         if (action === 'play') ctrl.play();
-        else if (action === 'pause') ctrl.pause();
+        else if (action === 'pause' || action === 'stop') ctrl.pause();
         else if (action === 'toggle') ctrl.toggle();
         else if (action === 'next') ctrl.next();
         else if (action === 'prev') ctrl.prev();
@@ -2621,8 +2695,9 @@ export default function App() {
       currentTimeSec,
       isFavorite: isFav,
       repeatMode,
+      playbackRate,
     });
-  }, [currentTrack, isPlaying, currentTimeSec, favoriteIds, repeatMode]);
+  }, [currentTrack, isPlaying, currentTimeSec, favoriteIds, repeatMode, playbackRate]);
 
   const handleSelectEqPreset = (presetId: EqPresetId) => {
     const gains = getPresetGains(presetId);
@@ -2921,6 +2996,7 @@ export default function App() {
       : null;
 
   const isMobileNowPlayingFullscreen = activeView.type === 'lyrics' && Boolean(currentTrack);
+  const activeSeason = resolveEffectiveSeason(preferences.seasonOverride, isAdmin);
 
   return (
     <div
@@ -2966,6 +3042,11 @@ export default function App() {
           />
         </div>
       )}
+
+      <SeasonalBackdrop
+        season={activeSeason}
+        reducedMotion={preferences.reducedMotion}
+      />
 
       <DesktopStartupSplash reducedMotion={preferences.reducedMotion} isReady={!feedLoading} />
 
@@ -3430,6 +3511,7 @@ export default function App() {
                 userName={currentUser?.displayName ?? null}
                 userPhotoUrl={currentUser?.photoURL ?? null}
                 syncing={cloudSyncing}
+                isAdmin={isAdmin}
                 firestoreProjectId={FIREBASE_PROJECT_ID}
                 firestoreDatabaseId={FIREBASE_DATABASE_ID}
                 onUpdatePreferences={updatePreferences}

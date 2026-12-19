@@ -12,6 +12,7 @@ export type MediaActionType =
   | 'next'
   | 'prev'
   | 'seek'
+  | 'stop'
   | 'favorite'
   | 'repeat'
   | 'ended'
@@ -61,6 +62,11 @@ let activeHandler: MediaActionHandler | null = null;
 let activePlaybackHandler: PlaybackStateHandler | null = null;
 let lastAndroidSyncAt = 0;
 let lastAndroidKey = '';
+let lastWebMetadataKey = '';
+let lastWebPosSyncAt = 0;
+let lastWebPosTrackId = '';
+let lastWebPlaybackState: MediaSessionPlaybackState | '' = '';
+let lastWebPositionSec = -1;
 
 function isThenable<T = unknown>(value: unknown): value is PromiseLike<T> {
   return (
@@ -226,6 +232,7 @@ export function registerNativeMediaHandler(
     'next',
     'prev',
     'seek',
+    'stop',
     'favorite',
     'repeat',
     'ended',
@@ -301,12 +308,21 @@ export function registerNativeMediaHandler(
     };
     safeSet('play', () => activeHandler?.('play'));
     safeSet('pause', () => activeHandler?.('pause'));
+    safeSet('stop', () => activeHandler?.('stop'));
     safeSet('previoustrack', () => activeHandler?.('prev'));
     safeSet('nexttrack', () => activeHandler?.('next'));
     safeSet('seekto', (details) => {
-      if (typeof details.seekTime === 'number') {
+      if (typeof details.seekTime === 'number' && Number.isFinite(details.seekTime)) {
         activeHandler?.('seek', details.seekTime);
       }
+    });
+    safeSet('seekbackward', (details) => {
+      const offset = typeof details.seekOffset === 'number' ? details.seekOffset : 10;
+      activeHandler?.('seek', Math.max(0, lastWebPositionSec - offset));
+    });
+    safeSet('seekforward', (details) => {
+      const offset = typeof details.seekOffset === 'number' ? details.seekOffset : 10;
+      activeHandler?.('seek', Math.max(0, lastWebPositionSec + offset));
     });
   }
 
@@ -326,9 +342,10 @@ export function syncNativeMediaSession(params: {
   currentTimeSec: number;
   isFavorite: boolean;
   repeatMode: RepeatMode;
+  playbackRate?: number;
   force?: boolean;
 }): void {
-  const { track, isPlaying, currentTimeSec, isFavorite, repeatMode, force } = params;
+  const { track, isPlaying, currentTimeSec, isFavorite, repeatMode, playbackRate = 1, force } = params;
   const plugin = getNativeMediaPlugin();
   const legacyBridge = getLegacyAndroidBridge();
 
@@ -341,11 +358,16 @@ export function syncNativeMediaSession(params: {
     }
     if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
       navigator.mediaSession.playbackState = 'none';
+      lastWebPlaybackState = 'none';
+      lastWebMetadataKey = '';
+      lastWebPosTrackId = '';
+      lastWebPositionSec = -1;
     }
     lastAndroidKey = '';
     return;
   }
 
+  lastWebPositionSec = Math.max(0, currentTimeSec || 0);
   const key = `${track.id}|${isPlaying ? 1 : 0}|${isFavorite ? 1 : 0}|${repeatMode}|${Math.round(track.durationSec)}`;
   const now = Date.now();
   const shouldSyncAndroid =
@@ -381,7 +403,9 @@ export function syncNativeMediaSession(params: {
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
     const ms = navigator.mediaSession;
     try {
-      if (typeof MediaMetadata !== 'undefined') {
+      const metadataKey = `${track.id}|${track.title}|${track.artist}|${track.album || ''}|${track.coverUrl || ''}`;
+      if (typeof MediaMetadata !== 'undefined' && (force || metadataKey !== lastWebMetadataKey)) {
+        lastWebMetadataKey = metadataKey;
         const artwork: MediaImage[] = track.coverUrl
           ? [
               { src: track.coverUrl, sizes: '512x512', type: 'image/jpeg' },
@@ -395,11 +419,25 @@ export function syncNativeMediaSession(params: {
           artwork,
         });
       }
-      ms.playbackState = isPlaying ? 'playing' : 'paused';
-      if (typeof ms.setPositionState === 'function' && track.durationSec > 0) {
+
+      const nextState: MediaSessionPlaybackState = isPlaying ? 'playing' : 'paused';
+      if (force || nextState !== lastWebPlaybackState) {
+        lastWebPlaybackState = nextState;
+        ms.playbackState = nextState;
+      }
+
+      const shouldSyncPos =
+        Boolean(force) ||
+        track.id !== lastWebPosTrackId ||
+        nextState === 'paused' ||
+        now - lastWebPosSyncAt >= 1000;
+      if (shouldSyncPos && typeof ms.setPositionState === 'function' && track.durationSec > 0) {
+        lastWebPosTrackId = track.id;
+        lastWebPosSyncAt = now;
+        const safeRate = Math.max(0.5, Math.min(2, Number.isFinite(playbackRate) ? playbackRate : 1));
         ms.setPositionState({
           duration: track.durationSec,
-          playbackRate: 1,
+          playbackRate: safeRate,
           position: Math.max(0, Math.min(track.durationSec, currentTimeSec)),
         });
       }

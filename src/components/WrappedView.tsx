@@ -30,7 +30,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { isCapacitorNative } from '../services/standaloneApi';
+import { isCapacitorNative } from '../services/platform';
 import type { ListeningEvent, NavView, Track } from '../types/music';
 import { normalizeMusicGenre } from '../utils/genre';
 import { formatHumanTimeSpan } from '../utils/listeningStats';

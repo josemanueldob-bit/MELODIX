@@ -145,6 +145,10 @@ export class SonataAudioEngine {
   private ytPlayingTrackId: string | null = null;
   private startedNotifyTrackId: string | null = null;
   private lastTickMs = 0;
+  private lastRemoteTimeEmitMs = 0;
+  private remoteRetryCount = 0;
+  private remoteRetryTimer: number | null = null;
+  private visibilityHandler: (() => void) | null = null;
   private synthStepAccumulatorMs = 0;
   private synthStepIndex = 0;
 
@@ -152,6 +156,111 @@ export class SonataAudioEngine {
 
   constructor(callbacks: AudioEngineCallbacks) {
     this.callbacks = callbacks;
+    if (typeof document !== 'undefined') {
+      this.visibilityHandler = () => {
+        if (document.hidden) return;
+        // Returning to foreground: snap UI timer immediately and recover any suspended context or stalled direct audio
+        if (this.ctx && this.ctx.state === 'suspended' && this.isPlaying) {
+          void this.ctx.resume().catch(() => {});
+        }
+        if (this.isPlaying && this.currentTrack) {
+          if (
+            this.activeMode === 'remote' &&
+            this.remoteAudioEl &&
+            this.remoteAudioEl.paused &&
+            !this.remoteAudioEl.ended &&
+            this.remoteAudioEl.readyState >= 1
+          ) {
+            void this.remoteAudioEl.play().catch(() => {});
+          } else if (
+            this.activeMode === 'local' &&
+            this.audioEl &&
+            this.audioEl.paused &&
+            !this.audioEl.ended &&
+            this.audioEl.readyState >= 1
+          ) {
+            void this.audioEl.play().catch(() => {});
+          }
+          if (this.activeMode !== 'native') {
+            this.startLoop();
+          }
+        }
+      };
+      document.addEventListener('visibilitychange', this.visibilityHandler);
+    }
+  }
+
+  public getActiveMode(): 'synth' | 'local' | 'remote' | 'youtube' | 'native' {
+    return this.activeMode;
+  }
+
+  public getCurrentTimeSec(): number {
+    return this.currentTimeSec;
+  }
+
+  /**
+   * Seamlessly switches an active YouTube iframe track to a direct HTML5 <audio>
+   * stream so mobile browsers can continue playback in the background.
+   */
+  public tryUpgradeToDirectStream(track: Track): boolean {
+    if (typeof window === 'undefined' || hasNativeAudioPlayer()) return false;
+    if (!this.currentTrack || this.currentTrack.id !== track.id) return false;
+    if (this.activeMode !== 'youtube') return false;
+    const rawUrl = this.getDirectMediaUrl(track);
+    if (!rawUrl) return false;
+
+    const resumeAt = Math.max(0, this.currentTimeSec || 0);
+    const shouldPlay = this.isPlaying;
+    const playbackUrl = this.toPlaybackStreamUrl(rawUrl);
+
+    this.currentTrack = track;
+    this.remoteRetryCount = 0;
+    this.clearYtStallTimer();
+    const el = this.ensureAudioElement(true);
+    if (!el) return false;
+
+    if (el.getAttribute('data-mx-src') !== playbackUrl) {
+      el.setAttribute('data-mx-src', playbackUrl);
+      el.src = playbackUrl;
+    }
+    el.playbackRate = this.playbackRate;
+
+    const applySeekAndPlay = () => {
+      if (this.activeMode !== 'remote' || this.currentTrack?.id !== track.id) return;
+      if (resumeAt > 0.5 && Number.isFinite(el.duration) && resumeAt < el.duration - 1) {
+        try {
+          el.currentTime = resumeAt;
+        } catch {
+          // Ignore seek errors before metadata finishes
+        }
+      }
+      if (shouldPlay && el.paused) {
+        void el.play().catch(() => {});
+      }
+    };
+
+    if (this.ytPlayer && this.ytReady) {
+      try {
+        this.ytPlayer.pauseVideo();
+      } catch {
+        // Ignore
+      }
+    }
+
+    this.activeMode = 'remote';
+    if (el.readyState >= 1) {
+      applySeekAndPlay();
+    } else {
+      el.addEventListener('loadedmetadata', applySeekAndPlay, { once: true });
+      if (shouldPlay) {
+        this.armRemoteStallTimer();
+        void el.play().catch(() => {});
+      }
+    }
+    if (shouldPlay) {
+      this.startLoop();
+    }
+    return true;
   }
 
   private ensureContext(): AudioContext | null {
@@ -281,6 +390,8 @@ export class SonataAudioEngine {
     });
     el.addEventListener('playing', () => {
       if (el !== this.remoteAudioEl) return;
+      this.remoteRetryCount = 0;
+      this.clearRemoteRetryTimer();
       this.clearRemoteStallTimer();
       this.notifyPlaybackStarted();
     });
@@ -289,13 +400,36 @@ export class SonataAudioEngine {
         this.clearRemoteStallTimer();
       }
     });
+    el.addEventListener('timeupdate', () => {
+      if (el !== this.remoteAudioEl || this.activeMode !== 'remote' || !this.currentTrack) return;
+      if (!Number.isFinite(el.currentTime)) return;
+      this.currentTimeSec = el.currentTime;
+      const nowMs = performance.now();
+      if (nowMs - this.lastRemoteTimeEmitMs >= 240) {
+        this.lastRemoteTimeEmitMs = nowMs;
+        this.callbacks.onTimeUpdate(el.currentTime);
+      }
+    });
+    el.addEventListener('waiting', () => {
+      if (el !== this.remoteAudioEl || this.activeMode !== 'remote' || !this.isPlaying) return;
+      this.armRemoteStallTimer();
+    });
+    el.addEventListener('stalled', () => {
+      if (el !== this.remoteAudioEl || this.activeMode !== 'remote' || !this.isPlaying) return;
+      this.armRemoteStallTimer();
+    });
     el.addEventListener('error', () => {
       if (el !== this.remoteAudioEl) return;
       this.clearRemoteStallTimer();
       if (this.activeMode === 'remote' && this.currentTrack) {
+        const isHidden = typeof document !== 'undefined' && document.hidden;
+        if (this.retryRemotePlayback(this.currentTrack, el)) {
+          return;
+        }
+        // Do NOT kill direct <audio> to switch to a YouTube iframe while hidden on mobile
+        if (isHidden) return;
         const usableYt = this.pickPlayableYtVideoId(this.currentTrack);
         if (usableYt) {
-          // Fail over seamlessly to an unblocked full-length YouTube Music video
           this.activeMode = 'youtube';
           this.loadYouTubeTrack(usableYt, this.isPlaying);
         } else {
@@ -303,6 +437,51 @@ export class SonataAudioEngine {
         }
       }
     });
+  }
+
+  private clearRemoteRetryTimer(): void {
+    if (this.remoteRetryTimer !== null) {
+      window.clearTimeout(this.remoteRetryTimer);
+      this.remoteRetryTimer = null;
+    }
+  }
+
+  private retryRemotePlayback(track: Track, el: HTMLAudioElement): boolean {
+    if (!this.isPlaying || this.remoteRetryCount >= 2) return false;
+    const rawSrc = el.getAttribute('data-mx-src') || el.src;
+    if (!rawSrc) return false;
+    this.remoteRetryCount += 1;
+    const resumeAt = Math.max(0, this.currentTimeSec || el.currentTime || 0);
+    const delayMs = this.remoteRetryCount === 1 ? 450 : 1200;
+    this.clearRemoteRetryTimer();
+    this.remoteRetryTimer = window.setTimeout(() => {
+      this.remoteRetryTimer = null;
+      if (
+        this.activeMode !== 'remote' ||
+        !this.isPlaying ||
+        this.currentTrack?.id !== track.id ||
+        this.remoteAudioEl !== el
+      ) {
+        return;
+      }
+      try {
+        el.load();
+        if (resumeAt > 0.5) {
+          const restorePos = () => {
+            try {
+              el.currentTime = resumeAt;
+            } catch {
+              // Ignore seek errors
+            }
+          };
+          el.addEventListener('loadedmetadata', restorePos, { once: true });
+        }
+        void el.play().catch(() => {});
+      } catch {
+        // Ignore
+      }
+    }, delayMs);
+    return true;
   }
 
   private pickPlayableYtVideoId(track: Track): string | null {
@@ -328,6 +507,9 @@ export class SonataAudioEngine {
       if (!this.remoteAudioEl) {
         const el = new Audio();
         el.preload = 'auto';
+        el.setAttribute('playsinline', '');
+        el.setAttribute('webkit-playsinline', '');
+        el.setAttribute('x-webkit-airplay', 'allow');
         this.attachRemoteListeners(el);
         this.remoteAudioEl = el;
       }
@@ -338,6 +520,19 @@ export class SonataAudioEngine {
     if (!this.audioEl) {
       const el = new Audio();
       el.preload = 'metadata';
+      el.setAttribute('playsinline', '');
+      el.setAttribute('webkit-playsinline', '');
+      el.setAttribute('x-webkit-airplay', 'allow');
+      el.addEventListener('timeupdate', () => {
+        if (this.activeMode !== 'local' || !this.currentTrack) return;
+        if (!Number.isFinite(el.currentTime)) return;
+        this.currentTimeSec = el.currentTime;
+        const nowMs = performance.now();
+        if (nowMs - this.lastRemoteTimeEmitMs >= 240) {
+          this.lastRemoteTimeEmitMs = nowMs;
+          this.callbacks.onTimeUpdate(el.currentTime);
+        }
+      });
       el.addEventListener('ended', () => {
         if (this.activeMode === 'local') {
           this.isPlaying = false;
@@ -525,6 +720,8 @@ export class SonataAudioEngine {
 
   public loadTrack(track: Track, autoPlay: boolean): void {
     this.stopLoop();
+    this.clearRemoteRetryTimer();
+    this.remoteRetryCount = 0;
     this.currentTrack = track;
     this.currentTimeSec = 0;
     this.ytPlayingTrackId = null;
@@ -920,9 +1117,15 @@ export class SonataAudioEngine {
     if (!track || !this.remoteAudioEl) return;
     const expectedId = track.id;
 
+    // While backgrounded, avoid aggressive stall timers that would wrongly downgrade direct <audio> to a YouTube iframe
+    const isHidden = typeof document !== 'undefined' && document.hidden;
+    if (isHidden && this.remoteAudioEl.readyState >= 2) {
+      return;
+    }
+
     const isScStream = Boolean(track.streamUrl?.startsWith('/api/music/sc-stream'));
-    const softTimeoutMs = isScStream ? 6500 : 4500;
-    const hardTimeoutMs = isScStream ? 11000 : 8500;
+    const softTimeoutMs = isHidden ? 12000 : isScStream ? 6500 : 4500;
+    const hardTimeoutMs = isHidden ? 20000 : isScStream ? 11000 : 8500;
 
     // Fast failover if the remote server hasn't delivered even the first frame
     this.remoteSoftStallTimer = window.setTimeout(() => {
@@ -934,6 +1137,10 @@ export class SonataAudioEngine {
         this.remoteAudioEl &&
         this.remoteAudioEl.readyState < 2
       ) {
+        if (typeof document !== 'undefined' && document.hidden) {
+          this.retryRemotePlayback(track, this.remoteAudioEl);
+          return;
+        }
         this.clearRemoteStallTimer();
         this.triggerRemoteFallback(track);
       }
@@ -949,6 +1156,10 @@ export class SonataAudioEngine {
         this.remoteAudioEl &&
         this.remoteAudioEl.readyState < 3
       ) {
+        if (typeof document !== 'undefined' && document.hidden) {
+          this.retryRemotePlayback(track, this.remoteAudioEl);
+          return;
+        }
         this.triggerRemoteFallback(track);
       }
     }, hardTimeoutMs);
@@ -1127,6 +1338,11 @@ export class SonataAudioEngine {
 
   public dispose(): void {
     this.stopLoop();
+    this.clearRemoteRetryTimer();
+    if (this.visibilityHandler && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityHandler);
+      this.visibilityHandler = null;
+    }
     if (this.audioEl) {
       this.audioEl.pause();
       this.audioEl.src = '';

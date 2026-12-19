@@ -53,6 +53,7 @@ import type {
   NavView,
   PreferredSource,
   RepeatMode,
+  SeasonTheme,
   StartupView,
   Track,
 } from '../types/music';
@@ -88,6 +89,7 @@ interface SettingsViewProps {
   userName?: string | null;
   userPhotoUrl?: string | null;
   syncing?: boolean;
+  isAdmin?: boolean;
   firestoreProjectId: string;
   firestoreDatabaseId: string;
   onUpdatePreferences: (patch: Partial<AppPreferences>) => void;
@@ -243,6 +245,7 @@ export function SettingsView({
   userName,
   userPhotoUrl,
   syncing,
+  isAdmin = false,
   firestoreProjectId,
   firestoreDatabaseId,
   onUpdatePreferences,
@@ -1044,6 +1047,45 @@ export function SettingsView({
                   onLabel="Activo"
                   offLabel="Desactivado"
                 />
+
+                {isAdmin && (
+                  <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium text-white">Ambiente estacional (Admin)</p>
+                      <p className="text-xs text-white/60">
+                        Detalle sutil del fondo superior según la época del año
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1 rounded-xl border border-white/10 bg-black/30 p-1">
+                      {(
+                        [
+                          { id: 'auto', label: 'Auto' },
+                          { id: 'summer', label: 'Verano' },
+                          { id: 'autumn', label: 'Otoño' },
+                          { id: 'winter', label: 'Invierno' },
+                          { id: 'off', label: 'No' },
+                        ] as Array<{ id: SeasonTheme; label: string }>
+                      ).map((opt) => {
+                        const currentSeasonPref: SeasonTheme = preferences.seasonOverride ?? 'auto';
+                        const active = currentSeasonPref === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => onUpdatePreferences({ seasonOverride: opt.id })}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                              active
+                                ? 'bg-[#9333EA] text-white'
+                                : 'text-white/65 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 <SettingToggleRow
                   icon={BarChart2}

@@ -10,16 +10,49 @@ import {
   ListPlus,
   Pause,
   Play,
-  Radio,
   RefreshCw,
   UserCheck,
   UserPlus,
 } from 'lucide-react';
 import type { ArtistAlbum, ArtistProfile, FollowedArtist, Track } from '../types/music';
+import { extractAdaptivePalette, type AdaptivePalette } from '../utils/coverColor';
 import { isArtistFollowed } from '../utils/followedArtists';
 import { formatDuration } from '../utils/playerLogic';
+import { prefetchAlbum } from './AlbumView';
+
+const NEUTRAL_HERO_PALETTE: AdaptivePalette = {
+  primary: { r: 96, g: 112, b: 136 },
+  secondary: { r: 48, g: 58, b: 78 },
+  accent: { r: 204, g: 218, b: 236 },
+  soft: { r: 240, g: 244, b: 250 },
+};
 
 const FALLBACK_ART = '/pwa-512x512.png';
+const ARTIST_CACHE_TTL_MS = 10 * 60 * 1000;
+const ARTIST_CACHE_MAX = 30;
+const artistClientCache = new Map<string, { data: ArtistProfile; savedAt: number }>();
+
+function getArtistCacheKey(artistId: string | undefined, artistName: string): string {
+  return `${(artistId || '').trim().toLowerCase()}|${artistName.trim().toLowerCase()}`;
+}
+
+function readArtistCache(key: string): ArtistProfile | null {
+  const entry = artistClientCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.savedAt > ARTIST_CACHE_TTL_MS) {
+    artistClientCache.delete(key);
+    return null;
+  }
+  return entry.data;
+}
+
+function writeArtistCache(key: string, data: ArtistProfile): void {
+  if (artistClientCache.size >= ARTIST_CACHE_MAX) {
+    const oldest = artistClientCache.keys().next().value;
+    if (oldest) artistClientCache.delete(oldest);
+  }
+  artistClientCache.set(key, { data, savedAt: Date.now() });
+}
 
 interface ArtistViewProps {
   artistId?: string;
@@ -38,6 +71,67 @@ interface ArtistViewProps {
 
 type DiscographyFilter = 'all' | 'albums' | 'eps' | 'singles';
 
+function getReleaseTypePriority(typeLabel: string): number {
+  if (typeLabel === 'Álbum') return 0;
+  if (typeLabel === 'EP') return 1;
+  return 2;
+}
+
+function parseReleaseSortKey(release: ArtistAlbum): {
+  year: number;
+  dateMs: number;
+  hasMonthDay: boolean;
+} {
+  const rawDate = (release.releaseDate ?? '').trim();
+  const fullMatch = /^(\d{4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?/.exec(rawDate);
+  if (fullMatch) {
+    const year = Number(fullMatch[1]);
+    const month = fullMatch[2] ? Math.max(1, Math.min(12, Number(fullMatch[2]))) : 1;
+    const day = fullMatch[3] ? Math.max(1, Math.min(31, Number(fullMatch[3]))) : 1;
+    const hasMonthDay = Boolean(fullMatch[2]);
+    return {
+      year,
+      dateMs: Date.UTC(year, month - 1, day),
+      hasMonthDay,
+    };
+  }
+
+  const yearMatch = /\b(19|20)\d{2}\b/.exec(release.year ?? '');
+  if (yearMatch) {
+    const year = Number(yearMatch[0]);
+    return {
+      year,
+      dateMs: Date.UTC(year, 0, 1),
+      hasMonthDay: false,
+    };
+  }
+
+  return { year: 0, dateMs: 0, hasMonthDay: false };
+}
+
+function sortReleasesByDateDesc(releases: ArtistAlbum[]): ArtistAlbum[] {
+  return releases
+    .map((release, index) => ({
+      release,
+      index,
+      key: parseReleaseSortKey(release),
+    }))
+    .sort((a, b) => {
+      if (b.key.year !== a.key.year) return b.key.year - a.key.year;
+      if (a.key.hasMonthDay && b.key.hasMonthDay && b.key.dateMs !== a.key.dateMs) {
+        return b.key.dateMs - a.key.dateMs;
+      }
+      if (a.key.hasMonthDay !== b.key.hasMonthDay) {
+        return a.key.hasMonthDay ? -1 : 1;
+      }
+      const typeDiff =
+        getReleaseTypePriority(a.release.typeLabel) - getReleaseTypePriority(b.release.typeLabel);
+      if (typeDiff !== 0) return typeDiff;
+      return a.index - b.index;
+    })
+    .map((entry) => entry.release);
+}
+
 export function ArtistView({
   artistId,
   artistName,
@@ -52,16 +146,44 @@ export function ArtistView({
   onOpenArtist,
   onOpenAlbum,
 }: ArtistViewProps) {
-  const [profile, setProfile] = useState<ArtistProfile | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cacheKey = getArtistCacheKey(artistId, artistName);
+  const initialCached = readArtistCache(cacheKey);
+  const [profile, setProfile] = useState<ArtistProfile | null>(initialCached);
+  const [loading, setLoading] = useState(!initialCached);
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState('');
   const [discographyFilter, setDiscographyFilter] = useState<DiscographyFilter>('all');
   const [errorMsg, setErrorMsg] = useState('');
+  const [heroPalette, setHeroPalette] = useState<AdaptivePalette>(NEUTRAL_HERO_PALETTE);
 
   const favSet = new Set(favoriteIds);
 
-  const loadArtist = useCallback(async (forceRefresh = false) => {
+  useEffect(() => {
+    let active = true;
+    const colorSrc = profile?.avatarUrl || profile?.bannerUrl;
+    if (!colorSrc) {
+      setHeroPalette(NEUTRAL_HERO_PALETTE);
+      return;
+    }
+    void extractAdaptivePalette(colorSrc).then((next) => {
+      if (active) setHeroPalette(next);
+    });
+    return () => {
+      active = false;
+    };
+  }, [profile?.avatarUrl, profile?.bannerUrl]);
+
+  const loadArtist = useCallback(async (forceRefresh = false, signal?: AbortSignal) => {
+    const key = getArtistCacheKey(artistId, artistName);
+    if (!forceRefresh) {
+      const cached = readArtistCache(key);
+      if (cached) {
+        setProfile(cached);
+        setErrorMsg('');
+        setLoading(false);
+        return;
+      }
+    }
     setLoading(true);
     setErrorMsg('');
     try {
@@ -69,15 +191,18 @@ export function ArtistView({
       if (artistId) params.set('id', artistId);
       if (artistName) params.set('name', artistName);
       if (forceRefresh) params.set('refresh', '1');
-      const res = await fetch(`/api/music/artist?${params.toString()}`);
+      const res = await fetch(`/api/music/artist?${params.toString()}`, { signal });
       if (!res.ok) throw new Error('Error al cargar artista');
       const data = (await res.json()) as ArtistProfile;
+      if (signal?.aborted) return;
+      writeArtistCache(key, data);
       setProfile(data);
-    } catch {
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError' || signal?.aborted) return;
       setErrorMsg(`No pudimos cargar el perfil de "${artistName}".`);
       setProfile(null);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [artistId, artistName]);
 
@@ -96,7 +221,7 @@ export function ArtistView({
           setSyncMessage(
             `${data.addedReleases} ${data.addedReleases === 1 ? 'nuevo lanzamiento incorporado' : 'nuevos lanzamientos incorporados'}.`,
           );
-          await loadArtist(false);
+          await loadArtist(true);
         } else {
           setSyncMessage('Discografía al día.');
         }
@@ -109,18 +234,20 @@ export function ArtistView({
   }, [profile?.slug, profile?.isLatinCatalog, loadArtist]);
 
   useEffect(() => {
+    const controller = new AbortController();
     setDiscographyFilter('all');
     setSyncMessage('');
-    void loadArtist(false);
+    void loadArtist(false, controller.signal);
+    return () => controller.abort();
   }, [loadArtist]);
 
   if (loading) {
     return (
       <section aria-label={`Cargando perfil de ${artistName}`} className="flex flex-col gap-6 animate-pulse">
-        <div className="h-56 sm:h-64 rounded-2xl bg-[#18112B] border border-[#2C204A]" />
+        <div className="h-56 sm:h-64 rounded-2xl bg-white/[0.05] border border-white/10" />
         <div className="space-y-3">
           {Array.from({ length: 5 }).map((_, idx) => (
-            <div key={idx} className="h-14 rounded-xl bg-[#140E24] border border-[#241A3D]" />
+            <div key={idx} className="h-14 rounded-xl bg-white/[0.04] border border-white/[0.08]" />
           ))}
         </div>
       </section>
@@ -147,7 +274,10 @@ export function ArtistView({
   }
 
   const topTracks = profile.topTracks ?? [];
-  const allReleases = [...(profile.albums ?? []), ...(profile.singles ?? [])];
+  const allReleases = sortReleasesByDateDesc([
+    ...(profile.albums ?? []),
+    ...(profile.singles ?? []),
+  ]);
   const epCount = allReleases.filter((r) => r.typeLabel === 'EP').length;
   const singleCount = allReleases.filter((r) => r.typeLabel === 'Single' || r.typeLabel === 'Single / EP').length;
   const filteredReleases = allReleases.filter((r) => {
@@ -158,27 +288,61 @@ export function ArtistView({
   });
 
   const isFollowing = isArtistFollowed(followedArtists, profile.name, profile.browseId);
+  const { r: hpr, g: hpg, b: hpb } = heroPalette.primary;
+  const { r: hsr, g: hsg, b: hsb } = heroPalette.secondary;
+  const { r: har, g: hag, b: hab } = heroPalette.accent;
+  const heroPrimaryLum = (0.299 * hpr + 0.587 * hpg + 0.114 * hpb) / 255;
+  const heroBtnText = heroPrimaryLum > 0.62 ? '#0B0D14' : '#FFFFFF';
 
   return (
     <section aria-label={`Perfil de ${profile.name}`} className="flex flex-col gap-8">
-      {/* Artist Banner Hero */}
-      <div className="relative overflow-hidden rounded-2xl border border-[#342659] bg-[#120B22]">
+      {/* Adaptive Artist Banner Hero */}
+      <div
+        className="relative overflow-hidden rounded-3xl border shadow-2xl shadow-black/45"
+        style={{
+          borderColor: `rgba(${har}, ${hag}, ${hab}, 0.28)`,
+          backgroundColor: 'rgba(12, 14, 20, 0.88)',
+          boxShadow: `0 18px 46px -22px rgba(${hpr}, ${hpg}, ${hpb}, 0.55)`,
+        }}
+      >
         {profile.bannerUrl && (
           <img
             src={profile.bannerUrl}
             alt=""
             referrerPolicy="no-referrer"
-            className="absolute inset-0 h-full w-full object-cover opacity-35"
+            decoding="async"
+            fetchPriority="high"
+            className="absolute inset-0 h-full w-full object-cover opacity-45"
           />
         )}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#090611] via-[#120B22]/80 to-[#1B0F38]/55" />
+        <div
+          className="absolute inset-0"
+          style={{
+            background: `linear-gradient(105deg, rgba(10, 12, 18, 0.88) 0%, rgba(${hpr}, ${hpg}, ${hpb}, 0.34) 50%, rgba(${hsr}, ${hsg}, ${hsb}, 0.28) 100%)`,
+          }}
+        />
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(to top, rgba(9, 11, 16, 0.88) 0%, rgba(9, 11, 16, 0.32) 55%, rgba(9, 11, 16, 0.18) 100%)',
+          }}
+        />
 
         <div className="relative z-10 p-5 sm:p-8 flex flex-col sm:flex-row items-start sm:items-end gap-5 sm:gap-6">
-          <div className="h-28 w-28 sm:h-36 sm:w-36 shrink-0 rounded-full overflow-hidden border-2 border-[#C084FC]/60 bg-[#1B1230] shadow-xl shadow-black/60">
+          <div
+            className="h-28 w-28 sm:h-36 sm:w-36 shrink-0 rounded-full overflow-hidden border-2 bg-black/45"
+            style={{
+              borderColor: `rgba(${har}, ${hag}, ${hab}, 0.78)`,
+              boxShadow: `0 0 0 5px rgba(${hpr}, ${hpg}, ${hpb}, 0.24), 0 18px 36px -10px rgba(0,0,0,0.7)`,
+            }}
+          >
             <img
               src={profile.avatarUrl || FALLBACK_ART}
               alt={`Foto de ${profile.name}`}
               referrerPolicy="no-referrer"
+              decoding="async"
+              fetchPriority="high"
               onError={(e) => {
                 if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
                   e.currentTarget.src = FALLBACK_ART;
@@ -189,7 +353,10 @@ export function ArtistView({
           </div>
 
           <div className="flex-1 min-w-0 flex flex-col gap-2">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[#C084FC]">
+            <div
+              className="flex flex-wrap items-center gap-2 text-xs font-medium"
+              style={{ color: `rgb(${har}, ${hag}, ${hab})` }}
+            >
               <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
               <span>
                 {profile.country
@@ -200,54 +367,49 @@ export function ArtistView({
               </span>
               {profile.monthlyListeners && (
                 <>
-                  <span aria-hidden="true">·</span>
+                  <span aria-hidden="true" className="text-white/40">·</span>
                   <span>{profile.monthlyListeners}</span>
                 </>
               )}
               {profile.subscribers && (
                 <>
-                  <span aria-hidden="true">·</span>
+                  <span aria-hidden="true" className="text-white/40">·</span>
                   <span>{profile.subscribers} suscriptores</span>
                 </>
               )}
               {profile.uniqueTrackCount ? (
                 <>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">{profile.uniqueTrackCount} canciones</span>
+                  <span aria-hidden="true" className="text-white/40">·</span>
+                  <span className="tabular-nums text-white/80">{profile.uniqueTrackCount} canciones</span>
                 </>
               ) : null}
             </div>
 
-            <h2 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-white text-balance">
+            <h2 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-white text-balance drop-shadow-sm">
               {profile.name}
             </h2>
 
             {profile.description && (
-              <p className="text-xs sm:text-sm text-[#D8CCF5] line-clamp-2 max-w-2xl">
+              <p className="text-xs sm:text-sm text-white/80 line-clamp-2 max-w-2xl">
                 {profile.description}
               </p>
             )}
 
-            <div className="pt-2 flex flex-wrap items-center gap-3">
+            <div className="pt-2 flex flex-wrap items-center gap-2.5 sm:gap-3">
               {topTracks.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => onPlayTrack(topTracks[0], topTracks, false)}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#9333EA] hover:bg-[#A855F7] text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap"
-                  >
-                    <Play className="h-4 w-4 fill-current" />
-                    <span>Reproducir éxitos</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onPlayTrack(topTracks[0], topTracks, true)}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full border border-[#453175] bg-[#160E29]/85 hover:bg-[#231742] text-[#F5F3FF] text-xs sm:text-sm font-medium transition-colors whitespace-nowrap"
-                  >
-                    <Radio className="h-4 w-4 text-[#C084FC]" aria-hidden="true" />
-                    <span>Abrir portada y letra</span>
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={() => onPlayTrack(topTracks[0], topTracks, false)}
+                  style={{
+                    backgroundColor: `rgb(${hpr}, ${hpg}, ${hpb})`,
+                    color: heroBtnText,
+                    boxShadow: `0 10px 28px -8px rgba(${hpr}, ${hpg}, ${hpb}, 0.65)`,
+                  }}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full hover:brightness-110 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  <span>Reproducir éxitos</span>
+                </button>
               )}
               {onToggleFollowArtist && (
                 <button
@@ -261,15 +423,24 @@ export function ArtistView({
                     })
                   }
                   aria-pressed={isFollowing}
-                  className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full border text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                  style={
                     isFollowing
-                      ? 'border-[#C084FC]/60 bg-[#9333EA]/25 text-[#F3E8FF] hover:bg-[#9333EA]/35'
-                      : 'border-white/20 bg-white/10 hover:bg-white/20 text-white'
+                      ? {
+                          borderColor: `rgba(${har}, ${hag}, ${hab}, 0.62)`,
+                          backgroundColor: `rgba(${hpr}, ${hpg}, ${hpb}, 0.32)`,
+                          color: '#FFFFFF',
+                        }
+                      : undefined
+                  }
+                  className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full border text-xs sm:text-sm font-semibold transition-all whitespace-nowrap backdrop-blur-sm ${
+                    isFollowing
+                      ? 'hover:brightness-110'
+                      : 'border-white/22 bg-white/[0.09] hover:bg-white/[0.17] text-white'
                   }`}
                 >
                   {isFollowing ? (
                     <>
-                      <UserCheck className="h-4 w-4 text-[#D8B4FE]" aria-hidden="true" />
+                      <UserCheck className="h-4 w-4" style={{ color: `rgb(${har}, ${hag}, ${hab})` }} aria-hidden="true" />
                       <span>Siguiendo</span>
                     </>
                   ) : (
@@ -285,9 +456,13 @@ export function ArtistView({
                   type="button"
                   onClick={handleSyncReleases}
                   disabled={syncing}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full border border-[#3B2A66] bg-[#120C22]/85 hover:bg-[#1E1438] text-[#DDD6FE] text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full border border-white/15 bg-black/35 hover:bg-white/[0.12] text-white/85 hover:text-white text-xs font-medium backdrop-blur-sm transition-colors whitespace-nowrap disabled:opacity-60"
                 >
-                  <RefreshCw className={`h-3.5 w-3.5 text-[#C084FC] ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`}
+                    style={{ color: `rgb(${har}, ${hag}, ${hab})` }}
+                    aria-hidden="true"
+                  />
                   <span>{syncing ? 'Comprobando...' : 'Actualizar lanzamientos'}</span>
                 </button>
               )}
@@ -461,14 +636,22 @@ export function ArtistView({
               <button
                 key={album.browseId}
                 type="button"
+                onMouseEnter={() =>
+                  void prefetchAlbum(album.browseId, album.title, profile.name, album.coverUrl)
+                }
+                onFocus={() =>
+                  void prefetchAlbum(album.browseId, album.title, profile.name, album.coverUrl)
+                }
                 onClick={() => onOpenAlbum(album, profile.name, profile.browseId)}
                 className="group flex flex-col gap-2 text-left"
               >
-                <div className="relative aspect-square w-full rounded-xl overflow-hidden border border-[#2C204A] bg-[#140E24] group-hover:border-[#9333EA] transition-colors">
+                <div className="relative aspect-square w-full rounded-xl overflow-hidden border border-white/10 bg-white/[0.04] group-hover:border-white/30 transition-colors">
                   <img
                     src={album.coverUrl || FALLBACK_ART}
                     alt={`Portada de ${album.title}`}
                     referrerPolicy="no-referrer"
+                    loading="lazy"
+                    decoding="async"
                     onError={(e) => {
                       if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
                         e.currentTarget.src = FALLBACK_ART;
@@ -478,10 +661,10 @@ export function ArtistView({
                   />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[#F5F3FF] truncate group-hover:text-[#C084FC] transition-colors">
+                  <p className="text-sm font-semibold text-white/95 truncate group-hover:text-white transition-colors">
                     {album.title}
                   </p>
-                  <p className="text-xs text-[#9687BC] truncate tabular-nums">
+                  <p className="text-xs text-white/50 truncate tabular-nums">
                     {album.typeLabel} · {album.year}
                     {typeof album.trackCount === 'number' && album.trackCount > 0
                       ? ` · ${album.trackCount} ${album.trackCount === 1 ? 'tema' : 'temas'}`
