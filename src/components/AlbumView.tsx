@@ -225,7 +225,6 @@ const AlbumTrackRow = memo(function AlbumTrackRow({
             alt=""
             referrerPolicy="no-referrer"
             loading="lazy"
-            decoding="async"
             onError={(e) => {
               const img = e.currentTarget;
               if (heroCover && img.src !== heroCover && !img.dataset.triedHero) {
@@ -567,7 +566,6 @@ export function AlbumView({
           src={heroCover}
           alt=""
           referrerPolicy="no-referrer"
-          decoding="async"
           className="pointer-events-none absolute inset-0 h-full w-full object-cover blur-3xl opacity-35 scale-125"
         />
         <div
@@ -583,7 +581,6 @@ export function AlbumView({
               src={heroCover}
               alt={`Portada de ${resolvedTitle}`}
               referrerPolicy="no-referrer"
-              decoding="async"
               fetchPriority="high"
               onError={(e) => {
                 if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {

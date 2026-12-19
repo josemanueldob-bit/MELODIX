@@ -246,12 +246,12 @@ export function NewPlaylistModal({ open, onClose, onCreate, onImport }: NewPlayl
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-[2px]">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-playlist-title"
-        className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-xl border border-[#322952] bg-[#130F21] p-5 sm:p-6 flex flex-col gap-4"
+        className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-xl border border-[#3B2E60] bg-[#130F21] p-5 sm:p-6 flex flex-col gap-4 shadow-[0_24px_64px_rgba(0,0,0,0.72)]"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 min-w-0">

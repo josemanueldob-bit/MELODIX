@@ -221,11 +221,11 @@ export const TransportBar = memo(function TransportBar({
   const showTransitionSheet = !hideOnMobile && Boolean(currentTrack) && (swipeLiftPx > 0 || isClosingSheet);
   const maxLiftPx = getMaxLiftPx(barHeightRef.current);
   const swipeProgress = Math.min(1, Math.max(0, swipeLiftPx / maxLiftPx));
-  const miniFadeOpacity = Math.max(0, Math.min(1, 1 - swipeProgress * 2.4));
-  const sheetContentOpacity = Math.max(0, Math.min(1, (swipeProgress - 0.08) * 1.55));
-  const sheetHeaderOpacity = Math.max(0, Math.min(1, (swipeProgress - 0.22) * 1.9));
-  const coverScale = 0.84 + swipeProgress * 0.16;
-  const sheetTopRadiusPx = Math.round(Math.max(0, 24 * (1 - swipeProgress * 1.15)));
+  const miniFadeOpacity = Math.max(0, Math.min(1, 1 - swipeProgress * 1.9));
+  const sheetContentOpacity = Math.max(0, Math.min(1, 0.12 + swipeProgress * 1.15));
+  const sheetHeaderOpacity = Math.max(0, Math.min(1, (swipeProgress - 0.08) * 1.45));
+  const coverScale = 0.88 + swipeProgress * 0.12;
+  const sheetTopRadiusPx = Math.round(Math.max(0, 24 * (1 - swipeProgress * 1.1)));
   const sheetTranslateY = `calc(100% - ${barHeightRef.current + swipeLiftPx}px)`;
   const sheetTransition = isDragging ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
   const fadeTransition = isDragging ? 'none' : 'opacity 180ms ease-out';
@@ -239,7 +239,7 @@ export const TransportBar = memo(function TransportBar({
             aria-hidden="true"
             className="lg:hidden pointer-events-none fixed inset-0 z-[38] bg-[#06030C]"
             style={{
-              opacity: swipeProgress * 0.68,
+              opacity: swipeProgress * 0.72,
               transition: fadeTransition,
             }}
           />
@@ -247,7 +247,7 @@ export const TransportBar = memo(function TransportBar({
           {/* Interactive rising Now Playing sheet anchored seamlessly to the mini-player */}
           <div
             aria-hidden="true"
-            className="lg:hidden pointer-events-none fixed inset-0 z-[39] overflow-hidden flex flex-col bg-[#0E061E] shadow-[0_-18px_48px_rgba(0,0,0,0.68)] will-change-transform"
+            className="lg:hidden pointer-events-none fixed inset-0 z-[39] overflow-hidden flex flex-col border-t border-white/15 bg-[#0E061E] shadow-[0_-18px_48px_rgba(0,0,0,0.72)] will-change-transform"
             style={{
               transform: `translate3d(0, ${sheetTranslateY}, 0)`,
               borderTopLeftRadius: `${sheetTopRadiusPx}px`,
@@ -255,28 +255,27 @@ export const TransportBar = memo(function TransportBar({
               transition: sheetTransition,
             }}
           >
-            {/* Ambient cover background matching LyricsView mobile stage */}
+            {/* Lightweight ambient cover tint (no live blur filter while dragging for 60fps on Android) */}
             <img
               src={currentTrack.coverUrl || FALLBACK_ART}
               alt=""
               referrerPolicy="no-referrer"
-              decoding="async"
-              className="absolute inset-0 h-full w-full object-cover scale-125 blur-xl opacity-35"
+              className="absolute inset-0 h-full w-full object-cover scale-125 opacity-22"
             />
             <div
               className="absolute inset-0"
               style={{
                 background:
-                  'radial-gradient(circle at 22% 32%, rgba(124, 58, 237, 0.28) 0%, rgba(38, 15, 76, 0.92) 45%, rgba(14, 6, 30, 0.98) 100%)',
+                  'radial-gradient(circle at 22% 28%, rgba(124, 58, 237, 0.36) 0%, rgba(34, 14, 68, 0.9) 48%, rgba(14, 6, 30, 0.97) 100%)',
               }}
             />
 
             {/* Drag handle pill while expanding */}
             <div
-              className="relative z-10 flex justify-center pt-2 shrink-0"
-              style={{ opacity: Math.min(1, swipeProgress * 3) * (1 - Math.max(0, (swipeProgress - 0.85) * 6)) }}
+              className="relative z-10 flex justify-center pt-2.5 shrink-0"
+              style={{ opacity: Math.min(1, 0.4 + swipeProgress * 2.2) * (1 - Math.max(0, (swipeProgress - 0.85) * 6)) }}
             >
-              <span className="h-1 w-10 rounded-full bg-white/30" />
+              <span className="h-1 w-10 rounded-full bg-white/35" />
             </div>
 
             {/* Emerging Full Now Playing content */}

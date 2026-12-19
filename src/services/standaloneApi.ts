@@ -2161,7 +2161,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
   }
 
   if (pathname === '/api/releases/apk-status') {
-    const repoSlug = 'josemanueldob-bit/MeloDix0.5';
+    const repoSlug = 'josemanueldob-bit/MELODIX';
     const fallbackUrl = `https://github.com/${repoSlug}/releases/latest/download/MeloDix.apk`;
     const fallbackWinUrl = `https://github.com/${repoSlug}/releases/latest/download/MeloDix-Windows-Setup.exe`;
     const fallbackWinPortableUrl = `https://github.com/${repoSlug}/releases/latest/download/MeloDix-Windows-Portable.exe`;

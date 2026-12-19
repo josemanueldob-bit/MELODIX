@@ -380,7 +380,7 @@ export function HomeView({
                     key={track.id}
                     onPointerDown={() => onPrefetchTrack?.(track)}
                     onMouseEnter={() => onPrefetchTrack?.(track)}
-                    className={`group flex items-center gap-3 rounded-xl border p-2.5 transition-colors ${
+                    className={`mx-song-row group flex items-center gap-3 rounded-xl border p-2.5 transition-colors ${
                       isCurrent
                         ? 'border-[#5B3C9E] bg-[#21153D]'
                         : 'border-[#251A42] bg-[#120C22] hover:border-[#3D2B6E] hover:bg-[#19112E]'

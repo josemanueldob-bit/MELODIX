@@ -310,7 +310,6 @@ export function ArtistView({
             src={profile.bannerUrl}
             alt=""
             referrerPolicy="no-referrer"
-            decoding="async"
             fetchPriority="high"
             className="absolute inset-0 h-full w-full object-cover opacity-45"
           />
@@ -341,7 +340,6 @@ export function ArtistView({
               src={profile.avatarUrl || FALLBACK_ART}
               alt={`Foto de ${profile.name}`}
               referrerPolicy="no-referrer"
-              decoding="async"
               fetchPriority="high"
               onError={(e) => {
                 if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
@@ -651,7 +649,6 @@ export function ArtistView({
                     alt={`Portada de ${album.title}`}
                     referrerPolicy="no-referrer"
                     loading="lazy"
-                    decoding="async"
                     onError={(e) => {
                       if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
                         e.currentTarget.src = FALLBACK_ART;

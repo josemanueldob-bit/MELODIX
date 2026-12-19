@@ -630,14 +630,54 @@ export default function App() {
     favoriteIdsRef.current = favoriteIds;
   }, [favoriteIds]);
 
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const viewHistoryRef = useRef<NavView[]>(viewHistory);
+  const historyIndexRef = useRef(historyIndex);
+  const lastNonLyricsViewRef = useRef<NavView>(
+    activeView.type === 'lyrics' ? { type: 'home' } : activeView,
+  );
+  const lastNonLyricsIndexRef = useRef(activeView.type === 'lyrics' ? -1 : historyIndex);
+  const savedScrollBeforeLyricsRef = useRef<number | null>(null);
+  const prevViewTypeRef = useRef<NavView['type']>(activeView.type);
   const activeViewTypeRef = useRef<NavView['type']>(activeView.type);
   const lastUiTimeUpdateRef = useRef(-1);
   const playbackQueueRef = useRef<Track[]>([]);
   const skipNextPrefsSyncRef = useRef(false);
 
   useEffect(() => {
+    viewHistoryRef.current = viewHistory;
+  }, [viewHistory]);
+
+  useEffect(() => {
+    historyIndexRef.current = historyIndex;
+  }, [historyIndex]);
+
+  useEffect(() => {
+    const prevType = prevViewTypeRef.current;
+    prevViewTypeRef.current = activeView.type;
     activeViewTypeRef.current = activeView.type;
-  }, [activeView.type]);
+
+    if (activeView.type !== 'lyrics') {
+      lastNonLyricsViewRef.current = activeView;
+      lastNonLyricsIndexRef.current = historyIndex;
+    }
+
+    if (prevType === 'lyrics' && activeView.type !== 'lyrics') {
+      const targetScroll = savedScrollBeforeLyricsRef.current;
+      savedScrollBeforeLyricsRef.current = null;
+      if (typeof targetScroll === 'number' && targetScroll > 0) {
+        const restore = () => {
+          if (mainScrollRef.current) {
+            mainScrollRef.current.scrollTop = targetScroll;
+          }
+        };
+        requestAnimationFrame(() => {
+          restore();
+          requestAnimationFrame(restore);
+        });
+      }
+    }
+  }, [activeView, historyIndex]);
 
   useEffect(() => {
     currentTimeSecRef.current = currentTimeSec;
@@ -661,6 +701,16 @@ export default function App() {
 
   const navigateTo = useCallback(
     (nextView: NavView) => {
+      if (nextView.type === 'lyrics' && activeViewTypeRef.current !== 'lyrics') {
+        savedScrollBeforeLyricsRef.current = mainScrollRef.current?.scrollTop ?? 0;
+        const idx = historyIndexRef.current;
+        const currentView = viewHistoryRef.current[idx];
+        if (currentView && currentView.type !== 'lyrics') {
+          lastNonLyricsViewRef.current = currentView;
+          lastNonLyricsIndexRef.current = idx;
+        }
+      }
+
       setViewHistory((prev) => {
         const sliced = prev.slice(0, historyIndex + 1);
         const current = sliced[sliced.length - 1];
@@ -698,6 +748,27 @@ export default function App() {
     },
     [historyIndex],
   );
+
+  const leaveLyrics = useCallback(() => {
+    const history = viewHistoryRef.current;
+    const idx = historyIndexRef.current;
+    if (idx > 0 && history[idx - 1]?.type !== 'lyrics') {
+      setHistoryIndex(idx - 1);
+      return;
+    }
+    for (let i = idx - 1; i >= 0; i -= 1) {
+      if (history[i]?.type !== 'lyrics') {
+        setHistoryIndex(i);
+        return;
+      }
+    }
+    const fallbackIdx = lastNonLyricsIndexRef.current;
+    if (fallbackIdx >= 0 && fallbackIdx < history.length && history[fallbackIdx]?.type !== 'lyrics') {
+      setHistoryIndex(fallbackIdx);
+      return;
+    }
+    navigateTo(lastNonLyricsViewRef.current);
+  }, [navigateTo]);
 
   const openArtist = useCallback(
     (artistName: string, artistId?: string) => {
@@ -1911,18 +1982,17 @@ export default function App() {
       engine.loadTrack(initialCueTrack, false);
     }
 
-    // Pre-warm lazy views (and YouTube IFrame API on web) after the startup splash settles so animation stays smooth
-    const prewarmTimer = window.setTimeout(() => {
-      void import('./components/AlbumView');
-      void import('./components/ArtistView');
-      void import('./components/LyricsView');
-      if (!isCapacitorNative()) {
-        engineRef.current?.prewarmYouTube();
-      }
-    }, 1800);
+    // Pre-warm YouTube IFrame API after the startup splash has settled so animation stays smooth
+    const prewarmTimer = !isCapacitorNative()
+      ? window.setTimeout(() => {
+          engineRef.current?.prewarmYouTube();
+        }, 1800)
+      : null;
 
     return () => {
-      window.clearTimeout(prewarmTimer);
+      if (prewarmTimer !== null) {
+        window.clearTimeout(prewarmTimer);
+      }
       engine.dispose();
       engineRef.current = null;
     };
@@ -3292,8 +3362,7 @@ export default function App() {
               alt=""
               referrerPolicy="no-referrer"
               onError={() => setGlassArtError(true)}
-              decoding="async"
-              className="absolute -inset-12 h-[calc(100%+6rem)] w-[calc(100%+6rem)] object-cover opacity-55 blur-[20px] saturate-150 scale-110 transform-gpu will-change-transform transition-opacity duration-700"
+              className="absolute -inset-12 h-[calc(100%+6rem)] w-[calc(100%+6rem)] object-cover opacity-55 blur-[28px] saturate-150 scale-110 transform-gpu will-change-transform transition-opacity duration-700"
             />
           )}
           <div
@@ -3528,6 +3597,7 @@ export default function App() {
         />
 
         <main
+          ref={mainScrollRef}
           className={`flex-1 min-w-0 overflow-y-auto ${
             isMobileNowPlayingFullscreen
               ? 'p-0 lg:px-7 lg:py-6'
@@ -3679,13 +3749,7 @@ export default function App() {
                   navigateTo({ type: 'explore' });
                 }}
                 onGoToExplore={() => navigateTo({ type: 'explore' })}
-                onMinimize={() => {
-                  if (canGoBack) {
-                    setHistoryIndex((i) => Math.max(0, i - 1));
-                  } else {
-                    navigateTo({ type: 'home' });
-                  }
-                }}
+                onMinimize={leaveLyrics}
                 onOpenEqualizer={() => navigateTo({ type: 'equalizer' })}
               />
               </Suspense>
@@ -4267,11 +4331,13 @@ export default function App() {
             activeView.type === 'equalizer' ? { type: 'home' } : { type: 'equalizer' },
           )
         }
-        onToggleLyrics={() =>
-          navigateTo(
-            activeView.type === 'lyrics' ? { type: 'home' } : { type: 'lyrics' },
-          )
-        }
+        onToggleLyrics={() => {
+          if (activeView.type === 'lyrics') {
+            leaveLyrics();
+          } else {
+            navigateTo({ type: 'lyrics' });
+          }
+        }}
         onOpenNowPlaying={() => {
           if (currentTrack) navigateTo({ type: 'lyrics' });
         }}

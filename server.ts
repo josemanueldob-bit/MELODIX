@@ -3286,7 +3286,7 @@ export async function startServer() {
         }>(
           `https://api.deezer.com/search/artist?q=${encodeURIComponent(rawQ)}&limit=6`,
           undefined,
-          480,
+          700,
         ),
         fetchJson<{
           data?: Array<{
@@ -3300,9 +3300,9 @@ export async function startServer() {
         }>(
           `https://api.deezer.com/search/track?q=${encodeURIComponent(rawQ)}&limit=6`,
           undefined,
-          480,
+          700,
         ),
-        fetchGoogleYtSuggestions(rawQ, 450),
+        fetchGoogleYtSuggestions(rawQ, 650),
       ]);
 
       const dzArtists = dzArtistRes.status === 'fulfilled' ? dzArtistRes.value.data ?? [] : [];
@@ -3545,18 +3545,18 @@ export async function startServer() {
 
       const [ytSongsRes, saavnRes, audRes, artistRes, deezerRes, deezerArtistRes] =
         await Promise.allSettled([
-          wantYt ? searchYouTubeMusic(rawQ, 22, 'songs', 900) : Promise.resolve([]),
-          wantYt ? searchSaavn(rawQ, 700) : Promise.resolve([]),
+          wantYt ? searchYouTubeMusic(rawQ, 22, 'songs', 1300) : Promise.resolve([]),
+          wantYt ? searchSaavn(rawQ, 1200) : Promise.resolve([]),
           wantAudius
             ? Promise.race([
                 searchAudius(rawQ),
-                new Promise<ApiTrack[]>((resolve) => setTimeout(() => resolve([]), 420)),
+                new Promise<ApiTrack[]>((resolve) => setTimeout(() => resolve([]), 750)),
               ])
             : Promise.resolve([]),
           wantYt ? fetchSearchArtistCard(rawQ) : Promise.resolve(null),
-          wantYt ? searchDeezer(rawQ, 18, 700) : Promise.resolve({ artist: null, tracks: [] }),
+          wantYt ? searchDeezer(rawQ, 18, 1200) : Promise.resolve({ artist: null, tracks: [] }),
           wantYt && !spanishMatch.matchedArtist && !latinMatch.matchedArtist
-            ? fetchDeezerArtistFallback(rawQ, 500)
+            ? fetchDeezerArtistFallback(rawQ, 900)
             : Promise.resolve(null),
         ]);
 
@@ -3564,8 +3564,8 @@ export async function startServer() {
       let ytExtra: ApiTrack[] = [];
       if (wantYt && ytSongs.length < 4 && !isYtSearchCoolingDown()) {
         const [allRes, webRes] = await Promise.allSettled([
-          searchYouTubeMusic(rawQ, 16, 'all', 900),
-          searchYouTubeWeb(rawQ, 12, 900),
+          searchYouTubeMusic(rawQ, 16, 'all', 1500),
+          searchYouTubeWeb(rawQ, 12, 1500),
         ]);
         ytExtra = [
           ...(allRes.status === 'fulfilled' ? allRes.value : []),
@@ -4672,7 +4672,7 @@ export async function startServer() {
       }
 
       const fallbackTask = (async () => {
-        const fallbackTracks = await searchYouTubeMusic(`${title} ${artist}`.trim(), 12, 'songs', 900);
+        const fallbackTracks = await searchYouTubeMusic(`${title} ${artist}`.trim(), 12, 'songs', 1300);
         const payload = { title: title || 'Álbum', tracks: fallbackTracks };
         if (fallbackTracks.length > 0) {
           setAlbumCache(albumCacheKey, payload);
@@ -5138,7 +5138,7 @@ export async function startServer() {
   } | null = null;
 
   app.get('/api/releases/apk-status', async (req: Request, res: Response) => {
-    const repoSlug = 'josemanueldob-bit/MeloDix0.5';
+    const repoSlug = 'josemanueldob-bit/MELODIX';
     const fallbackUrl = `https://github.com/${repoSlug}/releases/latest/download/MeloDix.apk`;
     const fallbackWinUrl = `https://github.com/${repoSlug}/releases/latest/download/MeloDix-Windows-Setup.exe`;
     const fallbackWinPortableUrl = `https://github.com/${repoSlug}/releases/latest/download/MeloDix-Windows-Portable.exe`;

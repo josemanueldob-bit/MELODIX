@@ -516,7 +516,6 @@ export function ExploreView({
                 alt=""
                 aria-hidden="true"
                 referrerPolicy="no-referrer"
-                decoding="async"
                 className="pointer-events-none select-none absolute right-0 top-1/2 -translate-y-1/2 h-[180%] w-1/2 object-cover opacity-[0.18] blur-2xl saturate-125"
                 style={{
                   maskImage: 'linear-gradient(to left, black 10%, transparent 100%)',
@@ -538,7 +537,6 @@ export function ExploreView({
                   src={matchedArtist.avatarUrl || FALLBACK_ART}
                   alt={`Artista ${matchedArtist.name}`}
                   referrerPolicy="no-referrer"
-                  decoding="async"
                   onError={(e) => {
                     if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
                       e.currentTarget.src = FALLBACK_ART;
@@ -732,7 +730,6 @@ export function ExploreView({
                         src={track.coverUrl || FALLBACK_ART}
                         alt={`Portada de ${track.title}`}
                         loading="lazy"
-                        decoding="async"
                         referrerPolicy="no-referrer"
                         onError={(e) => {
                           if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {

@@ -261,17 +261,19 @@ html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data
 html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#A855F7\] { background-color: var(--mx-hover); }
 html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .bg-\[\#C084FC\] { background-color: var(--mx-bright); }
 
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#171029\]:hover,
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#19112E\]:hover { background-color: var(--mx-bg-raised); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#1E1438\]:hover,
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#1E1535\]:hover,
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#231742\]:hover,
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#23193D\]:hover,
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#241842\]:hover,
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#312159\]:hover { background-color: var(--mx-bg-hover); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#7E22CE\]:hover { background-color: var(--mx-deep); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#9333EA\]:hover { background-color: var(--mx-primary); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#A855F7\]:hover { background-color: var(--mx-hover); }
+@media (hover: hover) and (pointer: fine) {
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#171029\]:hover,
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#19112E\]:hover { background-color: var(--mx-bg-raised); }
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#1E1438\]:hover,
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#1E1535\]:hover,
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#231742\]:hover,
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#23193D\]:hover,
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#241842\]:hover,
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#312159\]:hover { background-color: var(--mx-bg-hover); }
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#7E22CE\]:hover { background-color: var(--mx-deep); }
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#9333EA\]:hover { background-color: var(--mx-primary); }
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:bg-\[\#A855F7\]:hover { background-color: var(--mx-hover); }
+}
 
 html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .text-\[\#090611\] { color: var(--mx-bg-base); }
 html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .text-\[\#0A0713\] { color: var(--mx-bg-chrome); }
@@ -284,10 +286,12 @@ html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data
 html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .text-\[\#E9D5FF\]\/85 { color: color-mix(in srgb, var(--mx-soft) 85%, transparent); }
 html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .text-\[\#E9D5FF\]\/90 { color: color-mix(in srgb, var(--mx-soft) 90%, transparent); }
 
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:text-\[\#C084FC\]:hover,
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .group:hover .group-hover\:text-\[\#C084FC\] { color: var(--mx-bright); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:text-\[\#D8B4FE\]:hover { color: var(--mx-light); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:text-\[\#E9D5FF\]:hover { color: var(--mx-soft); }
+@media (hover: hover) and (pointer: fine) {
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:text-\[\#C084FC\]:hover,
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .group:hover .group-hover\:text-\[\#C084FC\] { color: var(--mx-bright); }
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:text-\[\#D8B4FE\]:hover { color: var(--mx-light); }
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:text-\[\#E9D5FF\]:hover { color: var(--mx-soft); }
+}
 
 html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#130C22\] { border-color: var(--mx-bg-card); }
 html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#241A3D\] { border-color: var(--mx-border-subtle); }
@@ -328,14 +332,16 @@ html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data
 html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#C084FC\]\/60 { border-color: color-mix(in srgb, var(--mx-bright) 60%, transparent); }
 html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .border-\[\#C084FC\]\/70 { border-color: color-mix(in srgb, var(--mx-bright) 70%, transparent); }
 
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:border-\[\#3D2B6E\]:hover { border-color: var(--mx-border-strong); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:border-\[\#7E22CE\]:hover,
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .group:hover .group-hover\:border-\[\#7E22CE\] { border-color: var(--mx-deep); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:border-\[\#9333EA\]:hover,
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .group:hover .group-hover\:border-\[\#9333EA\] { border-color: var(--mx-primary); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .group:hover .group-hover\:border-\[\#C084FC\] { border-color: var(--mx-bright); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:border-\[\#A855F7\]:hover { border-color: var(--mx-hover); }
-html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:border-\[\#A855F7\]\/65:hover { border-color: color-mix(in srgb, var(--mx-hover) 65%, transparent); }
+@media (hover: hover) and (pointer: fine) {
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:border-\[\#3D2B6E\]:hover { border-color: var(--mx-border-strong); }
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:border-\[\#7E22CE\]:hover,
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .group:hover .group-hover\:border-\[\#7E22CE\] { border-color: var(--mx-deep); }
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:border-\[\#9333EA\]:hover,
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .group:hover .group-hover\:border-\[\#9333EA\] { border-color: var(--mx-primary); }
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .group:hover .group-hover\:border-\[\#C084FC\] { border-color: var(--mx-bright); }
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:border-\[\#A855F7\]:hover { border-color: var(--mx-hover); }
+  html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .hover\:border-\[\#A855F7\]\/65:hover { border-color: color-mix(in srgb, var(--mx-hover) 65%, transparent); }
+}
 html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .focus\:border-\[\#A855F7\]:focus { border-color: var(--mx-hover); }
 html:is([data-accent="blue"], [data-accent="green"], [data-accent="rose"], [data-accent="pink"]) .focus\:border-\[\#C084FC\]\/70:focus { border-color: color-mix(in srgb, var(--mx-bright) 70%, transparent); }
 
@@ -494,6 +500,27 @@ html[data-accent="glass"] :is(
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
 }
 
+/* Dialog modals and their form fields stay dark & clearly legible even in Cristal theme */
+html[data-accent="glass"] [role="dialog"]:is(
+  .bg-\[\#130F21\],
+  .bg-\[\#120C22\],
+  .bg-\[\#120B21\],
+  .bg-\[\#140E24\],
+  .bg-\[\#160F28\],
+  .bg-\[\#171029\]
+) {
+  background-color: rgba(15, 11, 27, 0.96);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 24px 60px rgba(0, 0, 0, 0.65);
+}
+
+html[data-accent="glass"] [role="dialog"] :is(.bg-\[\#0A0812\], .bg-\[\#0E0A19\], .bg-\[\#0C0916\]) {
+  background-color: rgba(9, 7, 17, 0.94);
+}
+
 html[data-accent="glass"] .bg-\[\#21163A\]\/60 {
   background-color: rgba(255, 255, 255, 0.08);
 }
@@ -550,22 +577,24 @@ html[data-accent="glass"] .bg-\[\#2E1065\]\/55 {
   background-color: rgba(var(--mx-glass-r1), var(--mx-glass-g1), var(--mx-glass-b1), 0.24);
 }
 
-/* Hover transitions stay luminous & glass-like */
-html[data-accent="glass"] :is(
-  .hover\:bg-\[\#160F28\]:hover,
-  .hover\:bg-\[\#171029\]:hover,
-  .hover\:bg-\[\#19112E\]:hover,
-  .hover\:bg-\[\#1A1130\]:hover,
-  .hover\:bg-\[\#1D1433\]:hover,
-  .hover\:bg-\[\#1E1438\]:hover,
-  .hover\:bg-\[\#1E1535\]:hover,
-  .hover\:bg-\[\#1E1538\]:hover,
-  .hover\:bg-\[\#231742\]:hover,
-  .hover\:bg-\[\#23193D\]:hover,
-  .hover\:bg-\[\#241842\]:hover,
-  .hover\:bg-\[\#312159\]:hover
-) {
-  background-color: rgba(255, 255, 255, 0.13);
+/* Hover transitions stay luminous & glass-like (desktop pointer only — avoids stuck white highlight on touch) */
+@media (hover: hover) and (pointer: fine) {
+  html[data-accent="glass"] :is(
+    .hover\:bg-\[\#160F28\]:hover,
+    .hover\:bg-\[\#171029\]:hover,
+    .hover\:bg-\[\#19112E\]:hover,
+    .hover\:bg-\[\#1A1130\]:hover,
+    .hover\:bg-\[\#1D1433\]:hover,
+    .hover\:bg-\[\#1E1438\]:hover,
+    .hover\:bg-\[\#1E1535\]:hover,
+    .hover\:bg-\[\#1E1538\]:hover,
+    .hover\:bg-\[\#231742\]:hover,
+    .hover\:bg-\[\#23193D\]:hover,
+    .hover\:bg-\[\#241842\]:hover,
+    .hover\:bg-\[\#312159\]:hover
+  ) {
+    background-color: rgba(255, 255, 255, 0.13);
+  }
 }
 
 /* Adaptive song-tinted accents */
@@ -580,9 +609,11 @@ html[data-accent="glass"] .bg-\[\#9333EA\]\/25 { background-color: rgba(var(--mx
 html[data-accent="glass"] .bg-\[\#9333EA\]\/80 { background-color: rgba(var(--mx-glass-r1), var(--mx-glass-g1), var(--mx-glass-b1), 0.8); }
 html[data-accent="glass"] .bg-\[\#A855F7\] { background-color: var(--mx-hover); }
 html[data-accent="glass"] .bg-\[\#C084FC\] { background-color: var(--mx-bright); }
-html[data-accent="glass"] .hover\:bg-\[\#7E22CE\]:hover { background-color: var(--mx-deep); }
-html[data-accent="glass"] .hover\:bg-\[\#9333EA\]:hover { background-color: var(--mx-primary); }
-html[data-accent="glass"] .hover\:bg-\[\#A855F7\]:hover { background-color: var(--mx-hover); }
+@media (hover: hover) and (pointer: fine) {
+  html[data-accent="glass"] .hover\:bg-\[\#7E22CE\]:hover { background-color: var(--mx-deep); }
+  html[data-accent="glass"] .hover\:bg-\[\#9333EA\]:hover { background-color: var(--mx-primary); }
+  html[data-accent="glass"] .hover\:bg-\[\#A855F7\]:hover { background-color: var(--mx-hover); }
+}
 
 html[data-accent="glass"] .text-\[\#090611\] { color: #070812; }
 html[data-accent="glass"] .text-\[\#0A0713\] { color: #0A0C16; }
@@ -661,14 +692,16 @@ html[data-accent="glass"] .border-\[\#C084FC\]\/45 { border-color: rgba(var(--mx
 html[data-accent="glass"] .border-\[\#C084FC\]\/50 { border-color: rgba(var(--mx-glass-ar), var(--mx-glass-ag), var(--mx-glass-ab), 0.52); }
 html[data-accent="glass"] .border-\[\#C084FC\]\/60 { border-color: rgba(var(--mx-glass-ar), var(--mx-glass-ag), var(--mx-glass-ab), 0.6); }
 html[data-accent="glass"] .border-\[\#C084FC\]\/70 { border-color: rgba(var(--mx-glass-ar), var(--mx-glass-ag), var(--mx-glass-ab), 0.7); }
-html[data-accent="glass"] .hover\:border-\[\#3D2B6E\]:hover { border-color: rgba(var(--mx-glass-ar), var(--mx-glass-ag), var(--mx-glass-ab), 0.44); }
-html[data-accent="glass"] .hover\:border-\[\#7E22CE\]:hover,
-html[data-accent="glass"] .group:hover .group-hover\:border-\[\#7E22CE\] { border-color: var(--mx-deep); }
-html[data-accent="glass"] .hover\:border-\[\#9333EA\]:hover,
-html[data-accent="glass"] .group:hover .group-hover\:border-\[\#9333EA\] { border-color: var(--mx-primary); }
-html[data-accent="glass"] .group:hover .group-hover\:border-\[\#C084FC\] { border-color: var(--mx-bright); }
-html[data-accent="glass"] .hover\:border-\[\#A855F7\]:hover { border-color: var(--mx-hover); }
-html[data-accent="glass"] .hover\:border-\[\#A855F7\]\/65:hover { border-color: rgba(var(--mx-glass-ar), var(--mx-glass-ag), var(--mx-glass-ab), 0.65); }
+@media (hover: hover) and (pointer: fine) {
+  html[data-accent="glass"] .hover\:border-\[\#3D2B6E\]:hover { border-color: rgba(var(--mx-glass-ar), var(--mx-glass-ag), var(--mx-glass-ab), 0.44); }
+  html[data-accent="glass"] .hover\:border-\[\#7E22CE\]:hover,
+  html[data-accent="glass"] .group:hover .group-hover\:border-\[\#7E22CE\] { border-color: var(--mx-deep); }
+  html[data-accent="glass"] .hover\:border-\[\#9333EA\]:hover,
+  html[data-accent="glass"] .group:hover .group-hover\:border-\[\#9333EA\] { border-color: var(--mx-primary); }
+  html[data-accent="glass"] .group:hover .group-hover\:border-\[\#C084FC\] { border-color: var(--mx-bright); }
+  html[data-accent="glass"] .hover\:border-\[\#A855F7\]:hover { border-color: var(--mx-hover); }
+  html[data-accent="glass"] .hover\:border-\[\#A855F7\]\/65:hover { border-color: rgba(var(--mx-glass-ar), var(--mx-glass-ag), var(--mx-glass-ab), 0.65); }
+}
 html[data-accent="glass"] .focus\:border-\[\#A855F7\]:focus { border-color: var(--mx-hover); }
 html[data-accent="glass"] .focus\:border-\[\#C084FC\]\/70:focus { border-color: rgba(var(--mx-glass-ar), var(--mx-glass-ag), var(--mx-glass-ab), 0.7); }
 
@@ -685,8 +718,10 @@ html[data-accent="glass"] :is(.from-\[\#20123D\], .from-\[\#20133D\], .from-\[\#
 html[data-accent="glass"] .from-\[\#2D175A\] {
   --tw-gradient-from: rgba(var(--mx-glass-r1), var(--mx-glass-g1), var(--mx-glass-b1), 0.38);
 }
-html[data-accent="glass"] .hover\:from-\[\#3B1E75\]:hover {
-  --tw-gradient-from: rgba(var(--mx-glass-r1), var(--mx-glass-g1), var(--mx-glass-b1), 0.56);
+@media (hover: hover) and (pointer: fine) {
+  html[data-accent="glass"] .hover\:from-\[\#3B1E75\]:hover {
+    --tw-gradient-from: rgba(var(--mx-glass-r1), var(--mx-glass-g1), var(--mx-glass-b1), 0.56);
+  }
 }
 html[data-accent="glass"] .from-\[\#231244\]\/85 {
   --tw-gradient-from: rgba(var(--mx-glass-r1), var(--mx-glass-g1), var(--mx-glass-b1), 0.28);
@@ -806,6 +841,24 @@ body.melodix-native {
   .no-scrollbar {
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
+  }
+
+  div,
+  li,
+  article,
+  section {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Prevent stuck tap/hover highlights on touchscreens */
+@media (hover: none) and (pointer: coarse) {
+  .mx-song-row:hover {
+    background-color: inherit;
+    border-color: inherit;
+  }
+  .group:hover .group-hover\:opacity-100:not(.opacity-100) {
+    opacity: 0;
   }
 }
 
@@ -1093,6 +1146,47 @@ input[type="range"].spotify-slider::-moz-range-thumb {
 
 .wrapped-sticker-pulse {
   animation: wrappedStickerPulse 3.4s ease-in-out infinite;
+}
+
+@keyframes wrappedSparkleTwinkle {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.84) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12) rotate(12deg);
+  }
+}
+
+@keyframes wrappedFloatSoft {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-3deg);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0) rotate(3deg);
+  }
+}
+
+@keyframes wrappedWaveDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scaleX(1);
+  }
+  50% {
+    transform: translate3d(-1.5%, -6px, 0) scaleX(1.03);
+  }
+}
+
+.wrapped-sparkle {
+  animation: wrappedSparkleTwinkle 3.8s ease-in-out infinite;
+}
+
+.wrapped-float {
+  animation: wrappedFloatSoft 5.2s ease-in-out infinite;
+}
+
+.wrapped-wave-drift {
+  animation: wrappedWaveDrift 14s ease-in-out infinite;
 }
 
 @keyframes splashContainerFade {

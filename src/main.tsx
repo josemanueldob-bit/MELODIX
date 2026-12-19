@@ -9,7 +9,10 @@ if (isCapacitorNative()) {
   if (typeof document !== 'undefined') {
     document.body.classList.add('melodix-native');
   }
-  void import('./services/standaloneApi.ts').then((m) => m.installStandaloneApiInterceptor());
+  const win = window as unknown as { __melodixApiReady?: Promise<void> };
+  win.__melodixApiReady = import('./services/standaloneApi.ts').then((m) => {
+    m.installStandaloneApiInterceptor();
+  });
 } else if (isElectronDesktop() && typeof document !== 'undefined') {
   document.body.classList.add('melodix-desktop');
 }

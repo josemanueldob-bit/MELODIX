@@ -39,15 +39,15 @@ interface ApkReleaseStatus {
 
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
-  downloadUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix.apk',
+  downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
   version: 'v1.6.0',
   sizeBytes: null,
-  releasesPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases',
-  actionsPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/actions',
+  releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
+  actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
   desktopAvailable: false,
-  desktopWindowsUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix-Windows-Setup.exe',
-  desktopPortableUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix-Windows-Portable.exe',
-  desktopLinuxUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix-Linux.AppImage',
+  desktopWindowsUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix-Windows-Setup.exe',
+  desktopPortableUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix-Windows-Portable.exe',
+  desktopLinuxUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix-Linux.AppImage',
 };
 
 const METRICS = [

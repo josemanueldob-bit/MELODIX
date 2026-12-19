@@ -484,8 +484,7 @@ export function LyricsView({
               alt=""
               referrerPolicy="no-referrer"
               onError={() => setFullscreenArtError(true)}
-              decoding="async"
-              className={`absolute -inset-12 h-[calc(100%+6rem)] w-[calc(100%+6rem)] object-cover blur-[20px] saturate-150 scale-110 transform-gpu will-change-transform transition-opacity duration-700 ${
+              className={`absolute -inset-12 h-[calc(100%+6rem)] w-[calc(100%+6rem)] object-cover blur-[28px] saturate-150 scale-110 transform-gpu will-change-transform transition-opacity duration-700 ${
                 isGlassTheme ? 'opacity-60' : 'opacity-35'
               }`}
             />
@@ -568,7 +567,6 @@ export function LyricsView({
                 src={artSrc}
                 alt={`Portada de ${track.album || track.title}`}
                 referrerPolicy="no-referrer"
-                decoding="async"
                 fetchPriority="high"
                 onError={(e) => {
                   if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {

@@ -21,12 +21,19 @@ import {
   ChevronRight,
   Compass,
   Copy,
+  Crown,
+  Disc3,
   Download,
+  Headphones,
+  Heart,
   LayoutGrid,
   ListMusic,
   Maximize2,
+  Music2,
   Play,
   Sparkles,
+  Star,
+  User,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -962,122 +969,281 @@ export function WrappedView({
 
     switch (idx) {
       case 0: {
-        const fanCovers = Array.from(
-          new Set(summary.topTracks.map((t) => t.coverUrl).filter((u): u is string => Boolean(u))),
-        ).slice(0, 3);
+        const topArtistCover = summary.topArtists[0]?.coverUrl ?? null;
+        const uniqueCovers = Array.from(
+          new Set(
+            [
+              topArtistCover,
+              ...summary.topTracks.map((t) => t.coverUrl),
+            ].filter((u): u is string => Boolean(u)),
+          ),
+        );
+        const featuredCover = uniqueCovers[0] || FALLBACK_ART;
+        const backLeftCover = uniqueCovers[1] || featuredCover;
+        const backRightCover = uniqueCovers[2] || uniqueCovers[1] || featuredCover;
 
         return (
-          <div className="flex flex-col justify-center h-full">
-            <div className="grid grid-cols-1 lg:grid-cols-[1.25fr_0.95fr] gap-5 sm:gap-8 lg:gap-14 items-center my-auto">
-              <div className="flex flex-col gap-2.5 sm:gap-4 text-center lg:text-left items-center lg:items-start">
-                <p
-                  className={`${staggerClass} text-[11px] sm:text-xs font-extrabold tracking-[0.2em] uppercase text-[#E9D5FF]/90`}
+          <div className="flex flex-col justify-center h-full gap-5 sm:gap-7">
+            <div className="grid grid-cols-1 lg:grid-cols-[1.28fr_0.92fr] gap-6 sm:gap-10 lg:gap-12 items-center my-auto">
+              {/* Left Hero Stack */}
+              <div className="flex flex-col gap-3 sm:gap-4.5 text-center lg:text-left items-center lg:items-start">
+                <div
+                  className={`${staggerClass} inline-flex items-center gap-2 rounded-full border border-[#FFD98A]/35 bg-white/[0.06] px-3.5 py-1.5 backdrop-blur-md shadow-[0_6px_24px_rgba(0,0,0,0.28)]`}
                   style={animStyle(0, reducedMotion)}
                 >
-                  MELODIX WRAPPED · {summary.year}
-                </p>
+                  <Sparkles className="h-3.5 w-3.5 text-[#FFD98A] shrink-0" aria-hidden="true" />
+                  <span className="text-[10.5px] sm:text-xs font-extrabold tracking-[0.2em] uppercase text-white/90 whitespace-nowrap">
+                    MELODIX WRAPPED · {summary.year}
+                  </span>
+                </div>
 
+                {/* Year with diagonal glowing orbit ring & sparkles */}
                 <div
-                  className={`${staggerClass} font-display font-black tracking-[-0.05em] leading-[0.86] text-transparent bg-clip-text bg-gradient-to-br from-white via-[#FFD98A] to-[#FF7A59] select-none tabular-nums drop-shadow-[0_12px_40px_rgba(255,122,89,0.35)]`}
-                  style={{
-                    fontSize: isStory
-                      ? 'clamp(3.6rem, 14dvh, 12rem)'
-                      : 'clamp(4rem, 12vw, 8.5rem)',
-                    ...animStyle(1, reducedMotion),
-                  }}
+                  className={`${staggerClass} relative inline-flex items-center justify-center px-4 sm:px-6 py-2 sm:py-3`}
+                  style={animStyle(1, reducedMotion)}
                 >
-                  {summary.year}
+                  <svg
+                    viewBox="0 0 420 175"
+                    className="pointer-events-none absolute inset-[-18%_-14%] h-[136%] w-[128%] overflow-visible"
+                    aria-hidden="true"
+                  >
+                    <defs>
+                      <linearGradient id="mxIntroOrbitGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+                        <stop offset="0%" stopColor="#FF7A59" stopOpacity="0.15" />
+                        <stop offset="28%" stopColor="#FF7A59" stopOpacity="0.92" />
+                        <stop offset="68%" stopColor="#FFD98A" stopOpacity="0.95" />
+                        <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.55" />
+                      </linearGradient>
+                      <filter id="mxIntroOrbitGlow" x="-20%" y="-20%" width="140%" height="140%">
+                        <feGaussianBlur stdDeviation="3.5" result="blur" />
+                        <feMerge>
+                          <feMergeNode in="blur" />
+                          <feMergeNode in="SourceGraphic" />
+                        </feMerge>
+                      </filter>
+                    </defs>
+                    <ellipse
+                      cx="210"
+                      cy="90"
+                      rx="186"
+                      ry="52"
+                      fill="none"
+                      stroke="url(#mxIntroOrbitGrad)"
+                      strokeWidth="2.4"
+                      transform="rotate(-14 210 90)"
+                      filter="url(#mxIntroOrbitGlow)"
+                      strokeLinecap="round"
+                    />
+                    <path
+                      d="M366 36 L370 46 L380 50 L370 54 L366 64 L362 54 L352 50 L362 46 Z"
+                      fill="#FFF6E0"
+                      className={reducedMotion ? '' : 'wrapped-sparkle'}
+                      style={{ transformOrigin: '366px 50px' }}
+                    />
+                    <path
+                      d="M46 112 L49 120 L57 123 L49 126 L46 134 L43 126 L35 123 L43 120 Z"
+                      fill="#FFD98A"
+                      className={reducedMotion ? '' : 'wrapped-sparkle'}
+                      style={{ transformOrigin: '46px 123px', animationDelay: '1.1s' }}
+                    />
+                  </svg>
+
+                  <div
+                    className="relative z-10 font-display font-black tracking-[-0.055em] leading-[0.86] text-transparent bg-clip-text bg-gradient-to-br from-white via-[#FFD98A] to-[#FF7A59] select-none tabular-nums drop-shadow-[0_14px_42px_rgba(255,122,89,0.34)]"
+                    style={{
+                      fontSize: isStory
+                        ? 'clamp(3.9rem, 15dvh, 10.6rem)'
+                        : 'clamp(4rem, 12vw, 8.2rem)',
+                    }}
+                  >
+                    {summary.year}
+                  </div>
                 </div>
 
                 <h3
                   className={`${staggerClass} font-display font-black tracking-[-0.03em] leading-[0.98] text-white text-balance`}
                   style={{
-                    fontSize: isStory ? 'clamp(1.75rem, 4.8dvh, 4rem)' : 'clamp(2rem, 4vw, 3.2rem)',
+                    fontSize: isStory ? 'clamp(1.8rem, 4.9dvh, 3.65rem)' : 'clamp(2rem, 4vw, 3.1rem)',
                     ...animStyle(2, reducedMotion),
                   }}
                 >
-                  Tu año en música
+                  Tu año en{' '}
+                  <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#FFD98A] via-[#FFAE7A] to-[#FF7A59]">
+                    música
+                  </span>
                 </h3>
 
-                <p
-                  className={`${staggerClass} text-xs sm:text-base text-white/75 font-medium max-w-sm sm:max-w-none`}
+                {/* Sleek single horizontal summary bar */}
+                <div
+                  className={`${staggerClass} w-full max-w-[600px] rounded-2xl border border-white/14 bg-black/32 backdrop-blur-md px-3.5 py-2.5 sm:px-5 sm:py-3 shadow-[0_12px_36px_rgba(0,0,0,0.35)] flex flex-wrap items-center justify-center lg:justify-start gap-x-3.5 gap-y-2 text-xs sm:text-[13.5px] text-white/80 font-medium`}
                   style={animStyle(3, reducedMotion)}
                 >
-                  {userName ? `— ${userName} · ` : ''}
-                  <span className="text-[#FFD98A] font-semibold">{summary.uniqueArtists}</span>{' '}
-                  artistas ·{' '}
-                  <span className="text-[#FFD98A] font-semibold">{summary.uniqueAlbums}</span>{' '}
-                  álbumes ·{' '}
-                  <span className="font-mono tabular-nums text-white/90">
-                    {summary.totalPlays}
-                  </span>{' '}
-                  reproducciones
-                </p>
+                  {userName && (
+                    <span className="inline-flex items-center gap-1.5 text-white/95 font-semibold whitespace-nowrap">
+                      <User className="h-3.5 w-3.5 text-[#FFD98A]" aria-hidden="true" />
+                      <span>{userName}</span>
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <Music2 className="h-3.5 w-3.5 text-[#FF9E80]" aria-hidden="true" />
+                    <span className="font-mono tabular-nums font-bold text-white">
+                      {summary.uniqueArtists}
+                    </span>{' '}
+                    artistas
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <Disc3 className="h-3.5 w-3.5 text-[#FFD98A]" aria-hidden="true" />
+                    <span className="font-mono tabular-nums font-bold text-white">
+                      {summary.uniqueAlbums}
+                    </span>{' '}
+                    álbumes
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <Headphones className="h-3.5 w-3.5 text-[#FF9E80]" aria-hidden="true" />
+                    <span className="font-mono tabular-nums font-bold text-white">
+                      {summary.totalPlays}
+                    </span>{' '}
+                    reproducciones
+                  </span>
+                </div>
+
+                {/* Tagline capsule */}
+                <div
+                  className={`${staggerClass} pt-1 sm:pt-2`}
+                  style={animStyle(4, reducedMotion)}
+                >
+                  <div className="inline-flex items-center gap-2 rounded-full border border-[#FFD98A]/30 bg-white/[0.05] px-4 py-2 backdrop-blur-md shadow-[0_8px_28px_rgba(0,0,0,0.28)]">
+                    <Sparkles className="h-3.5 w-3.5 text-[#FFD98A]" aria-hidden="true" />
+                    <span className="text-xs sm:text-sm font-medium text-white/90 whitespace-nowrap">
+                      Un año lleno de buena música
+                    </span>
+                    <Heart className="h-3.5 w-3.5 text-[#FF7A59] fill-current" aria-hidden="true" />
+                  </div>
+                </div>
               </div>
 
+              {/* Right Stacked Glowing Cards + Vinyl Pedestal */}
               <div
                 className={`${staggerClass} flex items-center justify-center`}
                 style={animStyle(3, reducedMotion)}
               >
                 <div
-                  className={`relative flex items-center justify-center ${
+                  className={`relative flex flex-col items-center justify-end ${
                     isStory
-                      ? 'w-[min(70vw,33dvh)] h-[min(70vw,33dvh)] sm:w-72 sm:h-72 lg:w-[360px] lg:h-[360px]'
-                      : 'w-64 h-64 sm:w-80 sm:h-80 lg:w-[380px] lg:h-[380px]'
+                      ? 'w-[min(78vw,38dvh)] h-[min(76vw,39dvh)] sm:w-[340px] sm:h-[340px] lg:w-[400px] lg:h-[395px]'
+                      : 'w-[280px] h-[280px] sm:w-[340px] sm:h-[340px] lg:w-[390px] lg:h-[380px]'
                   }`}
                 >
+                  {/* Warm Ambient Glow Halo */}
                   <div
-                    className={`absolute inset-0 rounded-full ${
+                    className={`pointer-events-none absolute inset-4 rounded-full ${
                       reducedMotion ? '' : 'wrapped-blob-spin'
                     }`}
                     style={{
                       background:
-                        'radial-gradient(circle at 40% 40%, rgba(255, 217, 138, 0.72) 0 12%, transparent 32%), radial-gradient(circle at 38% 42%, rgba(255, 122, 89, 0.70) 0 28%, transparent 52%), radial-gradient(circle at 62% 58%, rgba(200, 120, 255, 0.58) 0 36%, transparent 66%)',
-                      filter: 'blur(12px)',
+                        'radial-gradient(circle at 46% 42%, rgba(255, 217, 138, 0.42) 0 18%, transparent 48%), radial-gradient(circle at 58% 60%, rgba(255, 122, 89, 0.48) 0 28%, transparent 64%)',
+                      filter: 'blur(20px)',
                     }}
                     aria-hidden="true"
                   />
 
-                  {fanCovers.length > 0 ? (
-                    <div className="relative z-10 flex items-center justify-center">
-                      {fanCovers.map((url, cIdx) => {
-                        const offsetClass =
-                          fanCovers.length === 1
-                            ? 'scale-105'
-                            : cIdx === 0
-                              ? '-translate-x-9 -rotate-8 scale-90 opacity-90'
-                              : cIdx === 1
-                                ? 'z-20 scale-105 shadow-[0_28px_70px_rgba(0,0,0,0.75)]'
-                                : 'translate-x-9 rotate-8 scale-90 opacity-90';
-                        return (
-                          <img
-                            key={cIdx}
-                            src={url}
-                            alt=""
-                            referrerPolicy="no-referrer"
-                            onError={(e) => {
-                              if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
-                                e.currentTarget.src = FALLBACK_ART;
-                              }
-                            }}
-                            className={`${
-                              isStory
-                                ? 'h-[min(42vw,23dvh)] w-[min(42vw,23dvh)] sm:h-40 sm:w-40 lg:h-48 lg:w-48'
-                                : 'h-36 w-36 sm:h-44 sm:w-44 lg:h-48 lg:w-48'
-                            } rounded-2xl object-cover border border-white/25 shadow-2xl transition-transform ${offsetClass} ${
-                              cIdx !== 1 && fanCovers.length > 1 ? 'absolute' : 'relative'
-                            }`}
-                          />
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <img
-                      src={FALLBACK_ART}
-                      alt="MeloDix"
-                      className="relative z-10 h-36 w-36 sm:h-44 sm:w-44 rounded-3xl object-cover border border-white/25 shadow-2xl"
+                  {/* Diagonal orbit arc behind pedestal stack */}
+                  <svg
+                    viewBox="0 0 400 220"
+                    className="pointer-events-none absolute inset-x-[-8%] bottom-[16%] h-[58%] w-[116%] z-0 overflow-visible"
+                    aria-hidden="true"
+                  >
+                    <ellipse
+                      cx="200"
+                      cy="120"
+                      rx="182"
+                      ry="54"
+                      fill="none"
+                      stroke="rgba(255, 217, 138, 0.52)"
+                      strokeWidth="1.8"
+                      transform="rotate(-12 200 120)"
                     />
-                  )}
+                  </svg>
+
+                  {/* Fanned Stack of 3 Cards */}
+                  <div className="relative z-10 flex items-center justify-center mb-[14%]">
+                    {/* Back-left angled card */}
+                    <div
+                      className={`absolute -translate-x-[24%] translate-y-[4%] -rotate-[12deg] rounded-2xl overflow-hidden border border-[#FFD98A]/35 bg-white/5 shadow-[0_20px_50px_rgba(0,0,0,0.65)] opacity-60 ${
+                        isStory
+                          ? 'w-[min(42vw,22dvh)] h-[min(42vw,22dvh)] sm:w-48 sm:h-48 lg:w-[228px] lg:h-[228px]'
+                          : 'w-40 h-40 sm:w-48 sm:h-48 lg:w-[220px] lg:h-[220px]'
+                      }`}
+                    >
+                      <img
+                        src={backLeftCover}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover opacity-70"
+                      />
+                    </div>
+
+                    {/* Back-right angled card */}
+                    <div
+                      className={`absolute translate-x-[24%] translate-y-[4%] rotate-[12deg] rounded-2xl overflow-hidden border border-[#FF7A59]/35 bg-white/5 shadow-[0_20px_50px_rgba(0,0,0,0.65)] opacity-60 ${
+                        isStory
+                          ? 'w-[min(42vw,22dvh)] h-[min(42vw,22dvh)] sm:w-48 sm:h-48 lg:w-[228px] lg:h-[228px]'
+                          : 'w-40 h-40 sm:w-48 sm:h-48 lg:w-[220px] lg:h-[220px]'
+                      }`}
+                    >
+                      <img
+                        src={backRightCover}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover opacity-70"
+                      />
+                    </div>
+
+                    {/* Foreground Hero Card */}
+                    <div
+                      className={`relative z-20 rounded-3xl overflow-hidden border border-[#FFD98A]/65 bg-[#120C14] shadow-[0_28px_72px_rgba(0,0,0,0.82),0_0_40px_rgba(255,122,89,0.28)] ${
+                        isStory
+                          ? 'w-[min(50vw,26.5dvh)] h-[min(50vw,26.5dvh)] sm:w-56 sm:h-56 lg:w-[264px] lg:h-[264px]'
+                          : 'w-44 h-44 sm:w-56 sm:h-56 lg:w-[252px] lg:h-[252px]'
+                      }`}
+                    >
+                      <img
+                        src={featuredCover}
+                        alt={summary.topArtists[0]?.name || 'Portada destacada'}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
+                            e.currentTarget.src = FALLBACK_ART;
+                          }
+                        }}
+                        className="h-full w-full object-cover"
+                      />
+                      <span
+                        className="absolute top-3 right-3 h-8 w-8 sm:h-9 sm:w-9 rounded-full bg-gradient-to-br from-[#FFF3D1] to-[#FFD98A] text-[#2A1412] flex items-center justify-center shadow-[0_6px_18px_rgba(0,0,0,0.45)]"
+                        aria-hidden="true"
+                      >
+                        <Star className="h-4 w-4 sm:h-[18px] sm:w-[18px] fill-current" />
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Glowing Vinyl Pedestal / Plinth */}
+                  <div
+                    className="pointer-events-none absolute bottom-[4%] w-[92%] h-[22%] z-0 flex items-center justify-center"
+                    aria-hidden="true"
+                  >
+                    <div
+                      className="w-full h-full rounded-[50%] border border-[#FFD98A]/45"
+                      style={{
+                        background:
+                          'radial-gradient(ellipse at center, rgba(255,122,89,0.48) 0%, rgba(255,217,138,0.22) 34%, rgba(20,12,24,0.92) 72%, rgba(8,5,12,0.98) 100%)',
+                        boxShadow:
+                          '0 22px 46px rgba(0,0,0,0.82), 0 0 32px rgba(255,122,89,0.25), inset 0 1px 0 rgba(255,255,255,0.28)',
+                      }}
+                    />
+                    <div className="absolute inset-[14%] rounded-[50%] border border-white/15" />
+                    <div className="absolute inset-[28%] rounded-[50%] border border-[#FFD98A]/35" />
+                  </div>
                 </div>
               </div>
             </div>
@@ -1094,133 +1260,289 @@ export function WrappedView({
           ) ?? summary.topTracks[0];
 
         return (
-          <div className="grid grid-cols-1 lg:grid-cols-[0.95fr_1.15fr] gap-5 sm:gap-8 lg:gap-14 items-center h-full">
-            <div
-              className={`${staggerClass} flex items-center justify-center`}
-              style={animStyle(1, reducedMotion)}
-            >
+          <div className="flex flex-col justify-center gap-6 sm:gap-8 h-full">
+            <div className="grid grid-cols-1 lg:grid-cols-[0.94fr_1.16fr] gap-6 sm:gap-10 lg:gap-14 items-center">
+              {/* Left Orbital Vinyl Disc with Floating Crown & Music Notes */}
               <div
-                className={`relative rounded-full flex items-center justify-center shadow-[0_36px_90px_rgba(0,0,0,0.8)] ${
-                  isStory
-                    ? 'w-[min(56vw,29dvh)] h-[min(56vw,29dvh)] sm:w-68 sm:h-68 lg:w-[370px] lg:h-[370px]'
-                    : 'w-56 h-56 sm:w-72 sm:h-72 lg:w-[390px] lg:h-[390px]'
-                } ${reducedMotion ? '' : 'animate-[spin_18s_linear_infinite]'}`}
-                style={{
-                  background:
-                    'radial-gradient(circle at center, #140A24 0 34%, #1A0A2E 35% 43%, #2C1B4E 44% 45%, #160A28 46% 56%, #2C1B4E 57% 58%, #160A28 59% 70%, #2C1B4E 71% 72%, #140A24 73% 84%, #2C1B4E 85% 86%, #11081F 87% 100%)',
-                  boxShadow:
-                    '0 40px 80px rgba(0,0,0,0.8), inset 0 0 90px rgba(200, 120, 255, 0.38)',
-                }}
+                className={`${staggerClass} flex items-center justify-center`}
+                style={animStyle(1, reducedMotion)}
               >
-                <div className="relative h-[42%] w-[42%] rounded-full overflow-hidden border-4 border-[#FF7A59]/80 shadow-2xl">
-                  <img
-                    src={topArtist?.coverUrl || FALLBACK_ART}
-                    alt={topArtist?.name || 'Artista #1'}
-                    referrerPolicy="no-referrer"
-                    onError={(e) => {
-                      if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
-                        e.currentTarget.src = FALLBACK_ART;
-                      }
+                <div
+                  className={`relative flex items-center justify-center ${
+                    isStory
+                      ? 'w-[min(68vw,35dvh)] h-[min(68vw,35dvh)] sm:w-[320px] sm:h-[320px] lg:w-[400px] lg:h-[400px]'
+                      : 'w-64 h-64 sm:w-80 sm:h-80 lg:w-[390px] lg:h-[390px]'
+                  }`}
+                >
+                  {/* Warm Ambient Glow behind vinyl */}
+                  <div
+                    className="pointer-events-none absolute inset-[6%] rounded-full"
+                    style={{
+                      background:
+                        'radial-gradient(circle, rgba(255, 217, 138, 0.28) 0%, rgba(255, 122, 89, 0.22) 45%, transparent 72%)',
+                      filter: 'blur(22px)',
                     }}
-                    className="h-full w-full object-cover"
+                    aria-hidden="true"
                   />
-                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                    <span className="h-3.5 w-3.5 sm:h-4 sm:w-4 rounded-full bg-[#090512] border border-white/40" />
+
+                  {/* Diagonal Glowing Orbital Ring */}
+                  <svg
+                    viewBox="0 0 420 420"
+                    className="pointer-events-none absolute inset-[-12%] h-[124%] w-[124%] z-20 overflow-visible"
+                    aria-hidden="true"
+                  >
+                    <defs>
+                      <linearGradient id="mxArtistOrbitGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+                        <stop offset="0%" stopColor="#FF7A59" stopOpacity="0.18" />
+                        <stop offset="30%" stopColor="#FF7A59" stopOpacity="0.92" />
+                        <stop offset="72%" stopColor="#FFD98A" stopOpacity="0.95" />
+                        <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.4" />
+                      </linearGradient>
+                    </defs>
+                    <ellipse
+                      cx="210"
+                      cy="210"
+                      rx="192"
+                      ry="68"
+                      fill="none"
+                      stroke="url(#mxArtistOrbitGrad)"
+                      strokeWidth="2.4"
+                      transform="rotate(-18 210 210)"
+                    />
+                    <path
+                      d="M58 258 L62 270 L74 274 L62 278 L58 290 L54 278 L42 274 L54 270 Z"
+                      fill="#FFF3D1"
+                      className={reducedMotion ? '' : 'wrapped-sparkle'}
+                      style={{ transformOrigin: '58px 274px' }}
+                    />
+                    <path
+                      d="M364 128 L367 136 L375 139 L367 142 L364 150 L361 142 L353 139 L361 136 Z"
+                      fill="#FFD98A"
+                      className={reducedMotion ? '' : 'wrapped-sparkle'}
+                      style={{ transformOrigin: '364px 139px', animationDelay: '0.9s' }}
+                    />
+                  </svg>
+
+                  {/* Floating Glowing Crown above vinyl */}
+                  <div
+                    className={`pointer-events-none absolute -top-[4%] left-[22%] z-30 -rotate-[12deg] text-[#FFD98A] drop-shadow-[0_0_16px_rgba(255,217,138,0.8)] ${
+                      reducedMotion ? '' : 'wrapped-float'
+                    }`}
+                    aria-hidden="true"
+                  >
+                    <Crown className="h-9 w-9 sm:h-12 sm:w-12 stroke-[1.8]" />
+                  </div>
+
+                  {/* Floating Music Notes */}
+                  <div
+                    className={`pointer-events-none absolute top-[6%] right-[4%] z-30 rotate-[12deg] text-[#FF9E80] drop-shadow-[0_0_14px_rgba(255,122,89,0.75)] ${
+                      reducedMotion ? '' : 'wrapped-float'
+                    }`}
+                    style={reducedMotion ? undefined : { animationDelay: '1.1s' }}
+                    aria-hidden="true"
+                  >
+                    <Music2 className="h-7 w-7 sm:h-9 sm:w-9" />
+                  </div>
+                  <div
+                    className={`pointer-events-none absolute bottom-[4%] left-[6%] z-30 -rotate-[10deg] text-[#FFD98A]/90 drop-shadow-[0_0_12px_rgba(255,217,138,0.6)] ${
+                      reducedMotion ? '' : 'wrapped-float'
+                    }`}
+                    style={reducedMotion ? undefined : { animationDelay: '1.8s' }}
+                    aria-hidden="true"
+                  >
+                    <Music2 className="h-6 w-6 sm:h-7 sm:w-7" />
+                  </div>
+
+                  {/* Spinning Vinyl Record */}
+                  <div
+                    className={`relative z-10 h-[84%] w-[84%] rounded-full flex items-center justify-center shadow-[0_36px_90px_rgba(0,0,0,0.85)] ${
+                      reducedMotion ? '' : 'animate-[spin_18s_linear_infinite]'
+                    }`}
+                    style={{
+                      background:
+                        'conic-gradient(from 0deg, rgba(255,255,255,0.08) 0deg, rgba(12,8,14,0.95) 38deg, rgba(255,217,138,0.12) 95deg, rgba(10,6,12,0.98) 145deg, rgba(255,122,89,0.16) 215deg, rgba(12,8,14,0.96) 280deg, rgba(255,255,255,0.08) 360deg), repeating-radial-gradient(circle at center, #140E16 0 4px, #241922 4px 5.5px)',
+                      boxShadow:
+                        '0 38px 82px rgba(0,0,0,0.82), inset 0 0 65px rgba(255, 165, 102, 0.24), 0 0 0 1px rgba(255,217,138,0.28)',
+                    }}
+                  >
+                    <div className="relative h-[44%] w-[44%] rounded-full overflow-hidden border-[3px] border-[#FFD98A]/80 shadow-2xl">
+                      <img
+                        src={topArtist?.coverUrl || FALLBACK_ART}
+                        alt={topArtist?.name || 'Artista #1'}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
+                            e.currentTarget.src = FALLBACK_ART;
+                          }
+                        }}
+                        className="h-full w-full object-cover"
+                      />
+                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                        <span className="h-3.5 w-3.5 sm:h-4 sm:w-4 rounded-full bg-[#09050B] border border-white/45" />
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
 
-            <div className="flex flex-col gap-3 sm:gap-5 items-center lg:items-start text-center lg:text-left min-w-0">
-              <p
-                className={`${staggerClass} text-[11px] sm:text-xs font-extrabold tracking-[0.2em] uppercase text-[#E9D5FF]/85`}
-                style={animStyle(0, reducedMotion)}
-              >
-                TU ARTISTA DEL AÑO
-              </p>
+              {/* Right Details Column */}
+              <div className="flex flex-col gap-3 sm:gap-4.5 items-center lg:items-start text-center lg:text-left min-w-0">
+                <div
+                  className={`${staggerClass} flex flex-col items-center lg:items-start gap-1.5`}
+                  style={animStyle(0, reducedMotion)}
+                >
+                  <p className="text-[11px] sm:text-xs font-extrabold tracking-[0.22em] uppercase text-white/88">
+                    TU ARTISTA DEL AÑO
+                  </p>
+                  <span className="h-[2.5px] w-20 rounded-full bg-gradient-to-r from-[#FF7A59] via-[#FFD98A] to-transparent" />
+                </div>
 
-              <h3
-                className={`${staggerClass} font-display font-black tracking-[-0.04em] leading-[0.94] text-white text-balance break-words max-w-full`}
-                style={{
-                  fontSize: isStory ? 'clamp(2rem, 6.8dvh, 5.5rem)' : 'clamp(2.2rem, 5vw, 4rem)',
-                  ...animStyle(2, reducedMotion),
-                }}
-              >
-                {topArtist?.name || 'Tu artista favorito'}
-              </h3>
-
-              <p
-                className={`${staggerClass} text-sm sm:text-xl font-semibold text-white/75`}
-                style={animStyle(3, reducedMotion)}
-              >
-                <span className="font-mono tabular-nums font-bold text-[#FFD98A]">
-                  {artistMinutes}
-                </span>{' '}
-                minutos ·{' '}
-                <span className="font-mono tabular-nums font-bold text-[#E9D5FF]">
-                  {summary.loyaltyPct}%
-                </span>{' '}
-                de tus escuchas
-              </p>
-
-              <div
-                className={`${staggerClass} flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-1`}
-                style={animStyle(4, reducedMotion)}
-              >
-                {artistTopTrack && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handlePlayRankedTrack(
-                        artistTopTrack.trackId,
-                        artistTopTrack.title,
-                        artistTopTrack.artist,
-                      )
-                    }
-                    className={`inline-flex items-center gap-3 bg-white/95 hover:bg-white text-[#1A0A2E] px-5 py-3 rounded-full text-sm font-extrabold shadow-[0_16px_40px_rgba(0,0,0,0.45)] transition-transform active:scale-95 ${
-                      reducedMotion ? '' : 'wrapped-sticker-pulse'
-                    }`}
+                {/* Bold Name + Sparkle + Curved Brush Underline */}
+                <div
+                  className={`${staggerClass} relative max-w-full flex flex-col items-center lg:items-start`}
+                  style={animStyle(2, reducedMotion)}
+                >
+                  <div className="inline-flex items-center gap-2 sm:gap-3 max-w-full">
+                    <h3
+                      className="font-display font-black tracking-[-0.04em] leading-[0.95] text-white text-balance break-words max-w-full drop-shadow-[0_10px_30px_rgba(0,0,0,0.45)]"
+                      style={{
+                        fontSize: isStory
+                          ? 'clamp(2.1rem, 6.8dvh, 5.1rem)'
+                          : 'clamp(2.2rem, 5vw, 3.9rem)',
+                      }}
+                    >
+                      {topArtist?.name || 'Tu artista favorito'}
+                    </h3>
+                    <Sparkles
+                      className={`hidden sm:block h-7 w-7 text-[#FFD98A] shrink-0 drop-shadow-[0_0_12px_rgba(255,217,138,0.8)] ${
+                        reducedMotion ? '' : 'wrapped-sparkle'
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <svg
+                    viewBox="0 0 360 18"
+                    className="mt-1 w-[min(92%,340px)] h-3.5 sm:h-4 overflow-visible"
+                    preserveAspectRatio="none"
+                    aria-hidden="true"
                   >
-                    <span className="h-7 w-7 rounded-full bg-[#1A0A2E] text-white grid place-items-center shrink-0">
-                      <Play className="h-3.5 w-3.5 fill-current ml-0.5" aria-hidden="true" />
-                    </span>
-                    <span className="truncate max-w-[240px]">
-                      {artistTopTrack.title} · {topArtist?.name}
-                    </span>
-                  </button>
-                )}
+                    <defs>
+                      <linearGradient id="mxArtistUnderlineGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                        <stop offset="0%" stopColor="#FF7A59" />
+                        <stop offset="55%" stopColor="#FFD98A" />
+                        <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.25" />
+                      </linearGradient>
+                    </defs>
+                    <path
+                      d="M4 13 Q 160 2, 356 8"
+                      fill="none"
+                      stroke="url(#mxArtistUnderlineGrad)"
+                      strokeWidth="3.2"
+                      strokeLinecap="round"
+                    />
+                    <path
+                      d="M36 16 Q 170 8, 312 12"
+                      fill="none"
+                      stroke="#FF7A59"
+                      strokeOpacity="0.45"
+                      strokeWidth="1.4"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </div>
 
-                {topArtist && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenArtist(topArtist.name)}
-                    className="inline-flex items-center gap-2 px-4 py-3 rounded-full border border-white/20 bg-white/10 hover:bg-white/18 text-xs sm:text-sm font-semibold text-white backdrop-blur-md transition-colors whitespace-nowrap"
+                <p
+                  className={`${staggerClass} text-sm sm:text-xl font-semibold text-white/78`}
+                  style={animStyle(3, reducedMotion)}
+                >
+                  <span className="font-mono tabular-nums font-bold text-[#FFD98A]">
+                    {artistMinutes}
+                  </span>{' '}
+                  minutos ·{' '}
+                  <span className="font-mono tabular-nums font-bold text-[#FF9E80]">
+                    {summary.loyaltyPct}%
+                  </span>{' '}
+                  de tus escuchas
+                </p>
+
+                <div
+                  className={`${staggerClass} flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-1`}
+                  style={animStyle(4, reducedMotion)}
+                >
+                  {artistTopTrack && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handlePlayRankedTrack(
+                          artistTopTrack.trackId,
+                          artistTopTrack.title,
+                          artistTopTrack.artist,
+                        )
+                      }
+                      className={`inline-flex items-center gap-3 bg-white/95 hover:bg-white text-[#1C1110] px-5 py-3 rounded-full text-sm font-extrabold shadow-[0_16px_40px_rgba(0,0,0,0.45)] transition-transform active:scale-95 ${
+                        reducedMotion ? '' : 'wrapped-sticker-pulse'
+                      }`}
+                    >
+                      <span className="h-7 w-7 rounded-full bg-[#1C1110] text-white grid place-items-center shrink-0">
+                        <Play className="h-3.5 w-3.5 fill-current ml-0.5" aria-hidden="true" />
+                      </span>
+                      <span className="truncate max-w-[235px]">
+                        Quiero más · {topArtist?.name || artistTopTrack.title}
+                      </span>
+                    </button>
+                  )}
+
+                  {topArtist && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenArtist(topArtist.name)}
+                      className="inline-flex items-center gap-2 px-5 py-3 rounded-full border border-white/22 bg-white/[0.08] hover:bg-white/[0.15] text-xs sm:text-sm font-semibold text-white backdrop-blur-md transition-colors whitespace-nowrap"
+                    >
+                      <UserCheck className="h-4 w-4 text-[#FFD98A]" aria-hidden="true" />
+                      <span>Ver perfil</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Sleek bordered runner-up bar */}
+                {summary.topArtists.length > 1 && (
+                  <div
+                    className={`${staggerClass} mt-1 w-full max-w-[640px] rounded-2xl border border-white/14 bg-black/32 backdrop-blur-md px-3.5 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-center lg:justify-start gap-x-4 gap-y-2 text-xs sm:text-sm text-white/80 shadow-[0_12px_32px_rgba(0,0,0,0.35)]`}
+                    style={animStyle(5, reducedMotion)}
                   >
-                    <UserCheck className="h-4 w-4 text-[#FFD98A]" aria-hidden="true" />
-                    <span>Ver perfil</span>
-                  </button>
+                    {summary.topArtists.slice(1, 5).map((art, i) => (
+                      <button
+                        key={art.key}
+                        type="button"
+                        onClick={() => onOpenArtist(art.name)}
+                        className={`inline-flex items-center gap-1.5 hover:text-[#FFD98A] transition-colors ${
+                          i > 0 ? 'sm:border-l sm:border-white/12 sm:pl-4' : ''
+                        }`}
+                      >
+                        <span className="font-mono text-[#FFD98A]/85 font-semibold tabular-nums">
+                          #{i + 2}
+                        </span>
+                        <span className="font-semibold truncate max-w-[138px] text-white/90">
+                          {art.name}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 )}
               </div>
-
-              {summary.topArtists.length > 1 && (
-                <div
-                  className={`${staggerClass} w-full pt-3 border-t border-white/12 flex flex-wrap items-center justify-center lg:justify-start gap-x-5 gap-y-2 text-xs sm:text-sm text-white/75`}
-                  style={animStyle(5, reducedMotion)}
-                >
-                  {summary.topArtists.slice(1, 5).map((art, i) => (
-                    <button
-                      key={art.key}
-                      type="button"
-                      onClick={() => onOpenArtist(art.name)}
-                      className="inline-flex items-center gap-1.5 hover:text-[#FFD98A] transition-colors"
-                    >
-                      <span className="font-mono text-white/45 tabular-nums">#{i + 2}</span>
-                      <span className="font-semibold truncate max-w-[140px]">{art.name}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
+
+            {isStory && (
+              <div className="flex justify-center pt-1">
+                <div className="inline-flex items-center gap-2 rounded-full border border-[#FFD98A]/30 bg-white/[0.05] px-4 py-1.5 backdrop-blur-md shadow-[0_8px_28px_rgba(0,0,0,0.28)]">
+                  <Sparkles className="h-3.5 w-3.5 text-[#FFD98A]" aria-hidden="true" />
+                  <span className="text-xs font-medium text-white/90 whitespace-nowrap">
+                    Un año lleno de buena música
+                  </span>
+                  <Heart className="h-3.5 w-3.5 text-[#FF7A59] fill-current" aria-hidden="true" />
+                </div>
+              </div>
+            )}
           </div>
         );
       }
@@ -1834,6 +2156,61 @@ export function WrappedView({
           }}
           aria-hidden="true"
         />
+
+        {/* Flowing Silk Wave Ribbons & Twinkling Sparkles (adapts to each slide's existing color) */}
+        <svg
+          viewBox="0 0 1440 900"
+          preserveAspectRatio="xMidYMid slice"
+          className={`pointer-events-none fixed inset-0 h-full w-full z-[1] opacity-75 ${
+            reducedMotion ? '' : 'wrapped-wave-drift'
+          }`}
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id="mxWrappedSilkA" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor={activeTheme.accentColor} stopOpacity="0" />
+              <stop offset="40%" stopColor={activeTheme.accentColor} stopOpacity="0.28" />
+              <stop offset="78%" stopColor="#FF7A59" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#FF7A59" stopOpacity="0" />
+            </linearGradient>
+            <linearGradient id="mxWrappedSilkB" x1="0%" y1="100%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#FF7A59" stopOpacity="0" />
+              <stop offset="45%" stopColor="#FF7A59" stopOpacity="0.24" />
+              <stop offset="85%" stopColor={activeTheme.accentColor} stopOpacity="0.16" />
+              <stop offset="100%" stopColor={activeTheme.accentColor} stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M-60,760 C240,650 510,870 860,750 C1120,660 1280,760 1500,670 L1500,920 L-60,920 Z"
+            fill="url(#mxWrappedSilkB)"
+          />
+          <path
+            d="M-80,820 C220,700 540,910 910,775 C1155,686 1315,810 1520,715"
+            fill="none"
+            stroke="url(#mxWrappedSilkA)"
+            strokeWidth="2.4"
+          />
+          <path
+            d="M-40,170 C240,70 460,240 760,120 C1040,10 1250,150 1500,65"
+            fill="none"
+            stroke="url(#mxWrappedSilkA)"
+            strokeWidth="1.6"
+            opacity="0.55"
+          />
+          <path
+            d="M840,790 C1040,695 1230,650 1500,560"
+            fill="none"
+            stroke={activeTheme.accentColor}
+            strokeOpacity="0.24"
+            strokeWidth="1.4"
+          />
+          <g fill={activeTheme.accentColor} opacity="0.65">
+            <path d="M188 188 L191 196 L199 199 L191 202 L188 210 L185 202 L177 199 L185 196 Z" />
+            <path d="M1260 175 L1263 182 L1270 185 L1263 188 L1260 195 L1257 188 L1250 185 L1257 182 Z" />
+            <path d="M1110 740 L1113 748 L1121 751 L1113 754 L1110 762 L1107 754 L1099 751 L1107 748 Z" />
+            <path d="M295 720 L297 726 L303 728 L297 730 L295 736 L293 730 L287 728 L293 726 Z" opacity="0.55" />
+          </g>
+        </svg>
 
         {/* Top Desktop Chrome: Brand + Segmented Progress Bar + Keyboard Hint & Actions */}
         <header className="relative z-30 w-full px-3.5 pt-[calc(0.5rem+var(--safe-top))] sm:px-8 sm:pt-[calc(0.75rem+var(--safe-top))] flex flex-col gap-2 sm:gap-3 shrink-0">

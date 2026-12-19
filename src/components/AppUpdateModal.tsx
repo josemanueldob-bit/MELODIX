@@ -61,20 +61,38 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
   // Check GitHub Releases every single time the user enters the app
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/releases/apk-status?fresh=1')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: ReleaseUpdateInfo | null) => {
+    let retryTimer: number | null = null;
+
+    const checkRelease = async (attempt: number) => {
+      try {
+        const win = window as unknown as { __melodixApiReady?: Promise<void> };
+        if (win.__melodixApiReady) {
+          await win.__melodixApiReady;
+        }
+        if (cancelled) return;
+        const res = await fetch('/api/releases/apk-status?fresh=1');
+        if (!res.ok) throw new Error('status_failed');
+        const data = (await res.json()) as ReleaseUpdateInfo | null;
         if (cancelled || !data || typeof data.version !== 'string' || !data.version.trim()) return;
         if (isNewerVersion(data.version, currentVersion)) {
           setReleaseUpdate(data);
         }
-      })
-      .catch(() => {
-        // Silent when offline or unreachable
-      });
+      } catch {
+        if (!cancelled && attempt < 2) {
+          retryTimer = window.setTimeout(() => {
+            void checkRelease(attempt + 1);
+          }, 2500);
+        }
+      }
+    };
+
+    void checkRelease(0);
 
     return () => {
       cancelled = true;
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+      }
     };
   }, [currentVersion]);
 

@@ -1205,8 +1205,8 @@ def render_preview_retro(chassis: bytearray, dpad: bytearray, play_btn: bytearra
 def write_drawable_assets(drawable_nodpi_dir: str) -> None:
     os.makedirs(drawable_nodpi_dir, exist_ok=True)
 
-    # Liquid-glass Wave background + 20 seamless looping floating bubble animation frames (exact same model, much smoother)
-    wave_frame_count = 20
+    # Liquid-glass Wave background + 12 seamless looping floating bubble animation frames (smooth & lightweight)
+    wave_frame_count = 12
     wave_glass = render_wave_glass_bg(560, 210)
     save_png(os.path.join(drawable_nodpi_dir, "mx_widget_wave_glass.png"), 560, 210, wave_glass)
 
@@ -1216,6 +1216,8 @@ def write_drawable_assets(drawable_nodpi_dir: str) -> None:
         if i == 0:
             bubbles_0 = frame
         save_png(os.path.join(drawable_nodpi_dir, f"mx_wave_bubbles_{i}.png"), 560, 210, frame)
+    for stale_i in range(wave_frame_count, 24):
+        remove_if_exists(os.path.join(drawable_nodpi_dir, f"mx_wave_bubbles_{stale_i}.png"))
 
     # Clean up obsolete 4th widget assets (MeloDix Retro removed)
     for stale_png in (
@@ -1942,7 +1944,7 @@ def write_layouts(layout_dir: str) -> None:
                     android:scaleType="fitXY"
                     android:src="@drawable/mx_wave_bubbles_{i}"
                     android:importantForAccessibility="no" />"""
-        for i in range(20)
+        for i in range(12)
     )
     write_file(
         os.path.join(layout_dir, "widget_melodix_wave.xml"),
@@ -1967,7 +1969,7 @@ def write_layouts(layout_dir: str) -> None:
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
-                android:flipInterval="110">{flipper_items}
+                android:flipInterval="220">{flipper_items}
             </ViewFlipper>
 
             <LinearLayout

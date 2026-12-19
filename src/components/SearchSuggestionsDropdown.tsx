@@ -18,7 +18,7 @@ import { isArtistFollowed } from '../utils/followedArtists';
 
 const FALLBACK_ART = '/pwa-512x512.png';
 const SUGGEST_CACHE_TTL_MS = 5 * 60 * 1000;
-const SUGGEST_DEBOUNCE_MS = 75;
+const SUGGEST_DEBOUNCE_MS = 120;
 
 export interface SearchSuggestionItem {
   id: string;
