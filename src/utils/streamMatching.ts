@@ -60,6 +60,7 @@ export function extractPrimaryArtistToken(artist: string): string {
 export function isExactTrackMatch(params: {
   targetTitle: string;
   targetArtist: string;
+  targetDurationSec?: number;
   candidateTitle: string;
   candidateArtist: string;
   candidateDurationSec: number;
@@ -67,6 +68,7 @@ export function isExactTrackMatch(params: {
   const {
     targetTitle,
     targetArtist,
+    targetDurationSec,
     candidateTitle,
     candidateArtist,
     candidateDurationSec,
@@ -76,19 +78,60 @@ export function isExactTrackMatch(params: {
     return false;
   }
 
+  if (
+    targetDurationSec &&
+    Number.isFinite(targetDurationSec) &&
+    targetDurationSec > 60 &&
+    Math.abs(candidateDurationSec - targetDurationSec) > 35
+  ) {
+    return false;
+  }
+
   const normTargetTitle = normalizeMatchText(targetTitle);
   const normCandTitle = normalizeMatchText(candidateTitle);
   if (!normTargetTitle || !normCandTitle) return false;
 
-  const titleMatches =
-    normTargetTitle === normCandTitle ||
-    (normTargetTitle.length >= 4 && normCandTitle.includes(normTargetTitle)) ||
-    (normCandTitle.length >= 4 && normTargetTitle.includes(normCandTitle));
+  const normTargetArtist = normalizeMatchText(targetArtist);
+  const normCandArtist = normalizeMatchText(candidateArtist);
+
+  // Never match a track whose title is merely the target artist name inside a video title
+  // (e.g. "La Pantera - Quiero más (Vídeo Oficial)" must NOT match "La Pantera" by Sierra Norteña)
+  if (
+    normTargetArtist &&
+    normCandTitle === normTargetArtist &&
+    normTargetTitle !== normTargetArtist
+  ) {
+    return false;
+  }
+
+  const videoBoilerplate = new Set([
+    'video', 'oficial', 'official', 'audio', 'lyric', 'lyrics', 'letra',
+    'visualizer', 'music', 'mv', 'hd', 'hq', '4k', 'en', 'vivo', 'live',
+  ]);
+  const stripArtistAndBoilerplate = (raw: string): string[] => {
+    const artistTokens = new Set(normTargetArtist.split(' ').filter(Boolean));
+    return raw
+      .split(' ')
+      .filter((tok) => tok.length > 0 && !videoBoilerplate.has(tok) && !artistTokens.has(tok));
+  };
+
+  let titleMatches = false;
+  if (normTargetTitle === normCandTitle) {
+    titleMatches = true;
+  } else if (normTargetTitle.length >= 4 && normCandTitle.includes(normTargetTitle)) {
+    titleMatches = true;
+  } else if (normCandTitle.length >= 4 && normTargetTitle.includes(normCandTitle)) {
+    const coreTarget = stripArtistAndBoilerplate(normTargetTitle);
+    const coreCand = normCandTitle.split(' ').filter(Boolean);
+    const overlap = coreTarget.filter((tok) => coreCand.includes(tok)).length;
+    titleMatches =
+      coreTarget.length > 0 &&
+      overlap >= Math.ceil(coreTarget.length * 0.75) &&
+      coreCand.length >= Math.ceil(coreTarget.length * 0.65);
+  }
 
   if (!titleMatches) return false;
 
-  const normTargetArtist = normalizeMatchText(targetArtist);
-  const normCandArtist = normalizeMatchText(candidateArtist);
   // Also extract featured artists embedded in candidateTitle (e.g. "LAMINE YAMAL (feat. La Pantera)")
   const rawCandCombined = `${candidateArtist} ${candidateTitle}`
     .toLowerCase()

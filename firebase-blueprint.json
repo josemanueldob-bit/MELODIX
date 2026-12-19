@@ -80,6 +80,23 @@
       },
       "required": ["id", "ownerId", "trackId", "title", "artist", "album", "genre", "durationSec", "listenedSec", "dateKey", "hour", "playedAtMs", "playedAt", "updatedAt"]
     },
+    "FollowedArtist": {
+      "title": "FollowedArtist",
+      "description": "Artista seguido por el usuario para personalizar recomendaciones y acceso rápido",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "browseId": { "type": "string", "maxLength": 120 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "avatarUrl": { "type": "string", "maxLength": 600 },
+        "subtitle": { "type": "string", "maxLength": 120 },
+        "followedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "followedAtMs", "createdAt", "updatedAt"]
+    },
     "FriendCode": {
       "title": "FriendCode",
       "description": "Código público de amistad para agregar amigos sin exponer correos",
@@ -295,6 +312,7 @@
     "/users/{userId}/playlists/{playlistId}": { "schema": { "$ref": "#/entities/CloudPlaylist" }, "description": "Playlists privadas" },
     "/users/{userId}/libraryTracks/{trackId}": { "schema": { "$ref": "#/entities/CloudTrack" }, "description": "Pistas guardadas" },
     "/users/{userId}/playEvents/{eventId}": { "schema": { "$ref": "#/entities/ListeningEvent" }, "description": "Eventos de escucha" },
+    "/users/{userId}/followedArtists/{artistId}": { "schema": { "$ref": "#/entities/FollowedArtist" }, "description": "Artistas seguidos" },
     "/friendCodes/{code}": { "schema": { "$ref": "#/entities/FriendCode" }, "description": "Códigos de amigo" },
     "/emailHandles/{emailHash}": { "schema": { "$ref": "#/entities/EmailHandle" }, "description": "Índice hash de amigos" },
     "/friendRequests/{requestId}": { "schema": { "$ref": "#/entities/FriendRequest" }, "description": "Solicitudes de amistad" },

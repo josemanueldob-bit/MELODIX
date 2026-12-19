@@ -332,6 +332,40 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidFollowedArtist(data, userId, artistId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'name',
+          'followedAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'browseId',
+          'name',
+          'avatarUrl',
+          'subtitle',
+          'followedAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == artistId
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && (!('browseId' in data) || (data.browseId is string && data.browseId.size() <= 120))
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 600))
+        && (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 120))
+        && data.followedAtMs is number && data.followedAtMs > 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidFriendCode(data, code) {
       return data.keys().hasAll(['code', 'uid', 'displayName', 'updatedAt'])
         && data.keys().hasOnly(['code', 'uid', 'displayName', 'photoUrl', 'updatedAt'])
@@ -622,6 +656,34 @@ service cloud.firestore {
             'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(eventId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /followedArtists/{artistId} {
+        allow get: if isValidId(userId) && isValidId(artistId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(artistId)
+          && isOwner(userId)
+          && isValidFollowedArtist(incoming(), userId, artistId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(artistId)
+          && isOwner(userId)
+          && isValidFollowedArtist(incoming(), userId, artistId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'browseId',
+            'name',
+            'avatarUrl',
+            'subtitle',
+            'followedAtMs',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(artistId) && (isOwner(userId) || isAdmin());
       }
     }
 

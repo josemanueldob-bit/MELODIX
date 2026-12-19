@@ -620,7 +620,7 @@ async function searchSaavn(query: string, timeoutMs = 4500): Promise<ApiTrack[]>
         const bestAudio =
           downloads.find((d) => d.quality === '320kbps')?.link ||
           downloads.find((d) => d.quality === '160kbps')?.link ||
-          downloads[downloads.length - 1]?.link;
+          downloads.find((d) => d.quality === '96kbps')?.link;
         if (!bestAudio) return null;
         const images = item.image ?? [];
         const coverUrl =
@@ -790,6 +790,7 @@ async function findExactSaavnStream(
   artist: string,
   timeoutMs = 2800,
   force = false,
+  targetDurationSec?: number,
 ): Promise<ResolvedStreamResult | null> {
   const cleanTitle = title.trim();
   const cleanArtist = artist.trim();
@@ -815,6 +816,7 @@ async function findExactSaavnStream(
       isExactTrackMatch({
         targetTitle: cleanTitle,
         targetArtist: cleanArtist,
+        targetDurationSec,
         candidateTitle: c.title,
         candidateArtist: c.artist,
         candidateDurationSec: c.durationSec,
@@ -975,15 +977,21 @@ async function fetchInnerTubeAudioWithClient(
     );
     if (formats.length === 0) return null;
 
-    // Prefer AAC in MP4 container (itag 140/139) for universal hardware decoding on Android ExoPlayer
-    const mp4Audio = formats
-      .filter((f) => (f.mimeType ?? '').startsWith('audio/mp4'))
-      .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
-    const webmAudio = formats
-      .filter((f) => (f.mimeType ?? '').startsWith('audio/webm'))
-      .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
+    // Prefer high-quality AAC-LC (>= 96kbps, e.g. itag 140) over low-bitrate HE-AAC (itag 139 ~48kbps sounds underwater);
+    // otherwise pick crisp high-bitrate Opus (itag 251) before falling back to any remaining audio format.
+    const sortedByBitrate = [...formats].sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
+    const hqMp4Audio = sortedByBitrate.filter(
+      (f) =>
+        (f.mimeType ?? '').startsWith('audio/mp4') &&
+        !(f.mimeType ?? '').includes('mp4a.40.5') &&
+        (f.bitrate ?? 0) >= 96000,
+    );
+    const hqWebmAudio = sortedByBitrate.filter(
+      (f) => (f.mimeType ?? '').startsWith('audio/webm') && (f.bitrate ?? 0) >= 96000,
+    );
+    const mp4Audio = sortedByBitrate.filter((f) => (f.mimeType ?? '').startsWith('audio/mp4'));
 
-    const best = mp4Audio[0] ?? webmAudio[0] ?? formats[0];
+    const best = hqMp4Audio[0] ?? hqWebmAudio[0] ?? sortedByBitrate[0] ?? mp4Audio[0];
     if (!best?.url) return null;
 
     const lenSec = Number(payload.videoDetails?.lengthSeconds);
@@ -1325,6 +1333,9 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     const collab = url.searchParams.get('collab')?.trim() ?? '';
     const force = url.searchParams.get('force') === '1';
     const preferYt = url.searchParams.get('prefer') === 'yt';
+    const durRaw = Number(url.searchParams.get('duration'));
+    const targetDurationSec =
+      Number.isFinite(durRaw) && durRaw > 45 && durRaw < 1200 ? Math.round(durRaw) : undefined;
     if (!title || !artist) return jsonResponse({ error: 'Faltan title o artist' }, 400);
 
     const cacheKey = `${normText(artist)}::${normText(title)}`;
@@ -1352,7 +1363,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
         // Race direct JioSaavn audio lookup and YouTube Music search in parallel
         const saavnPromise = preferYt
           ? Promise.resolve(null)
-          : findExactSaavnStream(title, artist, 1400, force).then((sv) =>
+          : findExactSaavnStream(title, artist, 1400, force, targetDurationSec).then((sv) =>
               sv?.url
                 ? {
                     streamUrl: sv.url,
@@ -1372,6 +1383,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
                 isExactTrackMatch({
                   targetTitle: title,
                   targetArtist: artist,
+                  targetDurationSec,
                   candidateTitle: c.title,
                   candidateArtist: c.artist,
                   candidateDurationSec: c.durationSec,

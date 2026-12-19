@@ -17,8 +17,9 @@ import {
   where,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
-import type { EqPresetId, ListeningEvent, Playlist, Track } from '../types/music';
+import type { EqPresetId, FollowedArtist, ListeningEvent, Playlist, Track } from '../types/music';
 import { normalizeMusicGenre, sanitizeFormatLabel } from '../utils/genre';
+import { sanitizeCachedStreamTrack } from '../utils/playerLogic';
 import { OperationType, db, handleFirestoreError } from './firebase';
 
 function safeId(raw: string, fallback = 'item'): string {
@@ -41,6 +42,7 @@ export interface CloudUserHydration {
   favoriteIds: string[];
   savedTracks: Track[];
   listeningEvents: ListeningEvent[];
+  followedArtists: FollowedArtist[];
 }
 
 export async function ensureAndLoadUserCloudData(
@@ -158,9 +160,10 @@ export async function ensureAndLoadUserCloudData(
           ),
           sampleRateLabel: 'Audio HD · Completa',
         };
-        savedTracks.push(track);
+        const cleanedTrack = sanitizeCachedStreamTrack(track);
+        savedTracks.push(cleanedTrack);
         if (d.isFavorite === true) {
-          favoriteIds.push(track.id);
+          favoriteIds.push(cleanedTrack.id);
         }
       }
     });
@@ -201,12 +204,40 @@ export async function ensureAndLoadUserCloudData(
     console.warn(`No se pudieron cargar playEvents en ${eventsPath}:`, error);
   }
 
+  const followedPath = `users/${uid}/followedArtists`;
+  const followedArtists: FollowedArtist[] = [];
+  try {
+    const fq = query(
+      collection(db, 'users', uid, 'followedArtists'),
+      where('ownerId', '==', uid),
+      limit(200),
+    );
+    const fSnap = await getDocs(fq);
+    fSnap.forEach((docSnap) => {
+      const d = docSnap.data();
+      if (typeof d.name === 'string' && d.name.trim()) {
+        followedArtists.push({
+          id: docSnap.id,
+          name: d.name.trim(),
+          ...(typeof d.browseId === 'string' && d.browseId.trim() ? { browseId: d.browseId.trim() } : {}),
+          ...(typeof d.avatarUrl === 'string' && d.avatarUrl.trim() ? { avatarUrl: d.avatarUrl.trim() } : {}),
+          ...(typeof d.subtitle === 'string' && d.subtitle.trim() ? { subtitle: d.subtitle.trim() } : {}),
+          followedAtMs: typeof d.followedAtMs === 'number' && d.followedAtMs > 0 ? d.followedAtMs : Date.now(),
+        });
+      }
+    });
+    followedArtists.sort((a, b) => b.followedAtMs - a.followedAtMs);
+  } catch (error) {
+    console.warn(`No se pudieron cargar followedArtists en ${followedPath}:`, error);
+  }
+
   return {
     preferences,
     playlists,
     favoriteIds,
     savedTracks,
     listeningEvents,
+    followedArtists,
   };
 }
 
@@ -450,5 +481,77 @@ export async function syncListeningEvent(
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function syncFollowedArtistUpsert(
+  uidRaw: string,
+  artist: FollowedArtist,
+): Promise<void> {
+  const uid = safeId(uidRaw);
+  const aid = safeId(artist.id, 'art_unknown');
+  const path = `users/${uid}/followedArtists/${aid}`;
+  const ref = doc(db, 'users', uid, 'followedArtists', aid);
+  const cleanName = clip((artist.name || '').trim() || 'Artista', 120, 'Artista');
+  const safeMs =
+    typeof artist.followedAtMs === 'number' && Number.isFinite(artist.followedAtMs) && artist.followedAtMs > 0
+      ? Math.round(artist.followedAtMs)
+      : Date.now();
+
+  const optionalFields: Record<string, string> = {};
+  if (artist.browseId?.trim()) optionalFields.browseId = clip(artist.browseId.trim(), 120);
+  if (artist.avatarUrl?.trim()) optionalFields.avatarUrl = clip(artist.avatarUrl.trim(), 600);
+  if (artist.subtitle?.trim()) optionalFields.subtitle = clip(artist.subtitle.trim(), 120);
+
+  const updatePayload = {
+    name: cleanName,
+    ...optionalFields,
+    followedAtMs: safeMs,
+    updatedAt: serverTimestamp(),
+  };
+
+  let op: OperationType = OperationType.GET;
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      op = OperationType.CREATE;
+      try {
+        await setDoc(ref, {
+          id: aid,
+          ownerId: uid,
+          ...updatePayload,
+          createdAt: serverTimestamp(),
+        });
+      } catch (createErr) {
+        if (isMissingOrPermissionError(createErr)) {
+          const retrySnap = await getDoc(ref).catch(() => null);
+          if (retrySnap?.exists()) {
+            op = OperationType.UPDATE;
+            await updateDoc(ref, updatePayload);
+            return;
+          }
+        }
+        throw createErr;
+      }
+    } else {
+      op = OperationType.UPDATE;
+      await updateDoc(ref, updatePayload);
+    }
+  } catch (error) {
+    handleFirestoreError(error, op, path);
+  }
+}
+
+export async function syncFollowedArtistDelete(
+  uidRaw: string,
+  artistId: string,
+): Promise<void> {
+  const uid = safeId(uidRaw);
+  const aid = safeId(artistId, 'art_unknown');
+  const path = `users/${uid}/followedArtists/${aid}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'followedArtists', aid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }

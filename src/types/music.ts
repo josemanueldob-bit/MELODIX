@@ -122,6 +122,15 @@ export interface ArtistSummary {
   avatarUrl?: string;
 }
 
+export interface FollowedArtist {
+  id: string;
+  browseId?: string;
+  name: string;
+  avatarUrl?: string;
+  subtitle?: string;
+  followedAtMs: number;
+}
+
 export interface ArtistAlbum {
   browseId: string;
   title: string;
@@ -247,6 +256,7 @@ export interface PersistedLibraryState {
   eqPreset: EqPresetId;
   eqGains: [number, number, number, number, number];
   savedStreamTracks?: Track[];
+  followedArtists?: FollowedArtist[];
 }
 
 export interface LyricLine {

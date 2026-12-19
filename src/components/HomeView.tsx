@@ -5,7 +5,7 @@
 
 import { useMemo } from 'react';
 import { Compass, Heart, ListMusic, Pause, Play, Radio, RefreshCw, Sparkles, TrendingUp } from 'lucide-react';
-import type { AppLanguage, ListeningEvent, NavView, Playlist, Track } from '../types/music';
+import type { AppLanguage, FollowedArtist, ListeningEvent, NavView, Playlist, Track } from '../types/music';
 import { getDateLocale, getTranslations } from '../utils/i18n';
 import { formatDuration } from '../utils/playerLogic';
 import { buildRecommendedTracks, type RecommendationReason } from '../utils/recommendations';
@@ -36,6 +36,7 @@ interface HomeViewProps {
   isAdmin?: boolean;
   language?: AppLanguage;
   listeningEvents?: ListeningEvent[];
+  followedArtists?: FollowedArtist[];
   onRetry: () => void;
   onPlayTrack: (track: Track, queue?: Track[], openLyrics?: boolean) => void;
   onPrefetchTrack?: (track: Track) => void;
@@ -59,6 +60,7 @@ export function HomeView({
   isAdmin = false,
   language = 'es',
   listeningEvents = [],
+  followedArtists = [],
   onRetry,
   onPlayTrack,
   onPrefetchTrack,
@@ -89,9 +91,10 @@ export function HomeView({
         allTracks,
         favoriteIds,
         listeningEvents,
+        followedArtists,
         limit: 6,
       }),
-    [feed, allTracks, favoriteIds, listeningEvents],
+    [feed, allTracks, favoriteIds, listeningEvents, followedArtists],
   );
   const recommendedQueue = useMemo(
     () => recommendedItems.map((item) => item.track),
@@ -100,6 +103,7 @@ export function HomeView({
 
   const reasonLabelMap: Record<RecommendationReason, string> = {
     topPlayed: t.reasonTopPlayed,
+    followedArtist: t.reasonFollowedArtist,
     favorite: t.reasonFavorite,
     topArtist: t.reasonTopArtist,
     topGenre: t.reasonTopGenre,
@@ -482,6 +486,52 @@ export function HomeView({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Section 2.5: "Artistas que sigues" */}
+      {followedArtists.length > 0 && (
+        <div className="flex flex-col gap-3" data-testid="home-followed-artists-section">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h3 className="font-display text-lg font-bold text-[#F5F3FF]">
+                {t.followedArtistsTitle}
+              </h3>
+              <p className="text-xs text-[#9687BC] mt-0.5">
+                {t.followedArtistsSubtitle}
+              </p>
+            </div>
+            <span className="font-mono text-xs tabular-nums text-[#9687BC]">
+              {followedArtists.length}
+            </span>
+          </div>
+          <div className="flex items-start gap-3 overflow-x-auto no-scrollbar pb-1">
+            {followedArtists.slice(0, 14).map((artist) => (
+              <button
+                key={artist.id}
+                type="button"
+                onClick={() => onOpenArtist(artist.name, artist.browseId)}
+                className="group flex flex-col items-center gap-2 w-24 shrink-0 text-center"
+              >
+                <div className="h-20 w-20 rounded-full overflow-hidden border border-[#3B2A66] bg-[#161028] group-hover:border-[#C084FC] transition-colors shadow-md shadow-black/30">
+                  <img
+                    src={artist.avatarUrl || FALLBACK_ART}
+                    alt={artist.name}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
+                        e.currentTarget.src = FALLBACK_ART;
+                      }
+                    }}
+                    className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  />
+                </div>
+                <p className="text-xs font-medium text-[#F5F3FF] group-hover:text-[#C084FC] truncate w-full transition-colors">
+                  {artist.name}
+                </p>
+              </button>
+            ))}
+          </div>
         </div>
       )}
 

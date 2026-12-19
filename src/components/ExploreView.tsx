@@ -14,9 +14,11 @@ import {
   RefreshCw,
   Search,
   UserCheck,
+  UserPlus,
   X,
 } from 'lucide-react';
-import type { ArtistSummary, Track } from '../types/music';
+import type { ArtistSummary, FollowedArtist, Track } from '../types/music';
+import { isArtistFollowed } from '../utils/followedArtists';
 import { formatDuration } from '../utils/playerLogic';
 import type { HomeFeedData } from './HomeView';
 
@@ -41,9 +43,11 @@ interface ExploreViewProps {
   currentTrackId: string | null;
   isPlaying: boolean;
   favoriteIds: string[];
+  followedArtists?: FollowedArtist[];
   onPlayTrack: (track: Track, queue: Track[], openLyrics?: boolean) => void;
   onPrefetchTrack?: (track: Track) => void;
   onToggleFavorite: (track: Track) => void;
+  onToggleFollowArtist?: (artist: { name: string; browseId?: string; avatarUrl?: string; subtitle?: string }) => void;
   onOpenAddToPlaylist: (track: Track) => void;
   onOpenArtist: (artistName: string, artistId?: string) => void;
   onRefreshFeed: () => void;
@@ -56,9 +60,11 @@ export function ExploreView({
   currentTrackId,
   isPlaying,
   favoriteIds,
+  followedArtists = [],
   onPlayTrack,
   onPrefetchTrack,
   onToggleFavorite,
+  onToggleFollowArtist,
   onOpenAddToPlaylist,
   onOpenArtist,
   onRefreshFeed,
@@ -292,6 +298,40 @@ export function ExploreView({
                 <span>Reproducir</span>
               </button>
             )}
+            {onToggleFollowArtist && (() => {
+              const isFollowing = isArtistFollowed(followedArtists, matchedArtist.name, matchedArtist.browseId);
+              return (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onToggleFollowArtist({
+                      name: matchedArtist.name,
+                      browseId: matchedArtist.browseId,
+                      avatarUrl: matchedArtist.avatarUrl,
+                      subtitle: matchedArtist.subtitle,
+                    })
+                  }
+                  aria-pressed={isFollowing}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full border text-xs font-semibold transition-colors whitespace-nowrap ${
+                    isFollowing
+                      ? 'border-[#C084FC]/60 bg-[#9333EA]/25 text-[#F3E8FF] hover:bg-[#9333EA]/35'
+                      : 'border-white/20 bg-white/10 hover:bg-white/20 text-white'
+                  }`}
+                >
+                  {isFollowing ? (
+                    <>
+                      <UserCheck className="h-3.5 w-3.5 text-[#D8B4FE]" aria-hidden="true" />
+                      <span>Siguiendo</span>
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Seguir</span>
+                    </>
+                  )}
+                </button>
+              );
+            })()}
             <button
               type="button"
               onClick={() => onOpenArtist(matchedArtist.name, matchedArtist.browseId)}

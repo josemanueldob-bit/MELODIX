@@ -15,6 +15,7 @@ import {
   getPresetGains,
   removeTrackFromPlaylist,
   resolveNextTrackIndex,
+  sanitizeCachedStreamTrack,
   sanitizePersistedState,
   stripFileExtension,
   toggleFavoriteId,
@@ -312,9 +313,72 @@ test('isExactTrackMatch accepts full-length matches and rejects artist mismatche
     }),
     false,
   );
+  assert.equal(
+    isExactTrackMatch({
+      targetTitle: 'La Pantera - Quiero más (Vídeo Oficial)',
+      targetArtist: 'La Pantera',
+      candidateTitle: 'La Pantera',
+      candidateArtist: 'Sierra Norteña Sn, La Pantera',
+      candidateDurationSec: 249,
+    }),
+    false,
+  );
+  assert.equal(
+    isExactTrackMatch({
+      targetTitle: 'Quiero más',
+      targetArtist: 'La Pantera',
+      targetDurationSec: 152,
+      candidateTitle: 'Quiero más',
+      candidateArtist: 'La Pantera',
+      candidateDurationSec: 249,
+    }),
+    false,
+  );
   assert.equal(getGreetingByHour(9), 'Buenos días');
   assert.equal(getGreetingByHour(16), 'Buenas tardes');
   assert.equal(getGreetingByHour(22), 'Buenas noches');
+});
+
+test('sanitizeCachedStreamTrack strips stale broken Quiero más stream URLs and restores real YouTube source', () => {
+  const cleanedSc = sanitizeCachedStreamTrack({
+    id: 'yt-OI-ofZNs5js',
+    title: 'Quiero más',
+    artist: 'La Pantera',
+    album: 'Quiero más',
+    genre: 'Urbano',
+    durationSec: 10,
+    year: 2026,
+    sourceType: 'stream',
+    streamUrl: '/api/music/sc-stream?id=2372639066',
+    streamProvider: 'YouTube Music',
+    isPreview: false,
+    formatLabel: 'AAC 160 · Completa',
+    sampleRateLabel: 'Streaming · Completa',
+  });
+  assert.equal(cleanedSc.streamUrl, undefined);
+  assert.equal(cleanedSc.ytVideoId, 'OI-ofZNs5js');
+  assert.deepEqual(cleanedSc.altYtVideoIds, ['baieKyREmJQ']);
+  assert.equal(cleanedSc.durationSec, 152);
+
+  const cleanedWrongSaavn = sanitizeCachedStreamTrack({
+    id: 'yt-baieKyREmJQ',
+    title: 'La Pantera - Quiero más (Vídeo Oficial)',
+    artist: 'La Pantera',
+    album: 'La Pantera - Quiero más (Vídeo Oficial)',
+    genre: 'Urbano',
+    durationSec: 249,
+    year: 2026,
+    sourceType: 'stream',
+    streamUrl: 'https://aac.saavncdn.com/480/79f87cfb50fdbe6156af00d4abd7bdf4_320.mp4',
+    streamProvider: 'YouTube Music',
+    isPreview: false,
+    formatLabel: 'AAC 320 · Completa',
+    sampleRateLabel: 'Streaming HD · Completa',
+  });
+  assert.equal(cleanedWrongSaavn.streamUrl, undefined);
+  assert.equal(cleanedWrongSaavn.ytVideoId, 'OI-ofZNs5js');
+  assert.deepEqual(cleanedWrongSaavn.altYtVideoIds, ['baieKyREmJQ']);
+  assert.equal(cleanedWrongSaavn.durationSec, 152);
 });
 
 test('sanitizePersistedState keeps savedStreamTracks with ytVideoId even without direct streamUrl', () => {

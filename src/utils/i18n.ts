@@ -84,11 +84,14 @@ export interface TranslationBundle {
     spanishMusic: string;
     exploreAll: string;
     reasonTopPlayed: string;
+    reasonFollowedArtist: string;
     reasonFavorite: string;
     reasonTopArtist: string;
     reasonTopGenre: string;
     reasonTrending: string;
     reasonMix: string;
+    followedArtistsTitle: string;
+    followedArtistsSubtitle: string;
   };
   transport: {
     ariaLabel: string;
@@ -261,11 +264,14 @@ const ES: TranslationBundle = {
     spanishMusic: 'Música Española',
     exploreAll: 'Explorar todo',
     reasonTopPlayed: 'Top escucha',
+    reasonFollowedArtist: 'Sigues',
     reasonFavorite: 'Favorita',
     reasonTopArtist: 'Artista top',
     reasonTopGenre: 'Tu género',
     reasonTrending: 'Éxito actual',
     reasonMix: 'Para ti',
+    followedArtistsTitle: 'Artistas que sigues',
+    followedArtistsSubtitle: 'Más canciones suyas aparecen en tus recomendaciones',
   },
   transport: {
     ariaLabel: 'Controles de reproducción',
@@ -440,11 +446,14 @@ const EN: TranslationBundle = {
     spanishMusic: 'Spanish Music',
     exploreAll: 'Explore all',
     reasonTopPlayed: 'Top played',
+    reasonFollowedArtist: 'Following',
     reasonFavorite: 'Favorite',
     reasonTopArtist: 'Top artist',
     reasonTopGenre: 'Your genre',
     reasonTrending: 'Top trending',
     reasonMix: 'For you',
+    followedArtistsTitle: 'Artists you follow',
+    followedArtistsSubtitle: 'More of their tracks appear in your recommendations',
   },
   transport: {
     ariaLabel: 'Playback controls',

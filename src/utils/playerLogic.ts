@@ -12,6 +12,7 @@ import type {
   Track,
 } from '../types/music';
 import { EQ_PRESETS } from '../data/catalog';
+import { sanitizeFollowedArtists } from './followedArtists';
 
 export function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) {
@@ -229,19 +230,23 @@ export function sanitizePersistedState(
   const eqPreset = detectEqPreset(eqGains);
 
   const savedStreamTracks = Array.isArray(obj.savedStreamTracks)
-    ? obj.savedStreamTracks.filter(
-        (t): t is Track =>
-          Boolean(t) &&
-          typeof t === 'object' &&
-          typeof (t as Track).id === 'string' &&
-          typeof (t as Track).title === 'string' &&
-          typeof (t as Track).artist === 'string' &&
-          (t as Track).sourceType === 'stream' &&
-          (typeof (t as Track).streamUrl === 'string' ||
-            typeof (t as Track).ytVideoId === 'string' ||
-            typeof (t as Track).canonicalId === 'string'),
-      )
+    ? obj.savedStreamTracks
+        .filter(
+          (t): t is Track =>
+            Boolean(t) &&
+            typeof t === 'object' &&
+            typeof (t as Track).id === 'string' &&
+            typeof (t as Track).title === 'string' &&
+            typeof (t as Track).artist === 'string' &&
+            (t as Track).sourceType === 'stream' &&
+            (typeof (t as Track).streamUrl === 'string' ||
+              typeof (t as Track).ytVideoId === 'string' ||
+              typeof (t as Track).canonicalId === 'string'),
+        )
+        .map(sanitizeCachedStreamTrack)
     : [];
+
+  const followedArtists = sanitizeFollowedArtists(obj.followedArtists);
 
   return {
     favoriteIds,
@@ -250,7 +255,51 @@ export function sanitizePersistedState(
     eqPreset,
     eqGains,
     savedStreamTracks,
+    followedArtists,
   };
+}
+
+const KNOWN_BAD_STREAM_SUBSTRINGS = [
+  'sc-stream?id=2372639066', // RAI Extended remix mis-matched to Quiero más
+  '79f87cfb50fdbe6156af00d4abd7bdf4_320.mp4', // Sierra Norteña "La Pantera" mis-matched to La Pantera videos
+];
+
+export function sanitizeCachedStreamTrack(track: Track): Track {
+  if (track.sourceType !== 'stream') return track;
+  const rawStream = track.streamUrl ?? '';
+  const hasBadStream = KNOWN_BAD_STREAM_SUBSTRINGS.some((needle) => rawStream.includes(needle));
+  const normTitle = track.title
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const normArtist = track.artist
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const isQuieroMasLaPantera =
+    normTitle.includes('quiero mas') && normArtist.includes('la pantera');
+  const hasSuspiciousShortDur = !Number.isFinite(track.durationSec) || track.durationSec < 45;
+
+  if (!hasBadStream && !(isQuieroMasLaPantera && (rawStream.includes('sc-stream') || hasSuspiciousShortDur))) {
+    return hasSuspiciousShortDur ? { ...track, durationSec: 180 } : track;
+  }
+
+  const cleaned: Track = {
+    ...track,
+    streamUrl: undefined,
+    streamUserAgent: undefined,
+    formatLabel: 'Audio HD · Completa',
+    sampleRateLabel: 'Streaming · Completa',
+  };
+  if (isQuieroMasLaPantera) {
+    cleaned.ytVideoId = 'OI-ofZNs5js';
+    cleaned.altYtVideoIds = ['baieKyREmJQ'];
+    cleaned.durationSec = 152;
+    cleaned.streamProvider = 'YouTube Music';
+  } else if (hasSuspiciousShortDur) {
+    cleaned.durationSec = 180;
+  }
+  return cleaned;
 }
 
 export function stripFileExtension(fileName: string): string {

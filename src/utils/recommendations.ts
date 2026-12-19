@@ -4,10 +4,12 @@
  */
 
 import type { HomeFeedData } from '../components/HomeView';
-import type { ListeningEvent, Track } from '../types/music';
+import type { FollowedArtist, ListeningEvent, Track } from '../types/music';
+import { normalizeArtistKey } from './followedArtists';
 
 export type RecommendationReason =
   | 'topPlayed'
+  | 'followedArtist'
   | 'favorite'
   | 'topArtist'
   | 'topGenre'
@@ -35,13 +37,39 @@ export function buildRecommendedTracks(params: {
   allTracks: Track[];
   favoriteIds: string[];
   listeningEvents: ListeningEvent[];
+  followedArtists?: FollowedArtist[];
   limit?: number;
 }): {
   items: RecommendedTrackItem[];
   isPersonalized: boolean;
 } {
-  const { feed, allTracks, favoriteIds, listeningEvents, limit = 6 } = params;
+  const {
+    feed,
+    allTracks,
+    favoriteIds,
+    listeningEvents,
+    followedArtists = [],
+    limit = 6,
+  } = params;
   const favSet = new Set(favoriteIds);
+  const followedKeys = followedArtists
+    .map((a) => normalizeArtistKey(a.name))
+    .filter((k) => k.length > 0);
+  const followedBrowseIds = new Set(
+    followedArtists.map((a) => a.browseId).filter((id): id is string => Boolean(id)),
+  );
+  const matchesFollowedArtist = (track: Track): boolean => {
+    if (followedKeys.length === 0 && followedBrowseIds.size === 0) return false;
+    if (track.artistBrowseId && followedBrowseIds.has(track.artistBrowseId)) return true;
+    const normArtist = normalizeArtistKey(track.artist || '');
+    const collabNorms = (track.collaborators ?? []).map((c) => normalizeArtistKey(c));
+    return followedKeys.some(
+      (key) =>
+        normArtist === key ||
+        normArtist.includes(key) ||
+        collabNorms.some((c) => c === key || c.includes(key)),
+    );
+  };
 
   const artistScore = new Map<string, number>();
   const genreScore = new Map<string, number>();
@@ -85,7 +113,8 @@ export function buildRecommendedTracks(params: {
     }
   }
 
-  const isPersonalized = favSet.size > 0 || listeningEvents.length > 0;
+  const isPersonalized =
+    favSet.size > 0 || listeningEvents.length > 0 || followedArtists.length > 0;
 
   // Build deduplicated candidate pool prioritizing favorites, listening matches, charts, mixes, moreForYou
   const candidateMap = new Map<string, { track: Track; chartRank: number; fromFeed: boolean }>();
@@ -120,6 +149,7 @@ export function buildRecommendedTracks(params: {
   const scored: RecommendedTrackItem[] = [];
   for (const { track, chartRank, fromFeed } of candidateMap.values()) {
     const isFav = favSet.has(track.id);
+    const isFollowed = matchesFollowedArtist(track);
     const playInfo = trackPlays.get(track.id);
     const playCount = playInfo?.count ?? 0;
     const artistKey = normalizeKey(track.artist || '');
@@ -129,6 +159,7 @@ export function buildRecommendedTracks(params: {
 
     let score = 0;
     if (isFav) score += 42;
+    if (isFollowed) score += 38;
     if (playInfo) {
       score += Math.min(55, playInfo.count * 12 + playInfo.seconds / 35);
     }
@@ -144,6 +175,8 @@ export function buildRecommendedTracks(params: {
     let reason: RecommendationReason = 'mix';
     if (playCount >= 2) {
       reason = 'topPlayed';
+    } else if (isFollowed) {
+      reason = 'followedArtist';
     } else if (isFav) {
       reason = 'favorite';
     } else if (aAffinity >= topArtistThreshold) {
@@ -159,14 +192,15 @@ export function buildRecommendedTracks(params: {
 
   scored.sort((a, b) => b.score - a.score);
 
-  // Enforce gentle artist diversity (max 2 tracks per artist) for a richer mix
+  // Enforce gentle artist diversity (max 2 per artist, up to 3 if followed) for a richer mix
   const picked: RecommendedTrackItem[] = [];
   const artistCounts = new Map<string, number>();
   for (const item of scored) {
     if (picked.length >= limit) break;
     const aKey = normalizeKey(item.track.artist || '');
     const used = artistCounts.get(aKey) ?? 0;
-    if (aKey && used >= 2) continue;
+    const maxForArtist = matchesFollowedArtist(item.track) ? 3 : 2;
+    if (aKey && used >= maxForArtist) continue;
     artistCounts.set(aKey, used + 1);
     picked.push(item);
   }

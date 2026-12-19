@@ -242,6 +242,9 @@ export class SonataAudioEngine {
   }
 
   private toPlaybackStreamUrl(rawUrl: string): string {
+    if (rawUrl.startsWith('/api/music/')) {
+      return rawUrl;
+    }
     if (this.isProxyableStreamUrl(rawUrl)) {
       return `/api/music/stream?url=${encodeURIComponent(rawUrl)}`;
     }
@@ -257,7 +260,11 @@ export class SonataAudioEngine {
         Number.isFinite(el.duration) &&
         el.duration > 0
       ) {
-        this.callbacks.onDurationChange?.(this.currentTrack.id, Math.round(el.duration));
+        const reported = Math.round(el.duration);
+        const isSuspiciousShortChunk = reported < 35 && this.currentTrack.durationSec > 45;
+        if (!isSuspiciousShortChunk) {
+          this.callbacks.onDurationChange?.(this.currentTrack.id, reported);
+        }
       }
     });
     el.addEventListener('loadeddata', () => {
@@ -475,7 +482,9 @@ export class SonataAudioEngine {
     if (track.sourceType !== 'stream') return;
 
     const mediaUrl = this.getDirectMediaUrl(track);
-    if (!mediaUrl || !this.isProxyableStreamUrl(mediaUrl)) return;
+    if (!mediaUrl) return;
+    const isScStream = mediaUrl.startsWith('/api/music/sc-stream');
+    if (!isScStream && !this.isProxyableStreamUrl(mediaUrl)) return;
     if (this.warmedUrls.has(mediaUrl)) return;
     if (this.warmedUrls.size > 200) {
       const first = this.warmedUrls.values().next().value;
@@ -483,7 +492,10 @@ export class SonataAudioEngine {
     }
     this.warmedUrls.add(mediaUrl);
     // Warm the first ~10 seconds in server RAM without touching the active player or YouTube iframe
-    void fetch(`/api/music/warm?url=${encodeURIComponent(mediaUrl)}`).catch(() => {});
+    const warmUrl = isScStream
+      ? `${mediaUrl}${mediaUrl.includes('?') ? '&' : '?'}warm=1`
+      : `/api/music/warm?url=${encodeURIComponent(mediaUrl)}`;
+    void fetch(warmUrl).catch(() => {});
   }
 
   private loadYouTubeTrack(videoId: string, autoPlay: boolean): void {
@@ -817,7 +829,7 @@ export class SonataAudioEngine {
   }
 
   private startLoop(): void {
-    this.stopLoop();
+    this.stopTickTimer();
     if (this.activeMode === 'native') return;
     this.lastTickMs = performance.now();
 
@@ -837,13 +849,15 @@ export class SonataAudioEngine {
           this.currentTimeSec = this.audioEl.currentTime;
           this.callbacks.onTimeUpdate(this.audioEl.currentTime);
         }
-      } else if (this.activeMode === 'youtube' && this.ytPlayer && this.ytReady) {
-        const ytTime = this.ytPlayer.getCurrentTime();
-        if (Number.isFinite(ytTime) && ytTime >= 0) {
-          this.currentTimeSec = ytTime;
-          this.callbacks.onTimeUpdate(ytTime);
+      } else if (this.activeMode === 'youtube') {
+        if (this.ytPlayer && this.ytReady) {
+          const ytTime = this.ytPlayer.getCurrentTime();
+          if (Number.isFinite(ytTime) && ytTime >= 0) {
+            this.currentTimeSec = ytTime;
+            this.callbacks.onTimeUpdate(ytTime);
+          }
         }
-      } else {
+      } else if (this.activeMode === 'synth') {
         const deltaSec = (deltaMs / 1000) * this.playbackRate;
         this.currentTimeSec += deltaSec;
 
@@ -906,7 +920,11 @@ export class SonataAudioEngine {
     if (!track || !this.remoteAudioEl) return;
     const expectedId = track.id;
 
-    // Fast failover at 2.2s if the remote server hasn't delivered even the first frame
+    const isScStream = Boolean(track.streamUrl?.startsWith('/api/music/sc-stream'));
+    const softTimeoutMs = isScStream ? 6500 : 4500;
+    const hardTimeoutMs = isScStream ? 11000 : 8500;
+
+    // Fast failover if the remote server hasn't delivered even the first frame
     this.remoteSoftStallTimer = window.setTimeout(() => {
       this.remoteSoftStallTimer = null;
       if (
@@ -919,9 +937,9 @@ export class SonataAudioEngine {
         this.clearRemoteStallTimer();
         this.triggerRemoteFallback(track);
       }
-    }, 2200);
+    }, softTimeoutMs);
 
-    // Secondary failover at 3.6s if metadata arrived but playback is still stalled buffering
+    // Secondary failover if metadata arrived but playback is still stalled buffering
     this.remoteStallTimer = window.setTimeout(() => {
       this.remoteStallTimer = null;
       if (
@@ -933,7 +951,7 @@ export class SonataAudioEngine {
       ) {
         this.triggerRemoteFallback(track);
       }
-    }, 3600);
+    }, hardTimeoutMs);
   }
 
   private clearYtStallTimer(): void {
@@ -949,7 +967,7 @@ export class SonataAudioEngine {
     if (!track || !this.callbacks.onYouTubeFallback) return;
     const expectedId = track.id;
     const failedId = this.activeYtVideoId ?? this.pendingYtVideoId ?? track.ytVideoId;
-    const timeoutMs = this.ytReady ? 2800 : 4800;
+    const timeoutMs = this.ytReady ? 5500 : 8000;
     this.ytStallTimer = window.setTimeout(() => {
       this.ytStallTimer = null;
       if (
@@ -958,21 +976,23 @@ export class SonataAudioEngine {
         this.currentTrack?.id === expectedId &&
         this.ytPlayingTrackId !== expectedId
       ) {
-        if (failedId) {
-          this.blockedYtVideoIds.add(failedId);
-        }
+        // Do not permanently block an official YouTube master just for buffering slowly
         this.callbacks.onYouTubeFallback?.(track, failedId ?? undefined);
       }
     }, timeoutMs);
   }
 
-  private stopLoop(): void {
-    this.clearRemoteStallTimer();
-    this.clearYtStallTimer();
+  private stopTickTimer(): void {
     if (this.tickTimer !== null) {
       window.clearTimeout(this.tickTimer);
       this.tickTimer = null;
     }
+  }
+
+  private stopLoop(): void {
+    this.clearRemoteStallTimer();
+    this.clearYtStallTimer();
+    this.stopTickTimer();
   }
 
   private triggerSynthStep(comp: SynthComposition, globalStep: number): void {

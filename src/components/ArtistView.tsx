@@ -13,8 +13,10 @@ import {
   Radio,
   RefreshCw,
   UserCheck,
+  UserPlus,
 } from 'lucide-react';
-import type { ArtistAlbum, ArtistProfile, Track } from '../types/music';
+import type { ArtistAlbum, ArtistProfile, FollowedArtist, Track } from '../types/music';
+import { isArtistFollowed } from '../utils/followedArtists';
 import { formatDuration } from '../utils/playerLogic';
 
 const FALLBACK_ART = '/pwa-512x512.png';
@@ -25,8 +27,10 @@ interface ArtistViewProps {
   currentTrackId: string | null;
   isPlaying: boolean;
   favoriteIds: string[];
+  followedArtists?: FollowedArtist[];
   onPlayTrack: (track: Track, queue?: Track[], openLyrics?: boolean) => void;
   onToggleFavorite: (track: Track) => void;
+  onToggleFollowArtist?: (artist: { name: string; browseId?: string; avatarUrl?: string; subtitle?: string }) => void;
   onOpenAddToPlaylist: (track: Track) => void;
   onOpenArtist: (artistName: string, artistId?: string) => void;
   onOpenAlbum: (album: ArtistAlbum, artistName: string, artistId?: string) => void;
@@ -40,8 +44,10 @@ export function ArtistView({
   currentTrackId,
   isPlaying,
   favoriteIds,
+  followedArtists = [],
   onPlayTrack,
   onToggleFavorite,
+  onToggleFollowArtist,
   onOpenAddToPlaylist,
   onOpenArtist,
   onOpenAlbum,
@@ -151,6 +157,8 @@ export function ArtistView({
     return true;
   });
 
+  const isFollowing = isArtistFollowed(followedArtists, profile.name, profile.browseId);
+
   return (
     <section aria-label={`Perfil de ${profile.name}`} className="flex flex-col gap-8">
       {/* Artist Banner Hero */}
@@ -240,6 +248,37 @@ export function ArtistView({
                     <span>Abrir portada y letra</span>
                   </button>
                 </>
+              )}
+              {onToggleFollowArtist && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onToggleFollowArtist({
+                      name: profile.name,
+                      browseId: profile.browseId,
+                      avatarUrl: profile.avatarUrl,
+                      subtitle: profile.country || profile.category || 'Artista',
+                    })
+                  }
+                  aria-pressed={isFollowing}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full border text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                    isFollowing
+                      ? 'border-[#C084FC]/60 bg-[#9333EA]/25 text-[#F3E8FF] hover:bg-[#9333EA]/35'
+                      : 'border-white/20 bg-white/10 hover:bg-white/20 text-white'
+                  }`}
+                >
+                  {isFollowing ? (
+                    <>
+                      <UserCheck className="h-4 w-4 text-[#D8B4FE]" aria-hidden="true" />
+                      <span>Siguiendo</span>
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="h-4 w-4" aria-hidden="true" />
+                      <span>Seguir</span>
+                    </>
+                  )}
+                </button>
               )}
               {(profile.isSpanishCatalog || profile.isLatinCatalog) && profile.slug && (
                 <button

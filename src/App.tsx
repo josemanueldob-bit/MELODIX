@@ -16,6 +16,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   ListPlus,
   Menu,
   Pause,
@@ -60,6 +61,8 @@ import {
 } from './services/firebase';
 import {
   ensureAndLoadUserCloudData,
+  syncFollowedArtistDelete,
+  syncFollowedArtistUpsert,
   syncListeningEvent,
   syncPlaylistDelete,
   syncPlaylistUpsert,
@@ -82,6 +85,7 @@ import type {
   AppPreferences,
   ArtistAlbum,
   EqPresetId,
+  FollowedArtist,
   FriendRequestRecord,
   ListeningEvent,
   NavView,
@@ -93,6 +97,7 @@ import type {
   TogetherRoomRecord,
   Track,
 } from './types/music';
+import { toggleFollowedArtistInList } from './utils/followedArtists';
 import { normalizeMusicGenre, sanitizeFormatLabel } from './utils/genre';
 import { toLocalDateKey } from './utils/listeningStats';
 import {
@@ -128,7 +133,7 @@ import {
 
 const STORAGE_KEY = 'melodix_state_v1';
 const LEGACY_STORAGE_KEY = 'sonata_libre_state_v1';
-const RESOLVED_CACHE_STORAGE_KEY = 'melodix_resolved_cache_v1';
+const RESOLVED_CACHE_STORAGE_KEY = 'melodix_resolved_cache_v3';
 const RESOLVED_CACHE_MAX_ENTRIES = 180;
 const RESOLVED_STREAM_TTL_MS = 2 * 60 * 60 * 1000;
 const RESOLVED_YT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -148,6 +153,8 @@ function loadInitialResolvedCache(): Map<string, Partial<Track>> {
   const map = new Map<string, Partial<Track>>();
   if (typeof window === 'undefined') return map;
   try {
+    window.localStorage.removeItem('melodix_resolved_cache_v1');
+    window.localStorage.removeItem('melodix_resolved_cache_v2');
     const raw = window.localStorage.getItem(RESOLVED_CACHE_STORAGE_KEY);
     if (!raw) return map;
     const parsed = JSON.parse(raw) as Record<string, StoredResolvedEntry>;
@@ -159,7 +166,13 @@ function loadInitialResolvedCache(): Map<string, Partial<Track>> {
       const ytVideoId = age < RESOLVED_YT_TTL_MS && entry.ytVideoId ? entry.ytVideoId : undefined;
       const altYtVideoIds =
         age < RESOLVED_YT_TTL_MS && Array.isArray(entry.altYtVideoIds)
-          ? entry.altYtVideoIds.filter((v): v is string => typeof v === 'string' && v.length > 0)
+          ? Array.from(
+              new Set(
+                entry.altYtVideoIds.filter(
+                  (v): v is string => typeof v === 'string' && v.length > 0 && v !== ytVideoId,
+                ),
+              ),
+            )
           : undefined;
       const streamUrl = age < RESOLVED_STREAM_TTL_MS && entry.streamUrl ? entry.streamUrl : undefined;
       if (!ytVideoId && !streamUrl && (!altYtVideoIds || altYtVideoIds.length === 0)) continue;
@@ -180,12 +193,13 @@ function loadInitialResolvedCache(): Map<string, Partial<Track>> {
 }
 const PREFS_KEY = 'melodix_prefs_v1';
 const LISTENING_STORAGE_KEY = 'melodix_listening_v1';
-const HOME_FEED_CACHE_KEY = 'melodix:homeFeedCache:v1';
+const HOME_FEED_CACHE_KEY = 'melodix:homeFeedCache:v2';
 const FALLBACK_ART = '/pwa-512x512.png';
 
 function loadCachedHomeFeed(): HomeFeedData | null {
   if (typeof window === 'undefined') return null;
   try {
+    window.localStorage.removeItem('melodix:homeFeedCache:v1');
     const raw = window.localStorage.getItem(HOME_FEED_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<HomeFeedData> | null;
@@ -221,6 +235,7 @@ const DEFAULT_PERSISTED: PersistedLibraryState = {
   eqPreset: 'flat',
   eqGains: [0, 0, 0, 0, 0],
   savedStreamTracks: [],
+  followedArtists: [],
 };
 
 function loadInitialState(): PersistedLibraryState {
@@ -376,6 +391,11 @@ export default function App() {
   const [savedStreamTracks, setSavedStreamTracks] = useState<Track[]>(
     initialPersisted.savedStreamTracks ?? [],
   );
+  const [followedArtists, setFollowedArtists] = useState<FollowedArtist[]>(
+    initialPersisted.followedArtists ?? [],
+  );
+  const [followedArtistTracks, setFollowedArtistTracks] = useState<Track[]>([]);
+  const followedFetchTriedRef = useRef<Set<string>>(new Set());
   const [streamSessionTracks, setStreamSessionTracks] = useState<Track[]>(() => {
     if (!initialCachedFeed) return [];
     return initialCachedFeed.charts.length > 0
@@ -433,6 +453,11 @@ export default function App() {
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('all');
   const [playbackRate, setPlaybackRate] = useState(1);
+  const [blockedTrackNotice, setBlockedTrackNotice] = useState<{
+    trackId: string;
+    title: string;
+    ytVideoId?: string;
+  } | null>(null);
 
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [newPlaylistOpen, setNewPlaylistOpen] = useState(false);
@@ -478,6 +503,7 @@ export default function App() {
   const currentUserRef = useRef<User | null>(null);
   const playlistsRef = useRef<Playlist[]>(playlists);
   const favoriteIdsRef = useRef<string[]>(favoriteIds);
+  const followedArtistsRef = useRef<FollowedArtist[]>(followedArtists);
   const activeSyncedRoomRef = useRef<TogetherRoomRecord | null>(null);
   const syncedRoomQueueRef = useRef<TogetherQueueItem[]>([]);
   const isApplyingRemoteSyncRef = useRef(false);
@@ -496,6 +522,10 @@ export default function App() {
   useEffect(() => {
     playlistsRef.current = playlists;
   }, [playlists]);
+
+  useEffect(() => {
+    followedArtistsRef.current = followedArtists;
+  }, [followedArtists]);
 
   useEffect(() => {
     favoriteIdsRef.current = favoriteIds;
@@ -720,11 +750,14 @@ export default function App() {
   const allKnownTracks = useMemo(() => {
     const map = new Map<string, Track>();
     for (const t of libraryTracks) map.set(t.id, t);
+    for (const t of followedArtistTracks) {
+      if (!map.has(t.id)) map.set(t.id, t);
+    }
     for (const t of streamSessionTracks) {
       if (!map.has(t.id)) map.set(t.id, t);
     }
     return Array.from(map.values());
-  }, [libraryTracks, streamSessionTracks]);
+  }, [libraryTracks, followedArtistTracks, streamSessionTracks]);
 
   const genres = useMemo(() => getGenresFromTracks(libraryTracks), [libraryTracks]);
 
@@ -786,12 +819,42 @@ export default function App() {
         eqPreset,
         eqGains,
         savedStreamTracks,
+        followedArtists,
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage quota issues
     }
-  }, [favoriteIds, playlists, volume, eqPreset, eqGains, savedStreamTracks]);
+  }, [favoriteIds, playlists, volume, eqPreset, eqGains, savedStreamTracks, followedArtists]);
+
+  // Fetch extra songs for up to 3 followed artists so recommendations surface more of their music
+  useEffect(() => {
+    if (followedArtists.length === 0) return;
+    const toFetch = followedArtists
+      .slice(0, 3)
+      .filter((a) => !followedFetchTriedRef.current.has(a.id));
+    if (toFetch.length === 0) return;
+    let cancelled = false;
+    for (const artist of toFetch) {
+      followedFetchTriedRef.current.add(artist.id);
+      void fetch(`/api/music/search?q=${encodeURIComponent(artist.name)}&source=all`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { tracks?: Track[] } | null) => {
+          if (cancelled || !data?.tracks || !Array.isArray(data.tracks)) return;
+          const topFew = data.tracks.slice(0, 6);
+          if (topFew.length === 0) return;
+          setFollowedArtistTracks((prev) => {
+            const seen = new Set(prev.map((t) => t.id));
+            const additions = topFew.filter((t) => t && t.id && !seen.has(t.id));
+            return additions.length > 0 ? [...additions, ...prev].slice(0, 60) : prev;
+          });
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [followedArtists]);
 
   useEffect(() => {
     try {
@@ -821,6 +884,7 @@ export default function App() {
     playlists,
     favoriteIds,
     savedStreamTracks,
+    followedArtists,
     allKnownTracks,
     listeningEvents,
   });
@@ -832,6 +896,7 @@ export default function App() {
     playlists,
     favoriteIds,
     savedStreamTracks,
+    followedArtists,
     allKnownTracks,
     listeningEvents,
   };
@@ -964,6 +1029,20 @@ export default function App() {
             .sort((a, b) => b.playedAtMs - a.playedAtMs)
             .slice(0, 500);
           setListeningEvents(mergedEvents);
+
+          // Merge followed artists
+          const followedMap = new Map<string, FollowedArtist>();
+          for (const fa of cloud.followedArtists) followedMap.set(fa.id, fa);
+          for (const fa of snap.followedArtists) {
+            if (!followedMap.has(fa.id)) {
+              followedMap.set(fa.id, fa);
+              void syncFollowedArtistUpsert(user.uid, fa).catch(() => {});
+            }
+          }
+          const mergedFollowed = Array.from(followedMap.values())
+            .sort((a, b) => b.followedAtMs - a.followedAtMs)
+            .slice(0, 200);
+          setFollowedArtists(mergedFollowed);
 
           cloudHydratedUidRef.current = user.uid;
         })
@@ -1335,6 +1414,7 @@ export default function App() {
           });
       },
       onPlaybackStarted: (startedTrack) => {
+        setBlockedTrackNotice((prev) => (prev && prev.trackId === startedTrack.id ? null : prev));
         if (startedTrack.ytVideoId && !startedTrack.streamUrl) {
           const prev = resolvedTrackCacheRef.current.get(startedTrack.id);
           if (prev?.ytVideoId !== startedTrack.ytVideoId) {
@@ -1415,17 +1495,34 @@ export default function App() {
         if (failedVideoId) failedSet.add(failedVideoId);
         if (!failedVideoId && failedYtTrack.ytVideoId) failedSet.add(failedYtTrack.ytVideoId);
 
+        const markPlaybackBlocked = () => {
+          if (currentTrackIdRef.current !== failedYtTrack.id) return;
+          const watchId = Array.from(failedSet!)[0] || failedYtTrack.ytVideoId || failedVideoId;
+          engineRef.current?.pause();
+          setIsPlaying(false);
+          setBlockedTrackNotice({
+            trackId: failedYtTrack.id,
+            title: `${failedYtTrack.title} · ${failedYtTrack.artist}`,
+            ytVideoId: watchId,
+          });
+        };
+
         const tryAlternateYouTube = () => {
           if (currentTrackIdRef.current !== failedYtTrack.id) return;
           const attempts = ytAltAttemptsRef.current.get(failedYtTrack.id) ?? 0;
-          if (attempts >= 4) return;
+          if (attempts >= 4) {
+            markPlaybackBlocked();
+            return;
+          }
           ytAltAttemptsRef.current.set(failedYtTrack.id, attempts + 1);
 
           const cachedEntry = resolvedTrackCacheRef.current.get(failedYtTrack.id);
-          const localCandidates = [
-            ...(failedYtTrack.altYtVideoIds ?? []),
-            ...(cachedEntry?.altYtVideoIds ?? []),
-          ].filter((id): id is string => Boolean(id) && !failedSet!.has(id));
+          const localCandidates = Array.from(
+            new Set([
+              ...(failedYtTrack.altYtVideoIds ?? []),
+              ...(cachedEntry?.altYtVideoIds ?? []),
+            ]),
+          ).filter((id): id is string => typeof id === 'string' && id.length > 0 && !failedSet!.has(id));
 
           if (localCandidates.length > 0) {
             const nextVid = localCandidates[0];
@@ -1436,12 +1533,6 @@ export default function App() {
               ytVideoId: nextVid,
               altYtVideoIds: remainingAlts,
             };
-            persistResolvedCacheEntry(failedYtTrack.id, {
-              ...cachedEntry,
-              ytVideoId: nextVid,
-              altYtVideoIds: remainingAlts,
-            });
-            patchTrackEverywhere(patched);
             engineRef.current?.loadTrack(patched, isPlayingRef.current);
             return;
           }
@@ -1475,10 +1566,13 @@ export default function App() {
                   altResolved?.ytVideoId,
                   ...(altResolved?.altYtVideoIds ?? []),
                 ].find((id): id is string => typeof id === 'string' && id.length > 0 && !failedSet!.has(id));
-                if (!nextVid) return;
-                const remainingAlts = (altResolved?.altYtVideoIds ?? []).filter(
-                  (id) => id !== nextVid && !failedSet!.has(id),
-                );
+                if (!nextVid) {
+                  markPlaybackBlocked();
+                  return;
+                }
+                const remainingAlts = Array.from(
+                  new Set(altResolved?.altYtVideoIds ?? []),
+                ).filter((id) => id !== nextVid && !failedSet!.has(id));
                 const patched: Track = {
                   ...failedYtTrack,
                   streamUrl: undefined,
@@ -1491,16 +1585,12 @@ export default function App() {
                   formatLabel: altResolved?.formatLabel ?? failedYtTrack.formatLabel,
                   sampleRateLabel: altResolved?.sampleRateLabel ?? failedYtTrack.sampleRateLabel,
                 };
-                persistResolvedCacheEntry(failedYtTrack.id, {
-                  ...resolvedTrackCacheRef.current.get(failedYtTrack.id),
-                  ytVideoId: nextVid,
-                  altYtVideoIds: remainingAlts,
-                });
-                patchTrackEverywhere(patched);
                 engineRef.current?.loadTrack(patched, isPlayingRef.current);
               },
             )
-            .catch(() => {});
+            .catch(() => {
+              markPlaybackBlocked();
+            });
         };
 
         // Tier 1: Direct 320kbps MP4/AAC backup if already cached and not previously stalled
@@ -1521,6 +1611,9 @@ export default function App() {
             artist: failedYtTrack.artist,
             prefer: 'stream',
           });
+          if (failedYtTrack.durationSec > 45) {
+            params.set('duration', String(Math.round(failedYtTrack.durationSec)));
+          }
           if (failedYtTrack.collaborators && failedYtTrack.collaborators.length > 0) {
             params.set('collab', failedYtTrack.collaborators.join(','));
           }
@@ -1804,6 +1897,9 @@ export default function App() {
           artist: effectiveTrack.artist,
           prefer: 'stream',
         });
+        if (effectiveTrack.durationSec > 45) {
+          params.set('duration', String(Math.round(effectiveTrack.durationSec)));
+        }
         void fetch(`/api/music/resolve?${params.toString()}`)
           .then((res) => (res.ok ? res.json() : null))
           .then((resolved: { streamUrl?: string; durationSec?: number; formatLabel?: string; sampleRateLabel?: string } | null) => {
@@ -1946,6 +2042,7 @@ export default function App() {
       if (!engine) return;
 
       const startCurrentTrack = () => {
+        setBlockedTrackNotice(null);
         if (isCapacitorNative() && track.sourceType === 'stream' && !track.streamUrl) {
           resolveAndLoadTrack(track, true);
         } else {
@@ -1970,10 +2067,12 @@ export default function App() {
         }
       } else {
         // Launch audio/resolve on the very first microtask before React state reconciles
+        setBlockedTrackNotice(null);
         nativeRetryTriedRef.current.delete(track.id);
         remoteFallbackTriedRef.current.delete(track.id);
         ytFallbackTriedRef.current.delete(track.id);
         ytAltAttemptsRef.current.delete(track.id);
+        failedYtIdsRef.current.delete(track.id);
         currentTrackIdRef.current = track.id;
         resolveAndLoadTrack(track, true);
         setCurrentTrackId(track.id);
@@ -2642,6 +2741,7 @@ export default function App() {
         eqPreset,
         eqGains,
         savedStreamTracks,
+        followedArtists,
       },
       preferences,
     };
@@ -2652,7 +2752,29 @@ export default function App() {
     a.download = `melodix-backup-${toLocalDateKey(Date.now())}.json`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [favoriteIds, playlists, volume, eqPreset, eqGains, savedStreamTracks, preferences]);
+  }, [favoriteIds, playlists, volume, eqPreset, eqGains, savedStreamTracks, followedArtists, preferences]);
+
+  const handleToggleFollowArtist = useCallback(
+    (artist: { name: string; browseId?: string; avatarUrl?: string; subtitle?: string }) => {
+      if (!artist.name.trim()) return;
+      const { next, added, record } = toggleFollowedArtistInList(followedArtistsRef.current, artist);
+      followedArtistsRef.current = next;
+      setFollowedArtists(next);
+      const uid = currentUserRef.current?.uid;
+      if (uid) {
+        if (added) {
+          void syncFollowedArtistUpsert(uid, record).catch((err) => {
+            console.error('Error guardando artista seguido en Firestore:', err);
+          });
+        } else {
+          void syncFollowedArtistDelete(uid, record.id).catch((err) => {
+            console.error('Error eliminando artista seguido en Firestore:', err);
+          });
+        }
+      }
+    },
+    [],
+  );
 
   const handleImportBackup = useCallback(async (file: File) => {
     const text = await file.text();
@@ -2667,6 +2789,9 @@ export default function App() {
     setEqPreset(sanitized.eqPreset);
     setEqGains(sanitized.eqGains);
     setSavedStreamTracks(sanitized.savedStreamTracks ?? []);
+    if (sanitized.followedArtists) {
+      setFollowedArtists(sanitized.followedArtists);
+    }
     engineRef.current?.setVolume(sanitized.volume);
     engineRef.current?.setEqGains(sanitized.eqGains);
     if (parsed.preferences && typeof parsed.preferences === 'object') {
@@ -2956,6 +3081,7 @@ export default function App() {
                 isAdmin={isAdmin}
                 language={preferences.language}
                 listeningEvents={listeningEvents}
+                followedArtists={followedArtists}
                 onRetry={loadFeed}
                 onPlayTrack={playSpecificTrack}
                 onPrefetchTrack={prefetchTrack}
@@ -2975,11 +3101,13 @@ export default function App() {
                 currentTrackId={currentTrackId}
                 isPlaying={isPlaying}
                 favoriteIds={favoriteIds}
+                followedArtists={followedArtists}
                 onPlayTrack={(track, queue, openLyrics) =>
                   playSpecificTrack(track, queue, openLyrics)
                 }
                 onPrefetchTrack={prefetchTrack}
                 onToggleFavorite={handleToggleFavoriteTrack}
+                onToggleFollowArtist={handleToggleFollowArtist}
                 onOpenAddToPlaylist={(track) => {
                   rememberStreamTrack(track);
                   setAddToPlaylistTrack(track);
@@ -2994,8 +3122,10 @@ export default function App() {
                 currentTrackId={currentTrackId}
                 isPlaying={isPlaying}
                 favoriteIds={favoriteIds}
+                followedArtists={followedArtists}
                 onPlayTrack={playSpecificTrack}
                 onToggleFavorite={handleToggleFavoriteTrack}
+                onToggleFollowArtist={handleToggleFollowArtist}
                 onOpenAddToPlaylist={(track) => {
                   rememberStreamTrack(track);
                   setAddToPlaylistTrack(track);
@@ -3407,6 +3537,40 @@ export default function App() {
           </div>
         </main>
       </div>
+
+      {blockedTrackNotice && blockedTrackNotice.trackId === currentTrackId && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="px-3 sm:px-4 py-2 bg-[#161026]/90 backdrop-blur-md border-t border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs text-[#F5F3FF]"
+        >
+          <span className="truncate min-w-0">
+            <span className="font-semibold">{blockedTrackNotice.title}:</span>{' '}
+            YouTube bloqueó esta pista aquí (en la app APK suena directa).
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            {blockedTrackNotice.ytVideoId && (
+              <a
+                href={`https://www.youtube.com/watch?v=${encodeURIComponent(blockedTrackNotice.ytVideoId)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 border border-white/15 font-medium text-[#F5F3FF] transition-colors"
+              >
+                <span>Abrir en YouTube</span>
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => setBlockedTrackNotice(null)}
+              aria-label="Cerrar aviso"
+              className="p-1 rounded-md text-[#C4B5FD] hover:text-[#F5F3FF] hover:bg-white/10 transition-colors"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <TransportBar
         currentTrack={currentTrack}
