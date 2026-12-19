@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   ChevronRight,
   Disc3,
@@ -13,14 +13,20 @@ import {
   Play,
   RefreshCw,
   Search,
+  Sparkles,
   UserCheck,
   UserPlus,
   X,
 } from 'lucide-react';
-import type { ArtistSummary, FollowedArtist, Track } from '../types/music';
+import type { ArtistAlbum, ArtistSummary, FollowedArtist, Track } from '../types/music';
 import { isArtistFollowed } from '../utils/followedArtists';
 import { formatDuration } from '../utils/playerLogic';
 import type { HomeFeedData } from './HomeView';
+import {
+  SearchSuggestionsDropdown,
+  useSearchSuggestions,
+  type SearchSuggestionItem,
+} from './SearchSuggestionsDropdown';
 
 const FALLBACK_ART = '/pwa-512x512.png';
 
@@ -36,6 +42,12 @@ const QUICK_TOPICS = [
 
 type SearchSource = 'all' | 'ytmusic' | 'audius';
 
+const CLIENT_SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+const clientSearchCache = new Map<
+  string,
+  { artist: ArtistSummary | null; tracks: Track[]; didYouMean: string | null; expiresAt: number }
+>();
+
 interface ExploreViewProps {
   initialFeed: HomeFeedData | null;
   externalSearchRequest: { query: string; nonce: number } | null;
@@ -50,6 +62,7 @@ interface ExploreViewProps {
   onToggleFollowArtist?: (artist: { name: string; browseId?: string; avatarUrl?: string; subtitle?: string }) => void;
   onOpenAddToPlaylist: (track: Track) => void;
   onOpenArtist: (artistName: string, artistId?: string) => void;
+  onOpenAlbum?: (album: ArtistAlbum, artistName: string, artistId?: string) => void;
   onRefreshFeed: () => void;
 }
 
@@ -67,10 +80,13 @@ export function ExploreView({
   onToggleFollowArtist,
   onOpenAddToPlaylist,
   onOpenArtist,
+  onOpenAlbum,
   onRefreshFeed,
 }: ExploreViewProps) {
-  const [queryInput, setQueryInput] = useState('');
-  const [activeQuery, setActiveQuery] = useState('');
+  const initialExtQuery = externalSearchRequest?.query?.trim() ?? '';
+  const [queryInput, setQueryInput] = useState(initialExtQuery);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [activeQuery, setActiveQuery] = useState(initialExtQuery);
   const [sourceFilter, setSourceFilter] = useState<SearchSource>(defaultSource);
 
   useEffect(() => {
@@ -79,8 +95,23 @@ export function ExploreView({
 
   const [matchedArtist, setMatchedArtist] = useState<ArtistSummary | null>(null);
   const [searchResults, setSearchResults] = useState<Track[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [didYouMean, setDidYouMean] = useState<string | null>(null);
+  const [loading, setLoading] = useState(Boolean(initialExtQuery));
   const [errorMsg, setErrorMsg] = useState('');
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const lastExternalNonceRef = useRef<number | null>(null);
+  const sourceFilterRef = useRef<SearchSource>(sourceFilter);
+  sourceFilterRef.current = sourceFilter;
+  const exploreSuggest = useSearchSuggestions(queryInput, searchFocused);
+
+  useEffect(() => () => {
+    if (searchAbortRef.current) {
+      searchAbortRef.current.abort();
+      searchAbortRef.current = null;
+      // Allow React StrictMode remount to re-run the aborted initial external search
+      lastExternalNonceRef.current = null;
+    }
+  }, []);
 
   const defaultTracks = useMemo(
     () => initialFeed?.charts ?? initialFeed?.audius ?? [],
@@ -91,47 +122,150 @@ export function ExploreView({
 
   const runSearch = useCallback(async (q: string, source: SearchSource) => {
     const trimmed = q.trim();
+    searchAbortRef.current?.abort();
+    searchAbortRef.current = null;
     if (!trimmed) {
       setActiveQuery('');
       setMatchedArtist(null);
+      setDidYouMean(null);
+      setLoading(false);
       return;
     }
+    const cacheKey = `${source}::${trimmed.toLowerCase()}`;
     setActiveQuery(trimmed);
-    setLoading(true);
     setErrorMsg('');
+
+    const cached = clientSearchCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      setMatchedArtist(cached.artist);
+      setSearchResults(cached.tracks);
+      setDidYouMean(cached.didYouMean);
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    setLoading(true);
     try {
       const params = new URLSearchParams({ q: trimmed, source });
-      const res = await fetch(`/api/music/search?${params.toString()}`);
+      const res = await fetch(`/api/music/search?${params.toString()}`, {
+        signal: controller.signal,
+      });
       if (!res.ok) throw new Error('Error de búsqueda');
-      const data = (await res.json()) as { artist?: ArtistSummary | null; tracks?: Track[] };
-      setMatchedArtist(data.artist ?? null);
-      setSearchResults(Array.isArray(data.tracks) ? data.tracks : []);
-    } catch {
+      const data = (await res.json()) as {
+        artist?: ArtistSummary | null;
+        tracks?: Track[];
+        didYouMean?: string | null;
+      };
+      if (controller.signal.aborted) return;
+      const artist = data.artist ?? null;
+      const tracks = Array.isArray(data.tracks) ? data.tracks : [];
+      const dym =
+        typeof data.didYouMean === 'string' && data.didYouMean.trim()
+          ? data.didYouMean.trim()
+          : null;
+      if (tracks.length > 0 || artist || dym) {
+        if (clientSearchCache.size > 60) {
+          const oldest = clientSearchCache.keys().next().value;
+          if (oldest) clientSearchCache.delete(oldest);
+        }
+        clientSearchCache.set(cacheKey, {
+          artist,
+          tracks,
+          didYouMean: dym,
+          expiresAt: Date.now() + CLIENT_SEARCH_CACHE_TTL_MS,
+        });
+      }
+      setMatchedArtist(artist);
+      setSearchResults(tracks);
+      setDidYouMean(dym);
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
       setErrorMsg('No se pudo completar la búsqueda en los servicios externos.');
       setMatchedArtist(null);
       setSearchResults([]);
+      setDidYouMean(null);
     } finally {
-      setLoading(false);
+      if (searchAbortRef.current === controller) {
+        searchAbortRef.current = null;
+      }
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    if (externalSearchRequest?.query.trim()) {
-      setQueryInput(externalSearchRequest.query);
-      void runSearch(externalSearchRequest.query, sourceFilter);
+    if (!externalSearchRequest?.query.trim()) return;
+    if (lastExternalNonceRef.current === externalSearchRequest.nonce) return;
+    lastExternalNonceRef.current = externalSearchRequest.nonce;
+    setQueryInput(externalSearchRequest.query);
+    void runSearch(externalSearchRequest.query, sourceFilterRef.current);
+  }, [externalSearchRequest, runSearch]);
+
+  const handlePickSuggestQuery = (value: string) => {
+    setQueryInput(value);
+    setSearchFocused(false);
+    exploreSuggest.resetSelection();
+    void runSearch(value, sourceFilter);
+  };
+
+  const handlePickSuggestArtist = (artist: ArtistSummary) => {
+    setSearchFocused(false);
+    exploreSuggest.resetSelection();
+    onOpenArtist(artist.name, artist.browseId);
+  };
+
+  const handlePickSuggestItem = (item: SearchSuggestionItem) => {
+    setSearchFocused(false);
+    exploreSuggest.resetSelection();
+    if (item.kind === 'album' && item.albumId && onOpenAlbum) {
+      onOpenAlbum(
+        {
+          browseId: item.albumId,
+          title: item.title,
+          year: item.year || String(new Date().getFullYear()),
+          typeLabel: 'Álbum',
+          coverUrl: item.coverUrl,
+        },
+        item.artist,
+        item.artistBrowseId,
+      );
+      return;
     }
-  }, [externalSearchRequest, runSearch, sourceFilter]);
+    if (item.track) {
+      onPlayTrack(item.track, [item.track], false);
+      return;
+    }
+    setQueryInput(item.title);
+    void runSearch(item.title, sourceFilter);
+  };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
+    if (searchFocused && exploreSuggest.activeIndex >= 0) {
+      const entry = exploreSuggest.navEntries[exploreSuggest.activeIndex];
+      if (entry) {
+        if (entry.kind === 'didYouMean' || entry.kind === 'query') handlePickSuggestQuery(entry.value);
+        else if (entry.kind === 'artist') handlePickSuggestArtist(entry.artist);
+        else handlePickSuggestItem(entry.item);
+        return;
+      }
+    }
+    setSearchFocused(false);
+    exploreSuggest.resetSelection();
     void runSearch(queryInput, sourceFilter);
   };
 
   const handleSelectTopic = (topicQuery: string) => {
     setQueryInput(topicQuery);
+    setSearchFocused(false);
+    exploreSuggest.resetSelection();
     if (!topicQuery) {
       setActiveQuery('');
       setMatchedArtist(null);
+      setDidYouMean(null);
       if (defaultTracks.length === 0) {
         onRefreshFeed();
       }
@@ -152,7 +286,7 @@ export function ExploreView({
   return (
     <section aria-label="Explorar música en streaming" className="flex flex-col gap-6">
       {/* Compact Search & Topic Header */}
-      <div className="rounded-xl border border-[#2C204A] bg-gradient-to-br from-[#20133D] via-[#140E24] to-[#100B1C] p-3 sm:p-4 flex flex-col gap-2.5">
+      <div className="relative z-20 rounded-xl border border-[#2C204A] bg-gradient-to-br from-[#20133D] via-[#140E24] to-[#100B1C] p-3 sm:p-4 flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight text-[#F5F3FF]">
             Explorar
@@ -168,7 +302,26 @@ export function ExploreView({
             <input
               type="search"
               value={queryInput}
-              onChange={(e) => setQueryInput(e.target.value)}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
+              onChange={(e) => {
+                setQueryInput(e.target.value);
+                setSearchFocused(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setSearchFocused(true);
+                  exploreSuggest.moveSelection(1);
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setSearchFocused(true);
+                  exploreSuggest.moveSelection(-1);
+                } else if (e.key === 'Escape') {
+                  setSearchFocused(false);
+                  exploreSuggest.resetSelection();
+                }
+              }}
               placeholder="Buscar canción o artista..."
               aria-label="Buscar música en servicios de streaming"
               className="w-full rounded-lg border border-[#352759] bg-[#0A0713] pl-9 pr-8 py-2 text-sm text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none"
@@ -182,6 +335,22 @@ export function ExploreView({
               >
                 <X className="h-3.5 w-3.5" />
               </button>
+            )}
+
+            {searchFocused && queryInput.trim().length >= 2 && (
+              <SearchSuggestionsDropdown
+                query={queryInput}
+                data={exploreSuggest.data}
+                loading={exploreSuggest.loading}
+                showDidYouMean={exploreSuggest.showDidYouMean}
+                activeIndex={exploreSuggest.activeIndex}
+                onHoverIndex={exploreSuggest.setActiveIndex}
+                followedArtists={followedArtists}
+                onSelectQuery={handlePickSuggestQuery}
+                onSelectArtist={handlePickSuggestArtist}
+                onSelectItem={handlePickSuggestItem}
+                onToggleFollowArtist={onToggleFollowArtist}
+              />
             )}
           </div>
           <button
@@ -254,6 +423,26 @@ export function ExploreView({
           </p>
         </div>
       )}
+
+      {/* Did you mean banner */}
+      {!loading &&
+        activeQuery &&
+        didYouMean &&
+        didYouMean.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '') !==
+          activeQuery.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '') && (
+          <div className="flex items-center gap-2 text-xs text-[#A79EC4] -mt-2">
+            <Sparkles className="h-3.5 w-3.5 text-[#C084FC] shrink-0" aria-hidden="true" />
+            <span>¿Quisiste decir</span>
+            <button
+              type="button"
+              onClick={() => handlePickSuggestQuery(didYouMean)}
+              className="font-semibold text-[#F5F3FF] underline decoration-[#A855F7] underline-offset-2 hover:text-[#C084FC] transition-colors"
+            >
+              {didYouMean}
+            </button>
+            <span>?</span>
+          </div>
+        )}
 
       {/* Matched Artist Card when searching an artist */}
       {!loading && activeQuery && matchedArtist && (

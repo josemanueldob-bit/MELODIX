@@ -75,7 +75,7 @@ export function DesktopStartupSplash({
         }, 180)
       : null;
 
-    const maxWaitMs = reducedMotion ? 450 : 3150;
+    const maxWaitMs = reducedMotion ? 300 : isMobileOrNative ? 1500 : 1900;
     const endTimer = window.setTimeout(() => {
       skipIntro();
     }, maxWaitMs);
@@ -100,17 +100,17 @@ export function DesktopStartupSplash({
   useEffect(() => {
     if (!mounted || !isReady || exitStartedRef.current) return;
     const elapsed = Date.now() - mountedAtRef.current;
-    const minDisplayMs = reducedMotion ? 200 : 2850;
+    const minDisplayMs = reducedMotion ? 150 : isMobileOrNative ? 650 : 900;
     const remaining = Math.max(0, minDisplayMs - elapsed);
     const timer = window.setTimeout(() => {
       skipIntro();
     }, remaining);
     return () => window.clearTimeout(timer);
-  }, [mounted, isReady, reducedMotion, skipIntro]);
+  }, [mounted, isReady, reducedMotion, isMobileOrNative, skipIntro]);
 
   if (!mounted) return null;
 
-  const splashDuration = '3s';
+  const splashDuration = isMobileOrNative ? '1.35s' : '1.75s';
 
   return (
     <div

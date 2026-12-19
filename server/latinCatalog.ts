@@ -1058,13 +1058,19 @@ class LatinCatalogStore {
         tracks: [] as Array<{ artist: LatinArtistRecord; track: CatalogTrackRecord }>,
       };
     }
+    const compactQ = normQ.replace(/\s+/g, '');
 
     let matchedArtist = this.findArtist(query);
     if (!matchedArtist) {
       matchedArtist =
         Array.from(this.bySlug.values()).find((a) => {
           const an = normLatinText(a.name);
-          return an.includes(normQ) || (normQ.length >= 4 && normQ.includes(an));
+          const ac = an.replace(/\s+/g, '');
+          return (
+            an.includes(normQ) ||
+            (compactQ.length >= 3 && ac.includes(compactQ)) ||
+            (normQ.length >= 4 && normQ.includes(an))
+          );
         }) ?? null;
     }
 
@@ -1077,19 +1083,22 @@ class LatinCatalogStore {
 
     for (const artist of this.bySlug.values()) {
       const artistNorm = normLatinText(artist.name);
-      const artistMatches = artistNorm.includes(normQ);
+      const artistCompact = artistNorm.replace(/\s+/g, '');
+      const artistMatches =
+        artistNorm.includes(normQ) || (compactQ.length >= 3 && artistCompact.includes(compactQ));
 
       for (const rel of artist.releases) {
         for (const tr of rel.tracks) {
           if (seenCanonical.has(tr.canonicalId)) continue;
           const titleNorm = normLatinText(tr.title);
+          const titleCompact = titleNorm.replace(/\s+/g, '');
           const albumNorm = normLatinText(tr.album);
           const collabNorm = tr.collaborators.map(normLatinText).join(' ');
 
           let score = 0;
-          if (titleNorm === normQ) score = 100;
-          else if (titleNorm.startsWith(normQ)) score = 80;
-          else if (titleNorm.includes(normQ)) score = 60;
+          if (titleNorm === normQ || (compactQ.length >= 3 && titleCompact === compactQ)) score = 100;
+          else if (titleNorm.startsWith(normQ) || (compactQ.length >= 3 && titleCompact.startsWith(compactQ))) score = 80;
+          else if (titleNorm.includes(normQ) || (compactQ.length >= 4 && titleCompact.includes(compactQ))) score = 60;
           else if (artistMatches && rel.releaseType !== 'Single') score = 45;
           else if (artistMatches) score = 35;
           else if (albumNorm.includes(normQ)) score = 30;

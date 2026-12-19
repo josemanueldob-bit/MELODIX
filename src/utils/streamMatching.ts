@@ -184,3 +184,33 @@ export function getGreetingByHour(hour: number, lang: 'es' | 'en' = 'es'): strin
   if (hour >= 13 && hour < 20) return 'Buenas tardes';
   return 'Buenas noches';
 }
+
+export interface PinnedYouTubeTrack {
+  ytVideoId: string;
+  altYtVideoIds: string[];
+  durationSec: number;
+}
+
+export function getPinnedYouTubeTrack(title: string, artist: string): PinnedYouTubeTrack | null {
+  const normTitle = normalizeMatchText(title);
+  const normArtist = normalizeMatchText(artist);
+
+  if (normTitle.includes('quiero mas') && normArtist.includes('la pantera')) {
+    return {
+      ytVideoId: 'baieKyREmJQ',
+      altYtVideoIds: ['OI-ofZNs5js', 'jQPfH8uj71Q'],
+      durationSec: 152,
+    };
+  }
+
+  if (normTitle.includes('la graciosa') && normArtist.includes('quevedo')) {
+    return {
+      ytVideoId: 'Kev3r6W4TPo',
+      altYtVideoIds: ['XIhVeTBHE8c', '4dpn9FIORh8', 'xebF5OtpDso', 'hboxhxGh4Gg'],
+      durationSec: 257,
+    };
+  }
+
+  return null;
+}
+

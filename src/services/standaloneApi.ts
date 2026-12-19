@@ -1434,16 +1434,222 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     return jsonResponse(payload);
   }
 
+  if (pathname === '/api/music/suggest') {
+    const rawQ = url.searchParams.get('q')?.trim().slice(0, 80) ?? '';
+    const normQ = normText(rawQ);
+    if (!rawQ || normQ.length < 2) {
+      return jsonResponse({ queries: [], artist: null, items: [], didYouMean: null });
+    }
+    const compactQ = normQ.replace(/\s+/g, '');
+    const [esCat, latCat] = await Promise.all([loadSpanishCatalog(), loadLatinCatalog()]);
+    const queries: string[] = [];
+    const seenQ = new Set<string>();
+    const pushQ = (q: string) => {
+      const cleaned = q.trim();
+      const k = normText(cleaned);
+      if (!cleaned || k.length < 2 || k === 'morad' || seenQ.has(k)) return;
+      seenQ.add(k);
+      queries.push(cleaned);
+    };
+
+    let artist: ApiArtistSummary | null = null;
+    const items: Array<{
+      id: string;
+      kind: 'track' | 'album';
+      title: string;
+      subtitle: string;
+      coverUrl?: string;
+      artist: string;
+      artistBrowseId?: string;
+      albumId?: string;
+      year?: string;
+      track?: ApiTrack;
+    }> = [];
+    const candidates: Array<{ name: string; popularity?: number }> = [];
+
+    const checkLocalArtist = (a: { slug: string; name: string; avatarUrl?: string; category?: string; primaryGenre?: string }, isLatin: boolean) => {
+      if (a.slug === 'morad') return;
+      const na = normText(a.name);
+      const ca = na.replace(/\s+/g, '');
+      if (na.includes(normQ) || (compactQ.length >= 2 && ca.includes(compactQ))) {
+        candidates.push({ name: a.name, popularity: isLatin ? 800_000 : 500_000 });
+        if (!artist) {
+          artist = {
+            browseId: isLatin ? `lat-cat-${a.slug}` : `es-cat-${a.slug}`,
+            name: a.name,
+            subtitle: 'Artista',
+            avatarUrl: a.avatarUrl,
+          };
+        }
+        pushQ(a.name.toLowerCase());
+      }
+    };
+    esCat?.artists.forEach((a) => checkLocalArtist(a, false));
+    latCat?.artists.forEach((a) => checkLocalArtist(a, true));
+
+    const fetchDz = async <T,>(dzUrl: string): Promise<T | null> => {
+      try {
+        const r = await fetch(dzUrl, { signal: AbortSignal.timeout(900) });
+        if (!r.ok) return null;
+        return (await r.json()) as T;
+      } catch {
+        return null;
+      }
+    };
+
+    const [dzArt, dzTr] = await Promise.all([
+      fetchDz<{ data?: Array<{ id?: number; name?: string; nb_fan?: number; picture_big?: string; picture_medium?: string }> }>(
+        `https://api.deezer.com/search/artist?q=${encodeURIComponent(rawQ)}&limit=6`,
+      ),
+      fetchDz<{ data?: Array<{ id?: number; title?: string; duration?: number; artist?: { id?: number; name?: string }; album?: { id?: number; title?: string; cover_big?: string; cover_medium?: string } }> }>(
+        `https://api.deezer.com/search/track?q=${encodeURIComponent(rawQ)}&limit=5`,
+      ),
+    ]);
+
+    const dzArtists = (dzArt?.data ?? []).filter((a) => a.id && a.name && normText(a.name) !== 'morad');
+    dzArtists.sort((a, b) => (b.nb_fan ?? 0) - (a.nb_fan ?? 0));
+    const bestDz =
+      dzArtists.find((a) => normText(a.name ?? '').startsWith(normQ) || normText(a.name ?? '').replace(/\s+/g, '').startsWith(compactQ)) ??
+      dzArtists.find((a) => normText(a.name ?? '').includes(normQ)) ??
+      dzArtists[0];
+    if (bestDz?.id && bestDz.name) {
+      candidates.push({ name: bestDz.name, popularity: bestDz.nb_fan ?? 100 });
+      if (!artist) {
+        artist = {
+          browseId: `dz-${bestDz.id}`,
+          name: bestDz.name.trim(),
+          subtitle: 'Artista',
+          avatarUrl: bestDz.picture_big || bestDz.picture_medium,
+        };
+      }
+      pushQ(bestDz.name.toLowerCase());
+    }
+
+    const dzTracks = dzTr?.data ?? [];
+    for (const dt of dzTracks) {
+      if (!dt.title || !dt.artist?.name) continue;
+      pushQ(`${dt.artist.name.toLowerCase()} ${dt.title.replace(/\s*\([^)]+\)/g, '').toLowerCase()}`);
+      if (queries.length >= 4) break;
+    }
+
+    if (dzTracks[0]?.album?.id && dzTracks[0].album.title && dzTracks[0].artist?.name) {
+      items.push({
+        id: `dz-alb-${dzTracks[0].album.id}`,
+        kind: 'album',
+        title: dzTracks[0].album.title.trim(),
+        subtitle: `Álbum · ${dzTracks[0].artist.name.trim()}`,
+        coverUrl: dzTracks[0].album.cover_big || dzTracks[0].album.cover_medium,
+        artist: dzTracks[0].artist.name.trim(),
+        artistBrowseId: dzTracks[0].artist.id ? `dz-${dzTracks[0].artist.id}` : artist?.browseId,
+        albumId: `dz-alb-${dzTracks[0].album.id}`,
+        year: String(new Date().getFullYear()),
+      });
+    }
+    for (const dt of dzTracks) {
+      if (items.length >= 2) break;
+      if (!dt.id || !dt.title || !dt.artist?.name) continue;
+      const track: ApiTrack = {
+        id: `dz-${dt.id}`,
+        title: dt.title.trim(),
+        artist: dt.artist.name.trim(),
+        album: dt.album?.title?.trim() || dt.title.trim(),
+        genre: 'Pop',
+        durationSec: Number(dt.duration) || 180,
+        year: new Date().getFullYear(),
+        coverUrl: dt.album?.cover_big || dt.album?.cover_medium,
+        sourceType: 'stream',
+        streamProvider: 'YouTube Music',
+        isPreview: false,
+        formatLabel: 'Audio HD · Completa',
+        sampleRateLabel: 'Catálogo HD · Completa',
+        artistBrowseId: dt.artist.id ? `dz-${dt.artist.id}` : undefined,
+      };
+      items.push({
+        id: track.id,
+        kind: 'track',
+        title: track.title,
+        subtitle: `Canción · ${track.artist}`,
+        coverUrl: track.coverUrl,
+        artist: track.artist,
+        artistBrowseId: track.artistBrowseId,
+        track,
+      });
+    }
+
+    const exactMatch = candidates.some((c) => normText(c.name) === normQ);
+    const didYouMean = exactMatch
+      ? null
+      : candidates.find((c) => {
+          const nc = normText(c.name);
+          const cc = nc.replace(/\s+/g, '');
+          return cc === compactQ || (nc.startsWith(normQ) && nc.length - normQ.length <= 10);
+        })?.name ?? null;
+
+    return jsonResponse({ queries: queries.slice(0, 4), artist, items: items.slice(0, 2), didYouMean });
+  }
+
   if (pathname === '/api/music/search') {
     const rawQ = url.searchParams.get('q')?.trim() ?? '';
     const source = url.searchParams.get('source') ?? 'all';
-    if (!rawQ) return jsonResponse({ tracks: [], artist: null }, 400);
+    if (!rawQ) return jsonResponse({ tracks: [], artist: null, didYouMean: null }, 400);
 
     const normQ = normText(rawQ);
+    const compactQ = normQ.replace(/\s+/g, '');
     const wantYt = source === 'all' || source === 'ytmusic';
     const wantAudius = source === 'all' || source === 'audius';
 
-    const [esCat, latCat, ytRes, svRes, audRes] = await Promise.all([
+    const fetchDzSearch = async () => {
+      if (!wantYt) return { tracks: [] as ApiTrack[], artist: null as ApiArtistSummary | null };
+      try {
+        const [trRes, artRes] = await Promise.all([
+          fetch(`https://api.deezer.com/search?q=${encodeURIComponent(rawQ)}&limit=16`, {
+            signal: AbortSignal.timeout(1800),
+          }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+          fetch(`https://api.deezer.com/search/artist?q=${encodeURIComponent(rawQ)}&limit=6`, {
+            signal: AbortSignal.timeout(1500),
+          }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        ]);
+        const trData = (trRes as { data?: Array<{ id?: number; title?: string; duration?: number; artist?: { id?: number; name?: string }; album?: { title?: string; cover_big?: string; cover_medium?: string } }> } | null)?.data ?? [];
+        const tracks: ApiTrack[] = trData
+          .filter((item) => item?.id && item.title && item.artist?.name && (item.duration ?? 0) >= 45)
+          .map((item) => ({
+            id: `dz-${item.id}`,
+            title: item.title!.trim(),
+            artist: item.artist!.name!.trim(),
+            album: item.album?.title?.trim() || item.title!.trim(),
+            genre: 'Urbano Latino',
+            durationSec: Number(item.duration) || 180,
+            year: new Date().getFullYear(),
+            coverUrl: item.album?.cover_big || item.album?.cover_medium,
+            sourceType: 'stream',
+            streamProvider: 'YouTube Music',
+            isPreview: false,
+            formatLabel: 'Audio HD · Completa',
+            sampleRateLabel: 'Catálogo HD · Completa',
+            artistBrowseId: item.artist?.id ? `dz-${item.artist.id}` : undefined,
+          }));
+        const artData = ((artRes as { data?: Array<{ id?: number; name?: string; nb_fan?: number; picture_big?: string; picture_medium?: string }> } | null)?.data ?? [])
+          .filter((a) => a?.id && a.name && normText(a.name) !== 'morad')
+          .sort((a, b) => (b.nb_fan ?? 0) - (a.nb_fan ?? 0));
+        const bestArt =
+          artData.find((a) => normText(a.name ?? '').startsWith(normQ) || normText(a.name ?? '').replace(/\s+/g, '').startsWith(compactQ)) ??
+          artData.find((a) => normText(a.name ?? '').includes(normQ)) ??
+          artData[0];
+        const artist: ApiArtistSummary | null = bestArt?.id && bestArt.name
+          ? {
+              browseId: `dz-${bestArt.id}`,
+              name: bestArt.name.trim(),
+              subtitle: bestArt.nb_fan ? `Artista · ${bestArt.nb_fan.toLocaleString('es-ES')} fans` : 'Artista',
+              avatarUrl: bestArt.picture_big || bestArt.picture_medium,
+            }
+          : null;
+        return { tracks, artist };
+      } catch {
+        return { tracks: [] as ApiTrack[], artist: null as ApiArtistSummary | null };
+      }
+    };
+
+    const [esCat, latCat, ytRes, svRes, audRes, dzRes] = await Promise.all([
       source !== 'audius' ? loadSpanishCatalog() : Promise.resolve(null),
       source !== 'audius' ? loadLatinCatalog() : Promise.resolve(null),
       wantYt ? searchYouTubeMusic(rawQ, 20, 'songs').catch(() => []) : Promise.resolve([]),
@@ -1451,15 +1657,19 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
       wantAudius
         ? fetchAudiusList(`https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(rawQ)}&limit=10&app_name=MeloDix`)
         : Promise.resolve([]),
+      fetchDzSearch(),
     ]);
 
     const catalogTracks: ApiTrack[] = [];
-    let artistCard: ApiArtistSummary | null = null;
+    let artistCard: ApiArtistSummary | null = dzRes.artist;
 
     if (esCat) {
-      const matched = esCat.artists.find(
-        (a) => a.slug !== 'morad' && (normText(a.name).includes(normQ) || normQ.includes(normText(a.name))),
-      );
+      const matched = esCat.artists.find((a) => {
+        if (a.slug === 'morad') return false;
+        const na = normText(a.name);
+        const ca = na.replace(/\s+/g, '');
+        return na.includes(normQ) || (compactQ.length >= 3 && ca.includes(compactQ)) || (normQ.length >= 4 && normQ.includes(na));
+      });
       if (matched) {
         artistCard = {
           browseId: `es-cat-${matched.slug}`,
@@ -1470,7 +1680,8 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
       }
       for (const a of esCat.artists) {
         if (a.slug === 'morad') continue;
-        const aMatch = normText(a.name).includes(normQ);
+        const na = normText(a.name);
+        const aMatch = na.includes(normQ) || (compactQ.length >= 3 && na.replace(/\s+/g, '').includes(compactQ));
         for (const r of a.releases) {
           for (const tr of r.tracks) {
             if (aMatch || normText(tr.title).includes(normQ) || normText(tr.album).includes(normQ)) {
@@ -1485,9 +1696,11 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     }
 
     if (latCat) {
-      const matched = latCat.artists.find(
-        (a) => normText(a.name).includes(normQ) || normQ.includes(normText(a.name)),
-      );
+      const matched = latCat.artists.find((a) => {
+        const na = normText(a.name);
+        const ca = na.replace(/\s+/g, '');
+        return na.includes(normQ) || (compactQ.length >= 3 && ca.includes(compactQ)) || (normQ.length >= 4 && normQ.includes(na));
+      });
       if (matched && !artistCard) {
         artistCard = {
           browseId: `lat-cat-${matched.slug}`,
@@ -1497,7 +1710,8 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
         };
       }
       for (const a of latCat.artists) {
-        const aMatch = normText(a.name).includes(normQ);
+        const na = normText(a.name);
+        const aMatch = na.includes(normQ) || (compactQ.length >= 3 && na.replace(/\s+/g, '').includes(compactQ));
         for (const r of a.releases) {
           for (const tr of r.tracks) {
             if (aMatch || normText(tr.title).includes(normQ) || normText(tr.album).includes(normQ)) {
@@ -1530,10 +1744,19 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
       source === 'audius'
         ? dedupeTracks([audRes])
         : source === 'ytmusic'
-          ? dedupeTracks([mergedYt, svRes, catalogTracks])
-          : dedupeTracks([mergedYt, catalogTracks, audRes, svRes]);
+          ? dedupeTracks([mergedYt, catalogTracks, dzRes.tracks, svRes])
+          : dedupeTracks([mergedYt, catalogTracks, dzRes.tracks, audRes, svRes]);
 
-    return jsonResponse({ artist: artistCard, tracks: combined });
+    let didYouMean: string | null = null;
+    if (artistCard) {
+      const na = normText(artistCard.name);
+      const ca = na.replace(/\s+/g, '');
+      if (na !== normQ && (ca === compactQ || (na.startsWith(normQ) && na.length - normQ.length <= 10))) {
+        didYouMean = artistCard.name;
+      }
+    }
+
+    return jsonResponse({ artist: artistCard, tracks: combined, didYouMean });
   }
 
   if (pathname === '/api/music/artist') {

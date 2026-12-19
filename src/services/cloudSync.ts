@@ -445,15 +445,20 @@ export async function syncListeningEvent(
     ? Math.max(1, Math.min(7200, Math.round(rawSec)))
     : 1;
   const resolvedMode = mode === true ? 'update' : mode === false ? 'create' : mode;
+  let op: OperationType =
+    resolvedMode === 'update' ? OperationType.UPDATE : resolvedMode === 'create' ? OperationType.CREATE : OperationType.WRITE;
 
   try {
     if (resolvedMode === 'upsert') {
+      op = OperationType.GET;
       const snap = await getDoc(ref);
       if (!snap.exists()) {
+        op = OperationType.CREATE;
         await setDoc(ref, buildListeningEventPayload(uid, eid, event, clampedSec));
       } else {
         const prevSec = typeof snap.data().listenedSec === 'number' ? snap.data().listenedSec : 0;
         if (clampedSec > prevSec) {
+          op = OperationType.UPDATE;
           await updateDoc(ref, {
             listenedSec: clampedSec,
             updatedAt: serverTimestamp(),
@@ -468,8 +473,9 @@ export async function syncListeningEvent(
         });
       } catch (updateErr) {
         if (isMissingOrPermissionError(updateErr)) {
-          const snap = await getDoc(ref);
-          if (!snap.exists()) {
+          const snap = await getDoc(ref).catch(() => null);
+          if (snap && !snap.exists()) {
+            op = OperationType.CREATE;
             await setDoc(ref, buildListeningEventPayload(uid, eid, event, clampedSec));
             return;
           }
@@ -477,10 +483,28 @@ export async function syncListeningEvent(
         throw updateErr;
       }
     } else {
-      await setDoc(ref, buildListeningEventPayload(uid, eid, event, clampedSec));
+      try {
+        await setDoc(ref, buildListeningEventPayload(uid, eid, event, clampedSec));
+      } catch (createErr) {
+        if (isMissingOrPermissionError(createErr)) {
+          const snap = await getDoc(ref).catch(() => null);
+          if (snap?.exists()) {
+            const prevSec = typeof snap.data().listenedSec === 'number' ? snap.data().listenedSec : 0;
+            if (clampedSec > prevSec) {
+              op = OperationType.UPDATE;
+              await updateDoc(ref, {
+                listenedSec: clampedSec,
+                updatedAt: serverTimestamp(),
+              });
+            }
+            return;
+          }
+        }
+        throw createErr;
+      }
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, op, path);
   }
 }
 

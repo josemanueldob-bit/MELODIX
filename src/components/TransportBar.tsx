@@ -95,7 +95,7 @@ export const TransportBar = memo(function TransportBar({
       aria-label={t.ariaLabel}
       className={`${
         hideOnMobile ? 'hidden lg:block ' : ''
-      }glass-chrome relative shrink-0 border-t border-[#2D204D] bg-gradient-to-r from-[#1A0E33] via-[#10091E] to-[#1A0E33] px-3 pt-2.5 pb-[calc(0.625rem+var(--safe-bottom))] sm:px-5 sm:pt-2.5 sm:pb-[calc(0.625rem+var(--safe-bottom))] lg:px-6 lg:py-2.5`}
+      }glass-chrome relative shrink-0 border-t border-[#2D204D] bg-gradient-to-r from-[#1A0E33] via-[#10091E] to-[#1A0E33] px-3 pt-2.5 pb-[calc(0.625rem+var(--safe-bottom))] sm:px-5 sm:pt-3 sm:pb-[calc(0.75rem+var(--safe-bottom))] lg:px-6 lg:py-3.5 xl:px-7`}
     >
       {/* Slim mobile progress hairline at top of mini-player */}
       <div
@@ -108,15 +108,15 @@ export const TransportBar = memo(function TransportBar({
         />
       </div>
 
-      <div className="mx-auto max-w-[1600px] flex items-center justify-between gap-2.5 sm:gap-4">
-        {/* Left: Track Info (on mobile, tapping expands Spotify-style Now Playing) */}
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 sm:flex-none sm:w-72 shrink-0">
+      <div className="w-full flex items-center justify-between gap-2.5 sm:gap-4 md:grid md:grid-cols-[minmax(0,1fr)_minmax(360px,min(42vw,760px))_minmax(0,1fr)] md:items-center md:gap-5 lg:gap-8">
+        {/* Left: Track Info (anchored to left edge on desktop; tapping expands Now Playing on mobile) */}
+        <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0 flex-1 md:flex-none">
           <button
             type="button"
             disabled={!currentTrack}
             onClick={() => currentTrack && onOpenNowPlaying?.()}
             aria-label={currentTrack ? t.openLyrics(currentTrack.title) : t.noTrack}
-            className="h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-md overflow-hidden bg-[#1D1433] border border-[#38275E] flex items-center justify-center hover:border-[#A855F7] transition-colors disabled:pointer-events-none"
+            className="h-10 w-10 sm:h-12 sm:w-12 lg:h-14 lg:w-14 shrink-0 rounded-md lg:rounded-lg overflow-hidden bg-[#1D1433] border border-[#38275E] shadow-lg shadow-black/40 flex items-center justify-center hover:border-[#A855F7] transition-colors disabled:pointer-events-none"
           >
             <img
               src={currentTrack?.coverUrl || FALLBACK_ART}
@@ -130,12 +130,12 @@ export const TransportBar = memo(function TransportBar({
               className="h-full w-full object-cover"
             />
           </button>
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 max-w-[260px] lg:max-w-[340px]">
             <button
               type="button"
               disabled={!currentTrack}
               onClick={() => currentTrack && onOpenNowPlaying?.()}
-              className="block w-full text-left text-sm font-medium text-[#F5F3FF] hover:text-[#C084FC] truncate transition-colors disabled:pointer-events-none"
+              className="block w-full text-left text-sm lg:text-[15px] font-semibold leading-snug text-[#F5F3FF] hover:text-[#C084FC] truncate transition-colors disabled:pointer-events-none"
               data-testid="now-playing-title"
             >
               {currentTrack ? currentTrack.title : t.noTrack}
@@ -150,18 +150,18 @@ export const TransportBar = memo(function TransportBar({
                     onOpenArtist(currentTrack.artist, currentTrack.artistBrowseId);
                   }
                 }}
-                className="block max-w-full text-left text-xs text-[#B6A9D6] hover:text-white hover:underline truncate transition-colors"
+                className="block max-w-full text-left text-xs lg:text-[13px] text-[#B6A9D6] hover:text-white hover:underline truncate transition-colors"
               >
                 {currentTrack.artist}
               </button>
             ) : (
-              <p className="text-xs text-[#B6A9D6] truncate">
+              <p className="text-xs lg:text-[13px] text-[#B6A9D6] truncate">
                 {currentTrack ? currentTrack.artist : t.pickSong}
               </p>
             )}
           </div>
           {currentTrack && (
-            <div className="hidden sm:flex items-center gap-0.5 shrink-0">
+            <div className="hidden sm:flex items-center gap-1 shrink-0 pl-1">
               <button
                 type="button"
                 onClick={onToggleFavorite}
@@ -171,20 +171,20 @@ export const TransportBar = memo(function TransportBar({
                     : bundle.home.addFav(currentTrack.title)
                 }
                 aria-pressed={isFavorite}
-                className={`p-1.5 rounded-md transition-colors ${
+                className={`p-1.5 lg:p-2 rounded-md transition-colors ${
                   isFavorite ? 'text-[#C084FC]' : 'text-[#9687BC] hover:text-[#F5F3FF]'
                 }`}
               >
-                <Heart className={`h-4 w-4 ${isFavorite ? 'fill-current' : ''}`} />
+                <Heart className={`h-4 w-4 lg:h-[18px] lg:w-[18px] ${isFavorite ? 'fill-current' : ''}`} />
               </button>
               {onOpenAddToPlaylist && (
                 <button
                   type="button"
                   onClick={onOpenAddToPlaylist}
                   aria-label={t.addToPlaylist(currentTrack.title)}
-                  className="p-1.5 rounded-md text-[#9687BC] hover:text-[#F5F3FF] transition-colors"
+                  className="p-1.5 lg:p-2 rounded-md text-[#9687BC] hover:text-[#F5F3FF] transition-colors"
                 >
-                  <ListPlus className="h-4 w-4" />
+                  <ListPlus className="h-4 w-4 lg:h-[18px] lg:w-[18px]" />
                 </button>
               )}
             </div>
@@ -192,8 +192,8 @@ export const TransportBar = memo(function TransportBar({
         </div>
 
         {/* Center: Main Transport + Seek */}
-        <div className="shrink-0 sm:flex-1 sm:max-w-xl flex flex-col items-center gap-1.5">
-          <div className="flex items-center gap-1.5 sm:gap-3">
+        <div className="shrink-0 sm:flex-1 md:flex-none md:w-full flex flex-col items-center gap-1.5 lg:gap-2">
+          <div className="flex items-center justify-center gap-1.5 sm:gap-3.5 lg:gap-5">
             {currentTrack && (
               <button
                 type="button"
@@ -217,11 +217,11 @@ export const TransportBar = memo(function TransportBar({
               onClick={onToggleShuffle}
               aria-label={shuffle ? t.shuffleOn : t.shuffleOff}
               aria-pressed={shuffle}
-              className={`hidden sm:inline-flex p-2 rounded-md transition-colors ${
+              className={`hidden sm:inline-flex p-2 lg:p-2.5 rounded-full transition-colors ${
                 shuffle ? 'text-[#C084FC] bg-[#241842]' : 'text-[#A79EC4] hover:text-[#F5F3FF]'
               }`}
             >
-              <Shuffle className="h-4 w-4" />
+              <Shuffle className="h-4 w-4 lg:h-[18px] lg:w-[18px]" />
             </button>
 
             <button
@@ -229,9 +229,9 @@ export const TransportBar = memo(function TransportBar({
               onClick={onPrev}
               disabled={!currentTrack}
               aria-label={t.prev}
-              className="hidden sm:inline-flex p-2 rounded-md text-[#E9D5FF] hover:text-white disabled:opacity-40 transition-colors"
+              className="hidden sm:inline-flex p-2 lg:p-2.5 rounded-full text-[#E9D5FF] hover:text-white disabled:opacity-40 transition-colors"
             >
-              <SkipBack className="h-4 w-4 fill-current" />
+              <SkipBack className="h-4 w-4 lg:h-5 lg:w-5 fill-current" />
             </button>
 
             <button
@@ -240,12 +240,12 @@ export const TransportBar = memo(function TransportBar({
               disabled={!currentTrack}
               aria-label={isPlaying ? t.pause : t.play}
               data-testid="transport-play-pause"
-              className="h-9 w-14 sm:h-10 sm:w-16 rounded-full bg-[#9333EA] hover:bg-[#A855F7] text-white flex items-center justify-center disabled:opacity-40 transition-colors"
+              className="h-9 w-14 sm:h-10 sm:w-16 lg:h-11 lg:w-[4.75rem] rounded-full bg-[#9333EA] hover:bg-[#A855F7] text-white shadow-lg shadow-black/35 flex items-center justify-center disabled:opacity-40 hover:scale-105 active:scale-95 transition-all"
             >
               {isPlaying ? (
-                <Pause className="h-4 w-4 fill-current" />
+                <Pause className="h-4 w-4 lg:h-5 lg:w-5 fill-current" />
               ) : (
-                <Play className="h-4 w-4 fill-current ml-0.5" />
+                <Play className="h-4 w-4 lg:h-5 lg:w-5 fill-current ml-0.5" />
               )}
             </button>
 
@@ -254,30 +254,30 @@ export const TransportBar = memo(function TransportBar({
               onClick={onNext}
               disabled={!currentTrack}
               aria-label={t.next}
-              className="hidden sm:inline-flex p-2 rounded-md text-[#E9D5FF] hover:text-white disabled:opacity-40 transition-colors"
+              className="hidden sm:inline-flex p-2 lg:p-2.5 rounded-full text-[#E9D5FF] hover:text-white disabled:opacity-40 transition-colors"
             >
-              <SkipForward className="h-4 w-4 fill-current" />
+              <SkipForward className="h-4 w-4 lg:h-5 lg:w-5 fill-current" />
             </button>
 
             <button
               type="button"
               onClick={onCycleRepeat}
               aria-label={t.repeatLabel(repeatMode)}
-              className={`hidden sm:inline-flex p-2 rounded-md transition-colors ${
+              className={`hidden sm:inline-flex p-2 lg:p-2.5 rounded-full transition-colors ${
                 repeatMode !== 'off' ? 'text-[#C084FC] bg-[#241842]' : 'text-[#A79EC4] hover:text-[#F5F3FF]'
               }`}
             >
               {repeatMode === 'one' ? (
-                <Repeat1 className="h-4 w-4" />
+                <Repeat1 className="h-4 w-4 lg:h-[18px] lg:w-[18px]" />
               ) : (
-                <Repeat className="h-4 w-4" />
+                <Repeat className="h-4 w-4 lg:h-[18px] lg:w-[18px]" />
               )}
             </button>
           </div>
 
-          <div className="hidden sm:flex w-full items-center gap-2.5">
+          <div className="hidden sm:flex w-full items-center gap-2.5 lg:gap-3">
             <span
-              className="font-mono text-[11px] tabular-nums text-[#B6A9D6] w-10 text-right"
+              className="font-mono text-[11px] lg:text-xs tabular-nums text-[#B6A9D6] w-10 lg:w-11 text-right shrink-0"
               data-testid="current-time-display"
             >
               {formatDuration(currentTimeSec)}
@@ -292,28 +292,28 @@ export const TransportBar = memo(function TransportBar({
               onChange={(e) => onSeek(Number(e.target.value))}
               aria-label={t.seekLabel}
               style={{ '--slider-progress': `${seekPercent}%` } as CSSProperties}
-              className="studio-slider flex-1"
+              className="studio-slider flex-1 min-w-0"
             />
-            <span className="font-mono text-[11px] tabular-nums text-[#B6A9D6] w-10">
+            <span className="font-mono text-[11px] lg:text-xs tabular-nums text-[#B6A9D6] w-10 lg:w-11 shrink-0">
               {formatDuration(duration)}
             </span>
           </div>
         </div>
 
-        {/* Right: Lyrics, EQ & Volume (Desktop) */}
-        <div className="hidden md:flex items-center justify-end gap-2 w-72 shrink-0">
+        {/* Right: Lyrics, EQ & Volume (anchored to right edge on desktop) */}
+        <div className="hidden md:flex items-center justify-end gap-1.5 lg:gap-2.5 min-w-0">
           <button
             type="button"
             onClick={onToggleLyrics}
             aria-label={t.openLyricsBtn}
             aria-pressed={isLyricsOpen}
-            className={`p-2 rounded-md transition-colors ${
+            className={`p-2 lg:p-2.5 rounded-full transition-colors ${
               isLyricsOpen
                 ? 'text-[#C084FC] bg-[#241842]'
                 : 'text-[#B6A9D6] hover:text-[#F5F3FF]'
             }`}
           >
-            <MicVocal className="h-4 w-4" />
+            <MicVocal className="h-4 w-4 lg:h-[19px] lg:w-[19px]" />
           </button>
 
           <button
@@ -321,26 +321,26 @@ export const TransportBar = memo(function TransportBar({
             onClick={onToggleEqualizer}
             aria-label={t.openEqBtn}
             aria-pressed={isEqualizerOpen}
-            className={`p-2 rounded-md transition-colors ${
+            className={`p-2 lg:p-2.5 rounded-full transition-colors ${
               isEqualizerOpen
                 ? 'text-[#C084FC] bg-[#241842]'
                 : 'text-[#B6A9D6] hover:text-[#F5F3FF]'
             }`}
           >
-            <SlidersHorizontal className="h-4 w-4" />
+            <SlidersHorizontal className="h-4 w-4 lg:h-[19px] lg:w-[19px]" />
           </button>
 
-          <div className="flex items-center gap-2.5 pl-1">
+          <div className="flex items-center gap-2 lg:gap-2.5 pl-1">
             <button
               type="button"
               onClick={onToggleMute}
               aria-label={muted || volume === 0 ? t.unmute : t.mute}
-              className="p-1.5 rounded-md text-[#B6A9D6] hover:text-[#F5F3FF] transition-colors"
+              className="p-1.5 lg:p-2 rounded-full text-[#B6A9D6] hover:text-[#F5F3FF] transition-colors"
             >
               {muted || volume === 0 ? (
-                <VolumeX className="h-4 w-4" />
+                <VolumeX className="h-4 w-4 lg:h-[19px] lg:w-[19px]" />
               ) : (
-                <Volume2 className="h-4 w-4" />
+                <Volume2 className="h-4 w-4 lg:h-[19px] lg:w-[19px]" />
               )}
             </button>
 
@@ -353,7 +353,7 @@ export const TransportBar = memo(function TransportBar({
               onChange={(e) => onChangeVolume(Number(e.target.value))}
               aria-label={t.masterVolume}
               style={{ '--slider-progress': `${volumePercent}%` } as CSSProperties}
-              className="studio-slider w-24 lg:w-28"
+              className="studio-slider w-24 lg:w-32 xl:w-40"
             />
           </div>
         </div>

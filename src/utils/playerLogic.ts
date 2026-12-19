@@ -13,6 +13,7 @@ import type {
 } from '../types/music';
 import { EQ_PRESETS } from '../data/catalog';
 import { sanitizeFollowedArtists } from './followedArtists';
+import { getPinnedYouTubeTrack } from './streamMatching';
 
 export function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) {
@@ -262,44 +263,51 @@ export function sanitizePersistedState(
 const KNOWN_BAD_STREAM_SUBSTRINGS = [
   'sc-stream?id=2372639066', // RAI Extended remix mis-matched to Quiero más
   '79f87cfb50fdbe6156af00d4abd7bdf4_320.mp4', // Sierra Norteña "La Pantera" mis-matched to La Pantera videos
+  'ff73e57ebcf106c7459cb5625fcfe141_320.mp4', // Unverified JioSaavn upload for LA GRACIOSA
+  '6590f02b017420bfa6fc80c033eba485_320.mp4', // Unverified JioSaavn upload for LA GRACIOSA
 ];
 
 export function sanitizeCachedStreamTrack(track: Track): Track {
   if (track.sourceType !== 'stream') return track;
   const rawStream = track.streamUrl ?? '';
   const hasBadStream = KNOWN_BAD_STREAM_SUBSTRINGS.some((needle) => rawStream.includes(needle));
-  const normTitle = track.title
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-  const normArtist = track.artist
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-  const isQuieroMasLaPantera =
-    normTitle.includes('quiero mas') && normArtist.includes('la pantera');
+  const pinned = getPinnedYouTubeTrack(track.title, track.artist);
   const hasSuspiciousShortDur = !Number.isFinite(track.durationSec) || track.durationSec < 45;
 
-  if (!hasBadStream && !(isQuieroMasLaPantera && (rawStream.includes('sc-stream') || hasSuspiciousShortDur))) {
+  if (pinned) {
+    if (
+      !rawStream &&
+      !hasBadStream &&
+      track.ytVideoId === pinned.ytVideoId &&
+      !hasSuspiciousShortDur
+    ) {
+      return track;
+    }
+    return {
+      ...track,
+      streamUrl: undefined,
+      streamUserAgent: undefined,
+      ytVideoId: pinned.ytVideoId,
+      altYtVideoIds: pinned.altYtVideoIds,
+      durationSec: pinned.durationSec,
+      streamProvider: 'YouTube Music',
+      formatLabel: 'Audio HD · Completa',
+      sampleRateLabel: 'Streaming · Completa',
+    };
+  }
+
+  if (!hasBadStream) {
     return hasSuspiciousShortDur ? { ...track, durationSec: 180 } : track;
   }
 
-  const cleaned: Track = {
+  return {
     ...track,
     streamUrl: undefined,
     streamUserAgent: undefined,
+    durationSec: hasSuspiciousShortDur ? 180 : track.durationSec,
     formatLabel: 'Audio HD · Completa',
     sampleRateLabel: 'Streaming · Completa',
   };
-  if (isQuieroMasLaPantera) {
-    cleaned.ytVideoId = 'OI-ofZNs5js';
-    cleaned.altYtVideoIds = ['baieKyREmJQ'];
-    cleaned.durationSec = 152;
-    cleaned.streamProvider = 'YouTube Music';
-  } else if (hasSuspiciousShortDur) {
-    cleaned.durationSec = 180;
-  }
-  return cleaned;
 }
 
 export function stripFileExtension(fileName: string): string {

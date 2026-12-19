@@ -4,7 +4,9 @@
  */
 
 import {
+  lazy,
   startTransition,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -17,10 +19,13 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  Heart,
+  ListMusic,
   ListPlus,
   Menu,
   Pause,
   Play,
+  Plus,
   Search,
   User as UserIcon,
   X,
@@ -28,31 +33,37 @@ import {
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { SonataAudioEngine } from './audio/engine';
 import { DEFAULT_PLAYLISTS } from './data/catalog';
-import { AboutView } from './components/AboutView';
-import { AlbumView } from './components/AlbumView';
-import { AppUpdateModal } from './components/AppUpdateModal';
-import { ArtistView } from './components/ArtistView';
-import { AuthModal } from './components/AuthModal';
 import { DesktopStartupSplash } from './components/DesktopStartupSplash';
-import { DownloadsPortalView } from './components/DownloadsPortalView';
-import { EqualizerPanel } from './components/EqualizerPanel';
 import { ExploreView } from './components/ExploreView';
 import { HomeView, type HomeFeedData } from './components/HomeView';
-import { LyricsView } from './components/LyricsView';
 import {
   AddToPlaylistModal,
   LicenseModal,
   NewPlaylistModal,
 } from './components/Modals';
 import { OfflineIndicator, QuickWebInstallModal } from './components/PWAInstallButton';
-import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
+import {
+  SearchSuggestionsDropdown,
+  useSearchSuggestions,
+  type SearchSuggestionItem,
+} from './components/SearchSuggestionsDropdown';
 import { SpectrumVisualizer } from './components/SpectrumVisualizer';
-import { StatsView } from './components/StatsView';
-import { TogetherView } from './components/TogetherView';
 import { TrackList } from './components/TrackList';
 import { TransportBar } from './components/TransportBar';
-import { WrappedView } from './components/WrappedView';
+
+const AboutView = lazy(() => import('./components/AboutView').then((m) => ({ default: m.AboutView })));
+const AlbumView = lazy(() => import('./components/AlbumView').then((m) => ({ default: m.AlbumView })));
+const AppUpdateModal = lazy(() => import('./components/AppUpdateModal').then((m) => ({ default: m.AppUpdateModal })));
+const ArtistView = lazy(() => import('./components/ArtistView').then((m) => ({ default: m.ArtistView })));
+const AuthModal = lazy(() => import('./components/AuthModal').then((m) => ({ default: m.AuthModal })));
+const DownloadsPortalView = lazy(() => import('./components/DownloadsPortalView').then((m) => ({ default: m.DownloadsPortalView })));
+const EqualizerPanel = lazy(() => import('./components/EqualizerPanel').then((m) => ({ default: m.EqualizerPanel })));
+const LyricsView = lazy(() => import('./components/LyricsView').then((m) => ({ default: m.LyricsView })));
+const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+const StatsView = lazy(() => import('./components/StatsView').then((m) => ({ default: m.StatsView })));
+const TogetherView = lazy(() => import('./components/TogetherView').then((m) => ({ default: m.TogetherView })));
+const WrappedView = lazy(() => import('./components/WrappedView').then((m) => ({ default: m.WrappedView })));
 import {
   FIREBASE_DATABASE_ID,
   FIREBASE_PROJECT_ID,
@@ -84,6 +95,7 @@ import { isCapacitorNative } from './services/standaloneApi';
 import type {
   AppPreferences,
   ArtistAlbum,
+  ArtistSummary,
   EqPresetId,
   FollowedArtist,
   FriendRequestRecord,
@@ -431,10 +443,20 @@ export default function App() {
 
   const [desktopSidebarExpanded, setDesktopSidebarExpanded] = useState(false);
   const [globalSearchInput, setGlobalSearchInput] = useState('');
+  const [topSearchFocused, setTopSearchFocused] = useState(false);
   const [exploreSearchRequest, setExploreSearchRequest] = useState<{
     query: string;
     nonce: number;
   } | null>(null);
+
+  const isLocalFilterView =
+    activeView.type === 'library' ||
+    activeView.type === 'favorites' ||
+    activeView.type === 'playlist';
+  const topSearchSuggest = useSearchSuggestions(
+    globalSearchInput,
+    topSearchFocused && !isLocalFilterView,
+  );
 
   const [librarySearchQuery, setLibrarySearchQuery] = useState('');
   const [selectedGenre, setSelectedGenre] = useState('Todos');
@@ -827,7 +849,7 @@ export default function App() {
     }
   }, [favoriteIds, playlists, volume, eqPreset, eqGains, savedStreamTracks, followedArtists]);
 
-  // Fetch extra songs for up to 3 followed artists so recommendations surface more of their music
+  // Fetch extra songs for up to 3 followed artists after initial paint so first load stays fast on mobile
   useEffect(() => {
     if (followedArtists.length === 0) return;
     const toFetch = followedArtists
@@ -835,24 +857,27 @@ export default function App() {
       .filter((a) => !followedFetchTriedRef.current.has(a.id));
     if (toFetch.length === 0) return;
     let cancelled = false;
-    for (const artist of toFetch) {
-      followedFetchTriedRef.current.add(artist.id);
-      void fetch(`/api/music/search?q=${encodeURIComponent(artist.name)}&source=all`)
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data: { tracks?: Track[] } | null) => {
-          if (cancelled || !data?.tracks || !Array.isArray(data.tracks)) return;
-          const topFew = data.tracks.slice(0, 6);
-          if (topFew.length === 0) return;
-          setFollowedArtistTracks((prev) => {
-            const seen = new Set(prev.map((t) => t.id));
-            const additions = topFew.filter((t) => t && t.id && !seen.has(t.id));
-            return additions.length > 0 ? [...additions, ...prev].slice(0, 60) : prev;
-          });
-        })
-        .catch(() => {});
-    }
+    const timer = window.setTimeout(() => {
+      for (const artist of toFetch) {
+        followedFetchTriedRef.current.add(artist.id);
+        void fetch(`/api/music/search?q=${encodeURIComponent(artist.name)}&source=all`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data: { tracks?: Track[] } | null) => {
+            if (cancelled || !data?.tracks || !Array.isArray(data.tracks)) return;
+            const topFew = data.tracks.slice(0, 6);
+            if (topFew.length === 0) return;
+            setFollowedArtistTracks((prev) => {
+              const seen = new Set(prev.map((t) => t.id));
+              const additions = topFew.filter((t) => t && t.id && !seen.has(t.id));
+              return additions.length > 0 ? [...additions, ...prev].slice(0, 60) : prev;
+            });
+          })
+          .catch(() => {});
+      }
+    }, 1500);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [followedArtists]);
 
@@ -2827,10 +2852,65 @@ export default function App() {
     setSavedStreamTracks((prev) => prev.filter((t) => keepIds.has(t.id)));
   }, [favoriteIds, playlists]);
 
+  const handleSelectTopSuggestQuery = (value: string) => {
+    setGlobalSearchInput(value);
+    setTopSearchFocused(false);
+    topSearchSuggest.resetSelection();
+    topSearchInputRef.current?.blur();
+    setExploreSearchRequest({ query: value, nonce: Date.now() });
+    navigateTo({ type: 'explore' });
+  };
+
+  const handleSelectTopSuggestArtist = (artist: ArtistSummary) => {
+    setTopSearchFocused(false);
+    topSearchSuggest.resetSelection();
+    topSearchInputRef.current?.blur();
+    openArtist(artist.name, artist.browseId);
+  };
+
+  const handleSelectTopSuggestItem = (item: SearchSuggestionItem) => {
+    setTopSearchFocused(false);
+    topSearchSuggest.resetSelection();
+    topSearchInputRef.current?.blur();
+    if (item.kind === 'album' && item.albumId) {
+      openAlbum(
+        {
+          browseId: item.albumId,
+          title: item.title,
+          year: item.year || String(new Date().getFullYear()),
+          typeLabel: 'Álbum',
+          coverUrl: item.coverUrl,
+        },
+        item.artist,
+        item.artistBrowseId,
+      );
+      return;
+    }
+    if (item.track) {
+      playSpecificTrack(item.track, [item.track], false);
+      return;
+    }
+    setGlobalSearchInput(item.title);
+    setExploreSearchRequest({ query: item.title, nonce: Date.now() });
+    navigateTo({ type: 'explore' });
+  };
+
   const handleTopSearchSubmit = (e: FormEvent) => {
     e.preventDefault();
+    if (topSearchFocused && !isLocalFilterView && topSearchSuggest.activeIndex >= 0) {
+      const entry = topSearchSuggest.navEntries[topSearchSuggest.activeIndex];
+      if (entry) {
+        if (entry.kind === 'didYouMean' || entry.kind === 'query') handleSelectTopSuggestQuery(entry.value);
+        else if (entry.kind === 'artist') handleSelectTopSuggestArtist(entry.artist);
+        else handleSelectTopSuggestItem(entry.item);
+        return;
+      }
+    }
     const trimmed = globalSearchInput.trim();
     if (!trimmed) return;
+    setTopSearchFocused(false);
+    topSearchSuggest.resetSelection();
+    topSearchInputRef.current?.blur();
     setExploreSearchRequest({ query: trimmed, nonce: Date.now() });
     navigateTo({ type: 'explore' });
   };
@@ -2891,7 +2971,7 @@ export default function App() {
 
       {/* Slim Top Header in MeloDix purple tones */}
       <header
-        className={`${
+        className={`relative z-40 ${
           isMobileNowPlayingFullscreen ? 'hidden lg:flex ' : 'flex '
         }glass-chrome shrink-0 border-b border-[#241A3D] bg-[#0A0713] px-3 pt-[calc(0.5rem+var(--safe-top))] pb-2 lg:pt-0 lg:pb-0 lg:h-12 lg:px-4 items-center justify-between gap-3`}
       >
@@ -2941,15 +3021,29 @@ export default function App() {
               ref={topSearchInputRef}
               type="search"
               value={globalSearchInput}
+              onFocus={() => setTopSearchFocused(true)}
+              onBlur={() => setTopSearchFocused(false)}
               onChange={(e) => {
                 const nextValue = e.target.value;
                 setGlobalSearchInput(nextValue);
-                if (
-                  activeView.type === 'library' ||
-                  activeView.type === 'favorites' ||
-                  activeView.type === 'playlist'
-                ) {
+                setTopSearchFocused(true);
+                if (isLocalFilterView) {
                   startTransition(() => setLibrarySearchQuery(nextValue));
+                }
+              }}
+              onKeyDown={(e) => {
+                if (isLocalFilterView) return;
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setTopSearchFocused(true);
+                  topSearchSuggest.moveSelection(1);
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setTopSearchFocused(true);
+                  topSearchSuggest.moveSelection(-1);
+                } else if (e.key === 'Escape') {
+                  setTopSearchFocused(false);
+                  topSearchSuggest.resetSelection();
                 }
               }}
               placeholder={i18n.header.searchPlaceholder}
@@ -2961,6 +3055,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setGlobalSearchInput('');
+                  topSearchSuggest.resetSelection();
                   startTransition(() => setLibrarySearchQuery(''));
                 }}
                 aria-label={i18n.header.clearSearch}
@@ -2972,6 +3067,23 @@ export default function App() {
               <span className="hidden sm:inline-block absolute right-2.5 top-1/2 -translate-y-1/2 font-mono text-[10px] text-[#7D709E] pointer-events-none">
                 Ctrl F
               </span>
+            )}
+
+            {topSearchFocused && !isLocalFilterView && globalSearchInput.trim().length >= 2 && (
+              <SearchSuggestionsDropdown
+                query={globalSearchInput}
+                data={topSearchSuggest.data}
+                loading={topSearchSuggest.loading}
+                showDidYouMean={topSearchSuggest.showDidYouMean}
+                activeIndex={topSearchSuggest.activeIndex}
+                onHoverIndex={topSearchSuggest.setActiveIndex}
+                followedArtists={followedArtists}
+                onSelectQuery={handleSelectTopSuggestQuery}
+                onSelectArtist={handleSelectTopSuggestArtist}
+                onSelectItem={handleSelectTopSuggestItem}
+                onToggleFollowArtist={handleToggleFollowArtist}
+                className="max-sm:!fixed max-sm:!left-3 max-sm:!right-3 max-sm:!top-[calc(3.25rem+var(--safe-top))]"
+              />
             )}
           </form>
         </div>
@@ -3066,7 +3178,7 @@ export default function App() {
               : 'px-3 py-3 sm:px-4 sm:py-5 lg:px-7 lg:py-6'
           }`}
         >
-          <div className="mx-auto max-w-[1440px] flex flex-col gap-3.5 sm:gap-6">
+          <div className="mx-auto w-full max-w-[1920px] flex flex-col gap-3.5 sm:gap-6">
             {activeView.type === 'home' ? (
               <HomeView
                 feed={homeFeed}
@@ -3113,9 +3225,11 @@ export default function App() {
                   setAddToPlaylistTrack(track);
                 }}
                 onOpenArtist={openArtist}
+                onOpenAlbum={openAlbum}
                 onRefreshFeed={loadFeed}
               />
             ) : activeView.type === 'artist' ? (
+              <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <ArtistView
                 artistId={activeView.artistId}
                 artistName={activeView.artistName}
@@ -3133,7 +3247,9 @@ export default function App() {
                 onOpenArtist={openArtist}
                 onOpenAlbum={openAlbum}
               />
+              </Suspense>
             ) : activeView.type === 'album' ? (
+              <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <AlbumView
                 albumId={activeView.albumId}
                 albumTitle={activeView.albumTitle}
@@ -3164,7 +3280,9 @@ export default function App() {
                   setAddToPlaylistTrack(track);
                 }}
               />
+              </Suspense>
             ) : activeView.type === 'lyrics' ? (
+              <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <LyricsView
                 track={currentTrack}
                 currentTimeSec={currentTimeSec}
@@ -3214,7 +3332,9 @@ export default function App() {
                 }}
                 onOpenEqualizer={() => navigateTo({ type: 'equalizer' })}
               />
+              </Suspense>
             ) : activeView.type === 'together' ? (
+              <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <TogetherView
                 user={currentUser}
                 allKnownTracks={allKnownTracks}
@@ -3241,7 +3361,9 @@ export default function App() {
                 onApplySavedPlaylistLocal={handleApplySavedPlaylistLocal}
                 onOpenArtist={openArtist}
               />
+              </Suspense>
             ) : activeView.type === 'stats' ? (
+              <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <StatsView
                 events={listeningEvents}
                 isSignedIn={Boolean(currentUser)}
@@ -3254,7 +3376,9 @@ export default function App() {
                 }}
                 onOpenWrapped={() => navigateTo({ type: 'wrapped' })}
               />
+              </Suspense>
             ) : activeView.type === 'wrapped' ? (
+              <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <WrappedView
                 events={listeningEvents}
                 allTracks={allKnownTracks}
@@ -3273,7 +3397,9 @@ export default function App() {
                 onCreateWrappedPlaylist={handleCreateWrappedPlaylist}
                 onNavigate={navigateTo}
               />
+              </Suspense>
             ) : activeView.type === 'equalizer' ? (
+              <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <EqualizerPanel
                 gains={eqGains}
                 activePreset={eqPreset}
@@ -3283,7 +3409,9 @@ export default function App() {
                 onReset={() => handleSelectEqPreset('flat')}
                 onChangePlaybackRate={handleChangePlaybackRate}
               />
+              </Suspense>
             ) : activeView.type === 'settings' ? (
+              <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <SettingsView
                 currentTrack={currentTrack}
                 volume={volume}
@@ -3320,15 +3448,20 @@ export default function App() {
                 onNavigate={navigateTo}
                 onOpenFullLicense={() => setLicenseOpen(true)}
               />
+              </Suspense>
             ) : activeView.type === 'about' ? (
+              <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <AboutView
                 isSignedIn={Boolean(currentUser)}
                 onNavigate={navigateTo}
                 onOpenFullLicense={() => setLicenseOpen(true)}
                 onOpenAuth={() => setAuthModalOpen(true)}
               />
+              </Suspense>
             ) : activeView.type === 'portal' ? (
+              <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <DownloadsPortalView onNavigate={navigateTo} />
+              </Suspense>
             ) : (
               <>
                 {currentTrack && (
@@ -3460,78 +3593,244 @@ export default function App() {
                   </section>
                 )}
 
-                <div className="flex items-center justify-between gap-2 sm:gap-3">
-                  <div
-                    className="flex flex-1 min-w-0 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex-wrap md:overflow-visible"
-                    role="group"
-                    aria-label="Filtrar por género"
-                  >
-                    {genres.map((genre) => {
-                      const selected = selectedGenre === genre;
+                {activeView.type === 'library' ? (
+                  <section aria-label="Tus álbumes y listas" className="flex flex-col gap-4">
+                    {(() => {
+                      const normLibQ = librarySearchQuery.trim().toLowerCase();
+                      const showFavCard =
+                        !normLibQ || 'mis favoritos favoritos'.includes(normLibQ);
+                      const visiblePlaylists = normLibQ
+                        ? playlists.filter((pl) => pl.name.toLowerCase().includes(normLibQ))
+                        : playlists;
+                      const favTracksResolved = favoriteIds
+                        .map((id) => allKnownTracks.find((t) => t.id === id))
+                        .filter((t): t is Track => Boolean(t));
+
                       return (
-                        <button
-                          key={genre}
-                          type="button"
-                          onClick={() => setSelectedGenre(genre)}
-                          aria-pressed={selected}
-                          className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                            selected
-                              ? 'bg-[#21153D] text-[#F5F3FF] border border-[#432D75]'
-                              : 'text-[#A79EC4] hover:text-[#F5F3FF] hover:bg-[#171029] border border-transparent'
-                          }`}
-                        >
-                          {genre}
-                        </button>
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-baseline gap-2.5 min-w-0">
+                              <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight text-[#F5F3FF]">
+                                Tu biblioteca
+                              </h2>
+                              <span className="font-mono text-xs tabular-nums text-[#A79EC4]">
+                                {visiblePlaylists.length + (showFavCard ? 1 : 0)}{' '}
+                                {visiblePlaylists.length + (showFavCard ? 1 : 0) === 1
+                                  ? 'álbum'
+                                  : 'álbumes'}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setNewPlaylistOpen(true)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#352759] bg-[#140E24] hover:bg-[#1E1538] text-xs font-semibold text-[#F5F3FF] transition-colors shrink-0"
+                            >
+                              <Plus className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+                              <span>Nueva lista</span>
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-4 sm:gap-5">
+                            {showFavCard && (
+                              <div
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => navigateTo({ type: 'favorites' })}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    navigateTo({ type: 'favorites' });
+                                  }
+                                }}
+                                className="group flex flex-col gap-3 rounded-2xl border border-[#2C204A] bg-[#140E24] hover:bg-[#1E1538] hover:border-[#A855F7]/60 p-3 sm:p-3.5 text-left transition-all cursor-pointer"
+                              >
+                                <div className="relative aspect-square w-full rounded-xl overflow-hidden bg-gradient-to-br from-[#251845] via-[#19112E] to-[#100B1C] border border-[#38275E] flex items-center justify-center shadow-lg shadow-black/35">
+                                  <Heart
+                                    className="h-14 w-14 sm:h-16 sm:w-16 text-[#C084FC] fill-current drop-shadow-[0_6px_24px_rgba(0,0,0,0.45)] group-hover:scale-105 transition-transform"
+                                    aria-hidden="true"
+                                  />
+                                  {favTracksResolved.length > 0 && (
+                                    <button
+                                      type="button"
+                                      aria-label="Reproducir Mis favoritos"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        playSpecificTrack(favTracksResolved[0], favTracksResolved, false);
+                                      }}
+                                      className="absolute right-2.5 bottom-2.5 h-10 w-10 rounded-full bg-[#9333EA] hover:bg-[#A855F7] text-white shadow-xl flex items-center justify-center opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all"
+                                    >
+                                      <Play className="h-4 w-4 fill-current ml-0.5" />
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="min-w-0 px-0.5">
+                                  <p className="font-display text-sm sm:text-base font-bold text-[#F5F3FF] truncate">
+                                    Mis favoritos
+                                  </p>
+                                  <p className="text-xs text-[#A79EC4] truncate mt-0.5">
+                                    Álbum · {i18n.home.tracksCount(favoriteIds.length)}
+                                  </p>
+                                </div>
+                              </div>
+                            )}
+
+                            {visiblePlaylists.map((pl) => {
+                              const resolvedTracks = pl.trackIds
+                                .map((id) => allKnownTracks.find((t) => t.id === id))
+                                .filter((t): t is Track => Boolean(t));
+                              const covers: string[] = [];
+                              for (const tr of resolvedTracks) {
+                                if (tr.coverUrl && !covers.includes(tr.coverUrl)) {
+                                  covers.push(tr.coverUrl);
+                                  if (covers.length >= 4) break;
+                                }
+                              }
+                              return (
+                                <div
+                                  key={pl.id}
+                                  role="button"
+                                  tabIndex={0}
+                                  onClick={() => navigateTo({ type: 'playlist', playlistId: pl.id })}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      navigateTo({ type: 'playlist', playlistId: pl.id });
+                                    }
+                                  }}
+                                  className="group flex flex-col gap-3 rounded-2xl border border-[#2C204A] bg-[#140E24] hover:bg-[#1E1538] hover:border-[#A855F7]/60 p-3 sm:p-3.5 text-left transition-all cursor-pointer"
+                                >
+                                  <div className="relative aspect-square w-full rounded-xl overflow-hidden bg-[#1D1433] border border-[#352759] flex items-center justify-center shadow-lg shadow-black/35">
+                                    {covers.length >= 4 ? (
+                                      <div className="grid grid-cols-2 grid-rows-2 h-full w-full">
+                                        {covers.slice(0, 4).map((src, idx) => (
+                                          <img
+                                            key={idx}
+                                            src={src}
+                                            alt=""
+                                            referrerPolicy="no-referrer"
+                                            className="h-full w-full object-cover"
+                                          />
+                                        ))}
+                                      </div>
+                                    ) : covers.length > 0 ? (
+                                      <img
+                                        src={covers[0]}
+                                        alt={pl.name}
+                                        referrerPolicy="no-referrer"
+                                        className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                      />
+                                    ) : (
+                                      <ListMusic
+                                        className="h-12 w-12 text-[#C084FC]/80 group-hover:scale-105 transition-transform"
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                    {resolvedTracks.length > 0 && (
+                                      <button
+                                        type="button"
+                                        aria-label={`Reproducir ${pl.name}`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          playSpecificTrack(resolvedTracks[0], resolvedTracks, false);
+                                        }}
+                                        className="absolute right-2.5 bottom-2.5 h-10 w-10 rounded-full bg-[#9333EA] hover:bg-[#A855F7] text-white shadow-xl flex items-center justify-center opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all"
+                                      >
+                                        <Play className="h-4 w-4 fill-current ml-0.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                  <div className="min-w-0 px-0.5">
+                                    <p className="font-display text-sm sm:text-base font-bold text-[#F5F3FF] truncate">
+                                      {pl.name}
+                                    </p>
+                                    <p className="text-xs text-[#A79EC4] truncate mt-0.5">
+                                      Lista · {i18n.home.tracksCount(pl.trackIds.length)}
+                                    </p>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </>
                       );
-                    })}
-                  </div>
+                    })()}
+                  </section>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between gap-2 sm:gap-3">
+                      <div
+                        className="flex flex-1 min-w-0 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex-wrap md:overflow-visible"
+                        role="group"
+                        aria-label="Filtrar por género"
+                      >
+                        {genres.map((genre) => {
+                          const selected = selectedGenre === genre;
+                          return (
+                            <button
+                              key={genre}
+                              type="button"
+                              onClick={() => setSelectedGenre(genre)}
+                              aria-pressed={selected}
+                              className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                                selected
+                                  ? 'bg-[#21153D] text-[#F5F3FF] border border-[#432D75]'
+                                  : 'text-[#A79EC4] hover:text-[#F5F3FF] hover:bg-[#171029] border border-transparent'
+                              }`}
+                            >
+                              {genre}
+                            </button>
+                          );
+                        })}
+                      </div>
 
-                  <p className="shrink-0 font-mono text-xs tabular-nums text-[#A79EC4]">
-                    {i18n.home.tracksCount(filteredTracks.length)}
-                  </p>
-                </div>
+                      <p className="shrink-0 font-mono text-xs tabular-nums text-[#A79EC4]">
+                        {i18n.home.tracksCount(filteredTracks.length)}
+                      </p>
+                    </div>
 
-                {activePlaylist && (
-                  <p className="text-xs sm:text-sm text-[#A79EC4] -mt-1 sm:-mt-3">
-                    {activePlaylist.description}
-                  </p>
+                    {activePlaylist && (
+                      <p className="text-xs sm:text-sm text-[#A79EC4] -mt-1 sm:-mt-3">
+                        {activePlaylist.description}
+                      </p>
+                    )}
+
+                    <TrackList
+                      tracks={filteredTracks}
+                      currentTrackId={currentTrackId}
+                      isPlaying={isPlaying}
+                      favoriteIds={favoriteIds}
+                      activeView={activeView}
+                      searchQuery={librarySearchQuery}
+                      onPlayTrack={(track, openLyrics) =>
+                        playSpecificTrack(track, filteredTracks, openLyrics)
+                      }
+                      onPrefetchTrack={prefetchTrack}
+                      onToggleFavorite={(id) => {
+                        const target = allKnownTracks.find((t) => t.id === id);
+                        if (target) {
+                          handleToggleFavoriteTrack(target);
+                        } else {
+                          setFavoriteIds((prev) => toggleFavoriteId(prev, id));
+                        }
+                      }}
+                      onOpenAddToPlaylist={(track) => {
+                        rememberStreamTrack(track);
+                        setAddToPlaylistTrack(track);
+                      }}
+                      onRemoveFromPlaylist={
+                        activePlaylist
+                          ? (trackId) => handleRemoveTrackFromPlaylist(activePlaylist.id, trackId)
+                          : undefined
+                      }
+                      onResetFilters={() => {
+                        setLibrarySearchQuery('');
+                        setSelectedGenre('Todos');
+                      }}
+                      onGoToExplore={() => navigateTo({ type: 'explore' })}
+                      onOpenArtist={openArtist}
+                    />
+                  </>
                 )}
-
-                <TrackList
-                  tracks={filteredTracks}
-                  currentTrackId={currentTrackId}
-                  isPlaying={isPlaying}
-                  favoriteIds={favoriteIds}
-                  activeView={activeView}
-                  searchQuery={librarySearchQuery}
-                  onPlayTrack={(track, openLyrics) =>
-                    playSpecificTrack(track, filteredTracks, openLyrics)
-                  }
-                  onPrefetchTrack={prefetchTrack}
-                  onToggleFavorite={(id) => {
-                    const target = allKnownTracks.find((t) => t.id === id);
-                    if (target) {
-                      handleToggleFavoriteTrack(target);
-                    } else {
-                      setFavoriteIds((prev) => toggleFavoriteId(prev, id));
-                    }
-                  }}
-                  onOpenAddToPlaylist={(track) => {
-                    rememberStreamTrack(track);
-                    setAddToPlaylistTrack(track);
-                  }}
-                  onRemoveFromPlaylist={
-                    activePlaylist
-                      ? (trackId) => handleRemoveTrackFromPlaylist(activePlaylist.id, trackId)
-                      : undefined
-                  }
-                  onResetFilters={() => {
-                    setLibrarySearchQuery('');
-                    setSelectedGenre('Todos');
-                  }}
-                  onGoToExplore={() => navigateTo({ type: 'explore' })}
-                  onOpenArtist={openArtist}
-                />
               </>
             )}
           </div>
@@ -3643,20 +3942,26 @@ export default function App() {
         }}
       />
 
-      <AuthModal
-        open={authModalOpen}
-        user={currentUser}
-        syncing={cloudSyncing}
-        syncError={cloudSyncError}
-        onClose={() => setAuthModalOpen(false)}
-        language={preferences.language}
-      />
+      {authModalOpen && (
+        <Suspense fallback={null}>
+          <AuthModal
+            open={authModalOpen}
+            user={currentUser}
+            syncing={cloudSyncing}
+            syncError={cloudSyncError}
+            onClose={() => setAuthModalOpen(false)}
+            language={preferences.language}
+          />
+        </Suspense>
+      )}
 
       <LicenseModal open={licenseOpen} onClose={() => setLicenseOpen(false)} />
-      <AppUpdateModal
-        reducedMotion={preferences.reducedMotion}
-        onOpenDownloads={() => navigateTo({ type: 'portal' })}
-      />
+      <Suspense fallback={null}>
+        <AppUpdateModal
+          reducedMotion={preferences.reducedMotion}
+          onOpenDownloads={() => navigateTo({ type: 'portal' })}
+        />
+      </Suspense>
       <QuickWebInstallModal />
       <OfflineIndicator />
     </div>
