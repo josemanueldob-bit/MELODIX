@@ -1217,8 +1217,17 @@ def write_drawable_assets(drawable_nodpi_dir: str) -> None:
             bubbles_0 = frame
         save_png(os.path.join(drawable_nodpi_dir, f"mx_wave_bubbles_{i}.png"), 560, 210, frame)
 
-    # Clean up obsolete 4th widget preview (MeloDix Retro removed from widget picker)
-    remove_if_exists(os.path.join(drawable_nodpi_dir, "mx_widget_preview_retro.png"))
+    # Clean up obsolete 4th widget assets (MeloDix Retro removed)
+    for stale_png in (
+        "mx_widget_preview_retro.png",
+        "mx_widget_retro_chassis.png",
+        "mx_retro_cover_placeholder.png",
+        "mx_retro_dpad.png",
+        "mx_retro_btn_play.png",
+        "mx_retro_btn_pause.png",
+        "mx_retro_btn_next.png",
+    ):
+        remove_if_exists(os.path.join(drawable_nodpi_dir, stale_png))
 
     # Realistic widget picker previews (unmistakable in MIUI/HyperOS, Samsung, Pixel, etc.)
     save_png(os.path.join(drawable_nodpi_dir, "mx_widget_preview_studio.png"), 520, 260, render_preview_studio())
@@ -1482,8 +1491,6 @@ def write_strings(values_dir: str) -> None:
             <string name="mx_widget_vinyl_desc">Disco de vinilo con aro de progreso neón y controles compactos.</string>
             <string name="mx_widget_wave_label">MeloDix Onda</string>
             <string name="mx_widget_wave_desc">Cápsula líquida neón con burbujas animadas, portada y reproducir/pausa.</string>
-            <string name="mx_widget_retro_label">MeloDix Retro</string>
-            <string name="mx_widget_retro_desc">Consola pixel-art con ecualizador retro, cruceta y controles clásicos.</string>
         </resources>
         """,
     )
@@ -1553,6 +1560,7 @@ def write_widget_info_xml(xml_dir: str) -> None:
 
 def write_layouts(layout_dir: str) -> None:
     remove_if_exists(os.path.join(layout_dir, "widget_melodix_pulse.xml"))
+    remove_if_exists(os.path.join(layout_dir, "widget_melodix_retro.xml"))
     remove_if_exists(os.path.join(layout_dir, "widget_preview_retro.xml"))
 
     # Dedicated launcher picker preview layouts (guarantees crisp full visuals on Android 12+ & HyperOS)
@@ -2025,302 +2033,10 @@ def write_layouts(layout_dir: str) -> None:
         """,
     )
 
-    # 4. MeloDix Retro (4x2) - Pixel-art lime handheld with MeloDix M logo in top-right corner
-    write_file(
-        os.path.join(layout_dir, "widget_melodix_retro.xml"),
-        """
-        <?xml version="1.0" encoding="utf-8"?>
-        <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-            android:id="@+id/mx_retro_root"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:padding="2dp">
-
-            <ImageView
-                android:id="@+id/mx_retro_bg"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:scaleType="fitXY"
-                android:src="@drawable/mx_widget_retro_chassis"
-                android:importantForAccessibility="no" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:orientation="vertical">
-
-                <!-- Top lime bezel bar (note left, notch center, MeloDix M logo top-right) -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="19"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <FrameLayout
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="78" />
-
-                    <ImageButton
-                        android:id="@+id/mx_retro_btn_logo"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="18"
-                        android:background="@android:color/transparent"
-                        android:contentDescription="Abrir MeloDix" />
-
-                    <FrameLayout
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="4" />
-                </LinearLayout>
-
-                <!-- Dark CRT Screen region (proportionally locked to chassis!) -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="46"
-                    android:orientation="horizontal">
-
-                    <FrameLayout
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="10" />
-
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="80"
-                        android:orientation="vertical"
-                        android:paddingStart="6dp"
-                        android:paddingEnd="6dp"
-                        android:paddingTop="5dp"
-                        android:paddingBottom="4dp">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="0dp"
-                            android:layout_weight="1"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <ImageView
-                                android:id="@+id/mx_retro_cover"
-                                android:layout_width="58dp"
-                                android:layout_height="58dp"
-                                android:scaleType="fitCenter"
-                                android:src="@drawable/mx_retro_cover_placeholder"
-                                android:contentDescription="Portada" />
-
-                            <LinearLayout
-                                android:id="@+id/mx_retro_info_tap"
-                                android:layout_width="0dp"
-                                android:layout_height="match_parent"
-                                android:layout_weight="1"
-                                android:layout_marginStart="8dp"
-                                android:gravity="center_vertical"
-                                android:orientation="vertical">
-
-                                <TextView
-                                    android:id="@+id/mx_retro_title"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:ellipsize="end"
-                                    android:fontFamily="monospace"
-                                    android:maxLines="1"
-                                    android:text="MeloDix"
-                                    android:textColor="#FFFFFF"
-                                    android:textSize="13.5sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/mx_retro_artist"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:ellipsize="end"
-                                    android:fontFamily="monospace"
-                                    android:maxLines="1"
-                                    android:text="Modo Retro"
-                                    android:textColor="#FDE047"
-                                    android:textSize="11sp" />
-
-                                <ImageView
-                                    android:id="@+id/mx_retro_eq"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="22dp"
-                                    android:layout_marginTop="2dp"
-                                    android:scaleType="fitXY"
-                                    android:importantForAccessibility="no" />
-                            </LinearLayout>
-                        </LinearLayout>
-
-                        <ImageView
-                            android:id="@+id/mx_retro_progress"
-                            android:layout_width="match_parent"
-                            android:layout_height="12dp"
-                            android:layout_marginTop="2dp"
-                            android:scaleType="fitXY"
-                            android:importantForAccessibility="no" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:id="@+id/mx_retro_time_cur"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:fontFamily="monospace"
-                                android:text="0:00"
-                                android:textColor="#FFFFFF"
-                                android:textSize="9.5sp" />
-
-                            <TextView
-                                android:id="@+id/mx_retro_time_dur"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:fontFamily="monospace"
-                                android:text="0:00"
-                                android:textColor="#FFFFFF"
-                                android:textSize="9.5sp" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <FrameLayout
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="10" />
-                </LinearLayout>
-
-                <FrameLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="2" />
-
-                <!-- Bottom hardware control deck: D-pad + Golden Play/Pause + Navy Fast-Forward -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="27"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <FrameLayout
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="14" />
-
-                    <!-- Pixel D-pad with 4 real interactive directions -->
-                    <FrameLayout
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="24">
-
-                        <ImageView
-                            android:layout_width="match_parent"
-                            android:layout_height="match_parent"
-                            android:scaleType="fitCenter"
-                            android:src="@drawable/mx_retro_dpad"
-                            android:importantForAccessibility="no" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="match_parent"
-                            android:orientation="vertical">
-
-                            <ImageButton
-                                android:id="@+id/mx_retro_dpad_up"
-                                android:layout_width="match_parent"
-                                android:layout_height="0dp"
-                                android:layout_weight="1"
-                                android:background="@android:color/transparent"
-                                android:contentDescription="Aleatorio" />
-
-                            <LinearLayout
-                                android:layout_width="match_parent"
-                                android:layout_height="0dp"
-                                android:layout_weight="1.2"
-                                android:orientation="horizontal">
-
-                                <ImageButton
-                                    android:id="@+id/mx_retro_dpad_left"
-                                    android:layout_width="0dp"
-                                    android:layout_height="match_parent"
-                                    android:layout_weight="1"
-                                    android:background="@android:color/transparent"
-                                    android:contentDescription="Anterior" />
-
-                                <ImageButton
-                                    android:id="@+id/mx_retro_dpad_right"
-                                    android:layout_width="0dp"
-                                    android:layout_height="match_parent"
-                                    android:layout_weight="1"
-                                    android:background="@android:color/transparent"
-                                    android:contentDescription="Siguiente" />
-                            </LinearLayout>
-
-                            <ImageButton
-                                android:id="@+id/mx_retro_dpad_down"
-                                android:layout_width="match_parent"
-                                android:layout_height="0dp"
-                                android:layout_weight="1"
-                                android:background="@android:color/transparent"
-                                android:contentDescription="Repetir" />
-                        </LinearLayout>
-                    </FrameLayout>
-
-                    <FrameLayout
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="4" />
-
-                    <ImageButton
-                        android:id="@+id/mx_retro_btn_play"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="24"
-                        android:background="@android:color/transparent"
-                        android:contentDescription="Reproducir o pausar"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/mx_retro_btn_play" />
-
-                    <FrameLayout
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="4" />
-
-                    <ImageButton
-                        android:id="@+id/mx_retro_btn_next"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="20"
-                        android:background="@android:color/transparent"
-                        android:contentDescription="Siguiente"
-                        android:padding="2dp"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/mx_retro_btn_next" />
-
-                    <FrameLayout
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="10" />
-                </LinearLayout>
-
-                <FrameLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="6" />
-            </LinearLayout>
-        </FrameLayout>
-        """,
-    )
-
 
 def write_java_classes(java_pkg_dir: str) -> None:
     remove_if_exists(os.path.join(java_pkg_dir, "MeloDixWidgetPulseProvider.java"))
+    remove_if_exists(os.path.join(java_pkg_dir, "MeloDixWidgetRetroProvider.java"))
 
     write_file(
         os.path.join(java_pkg_dir, "MeloDixWidgetState.java"),
@@ -3185,7 +2901,7 @@ def write_java_classes(java_pkg_dir: str) -> None:
                         if (style == 1) views = buildStudioViews(ctx, state, art);
                         else if (style == 2) views = buildVinylViews(ctx, state, art);
                         else if (style == 3) views = buildWaveViews(ctx, state, art);
-                        else views = buildRetroViews(ctx, state, art);
+                        else return;
                         mgr.updateAppWidget(id, views);
                     }
                 } catch (Exception ignored) {
@@ -3299,40 +3015,6 @@ def write_java_classes(java_pkg_dir: str) -> None:
                 v.setOnClickPendingIntent(R.id.mx_wave_cover, openApp);
                 v.setOnClickPendingIntent(R.id.mx_wave_info_tap, openApp);
                 v.setOnClickPendingIntent(R.id.mx_wave_btn_play, cmdIntent(ctx, "toggle", 311));
-                return v;
-            }
-
-            public static RemoteViews buildRetroViews(Context ctx, MeloDixWidgetState s, Bitmap art) {
-                RemoteViews v = new RemoteViews(ctx.getPackageName(), R.layout.widget_melodix_retro);
-                float p = s.progressFraction();
-                int seed = waveSeed(s);
-
-                v.setImageViewResource(R.id.mx_retro_bg, R.drawable.mx_widget_retro_chassis);
-                Bitmap retroCover = MeloDixWidgetRenderer.renderRetroCover(art, 116);
-                if (retroCover != null) {
-                    v.setImageViewBitmap(R.id.mx_retro_cover, retroCover);
-                } else {
-                    v.setImageViewResource(R.id.mx_retro_cover, R.drawable.mx_retro_cover_placeholder);
-                }
-                v.setImageViewBitmap(R.id.mx_retro_eq, MeloDixWidgetRenderer.renderRetroEqualizer(220, 48, s.isPlaying, seed));
-                v.setImageViewBitmap(R.id.mx_retro_progress, MeloDixWidgetRenderer.renderRetroProgressBar(320, 22, p));
-
-                v.setTextViewText(R.id.mx_retro_title, s.title);
-                v.setTextViewText(R.id.mx_retro_artist, s.artist);
-                v.setTextViewText(R.id.mx_retro_time_cur, MeloDixWidgetState.formatTime(s.positionSec));
-                v.setTextViewText(R.id.mx_retro_time_dur, MeloDixWidgetState.formatTime(s.durationSec));
-                v.setImageViewResource(R.id.mx_retro_btn_play, s.isPlaying ? R.drawable.mx_retro_btn_pause : R.drawable.mx_retro_btn_play);
-
-                PendingIntent openApp = openAppIntent(ctx, 410);
-                v.setOnClickPendingIntent(R.id.mx_retro_btn_logo, openApp);
-                v.setOnClickPendingIntent(R.id.mx_retro_cover, openApp);
-                v.setOnClickPendingIntent(R.id.mx_retro_info_tap, openApp);
-                v.setOnClickPendingIntent(R.id.mx_retro_dpad_up, cmdIntent(ctx, "shuffle", 411));
-                v.setOnClickPendingIntent(R.id.mx_retro_dpad_left, cmdIntent(ctx, "prev", 412));
-                v.setOnClickPendingIntent(R.id.mx_retro_dpad_right, cmdIntent(ctx, "next", 413));
-                v.setOnClickPendingIntent(R.id.mx_retro_dpad_down, cmdIntent(ctx, "repeat", 414));
-                v.setOnClickPendingIntent(R.id.mx_retro_btn_play, cmdIntent(ctx, "toggle", 415));
-                v.setOnClickPendingIntent(R.id.mx_retro_btn_next, cmdIntent(ctx, "next", 416));
                 return v;
             }
         }
