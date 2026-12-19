@@ -135,7 +135,7 @@ export const Sidebar = memo(function Sidebar({
         aria-label={t.mainNavLabel}
       >
         <div
-          className={`px-3 pt-[calc(0.5rem+var(--safe-top))] pb-[calc(0.75rem+var(--safe-bottom))] flex flex-col gap-4 overflow-y-auto lg:flex-1 lg:min-h-0 lg:pt-3 lg:pb-4 ${
+          className={`flex-1 min-h-0 px-3 pt-[calc(0.5rem+var(--safe-top))] pb-3 flex flex-col gap-4 overflow-y-auto lg:pt-3 lg:pb-4 ${
             expandedDesktop ? 'lg:p-4' : ''
           }`}
         >
@@ -281,16 +281,12 @@ export const Sidebar = memo(function Sidebar({
               })}
             </div>
           </div>
-          {/* Mobile: Settings positioned directly below playlists for easy reach */}
-          <div className="pt-3 border-t border-[#241A3D] lg:hidden">
-            {settingsButton}
-          </div>
         </div>
 
-        {/* Desktop: Settings pinned at the bottom of the sidebar */}
+        {/* Settings pinned at the bottom on both mobile (above nav buttons) and desktop */}
         <div
-          className={`hidden lg:block shrink-0 border-t border-[#241A3D] ${
-            expandedDesktop ? 'p-4' : 'p-3'
+          className={`shrink-0 border-t border-[#241A3D] px-3 pt-3 pb-[calc(1.5rem+var(--safe-bottom))] lg:pb-3 ${
+            expandedDesktop ? 'lg:p-4' : 'lg:p-3'
           }`}
         >
           {settingsButton}

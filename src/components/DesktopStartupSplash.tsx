@@ -34,6 +34,7 @@ export function DesktopStartupSplash({
   const [mounted, setMounted] = useState(true);
   const [manualExiting, setManualExiting] = useState(false);
   const [audioHintVisible, setAudioHintVisible] = useState(false);
+  const [mobileAnimReady, setMobileAnimReady] = useState(() => !isMobileOrNative);
   const exitStartedRef = useRef(false);
   const soundRef = useRef<IntroSoundHandle | null>(null);
   const mountedAtRef = useRef<number>(Date.now());
@@ -60,25 +61,48 @@ export function DesktopStartupSplash({
 
   useEffect(() => {
     if (!mounted) return;
+    let raf1: number | null = null;
+    let raf2: number | null = null;
+    let hintTimer: number | null = null;
+    let endTimer: number | null = null;
+    let activeController: IntroSoundHandle | null = null;
+    let cancelled = false;
 
-    const shouldPlayIntroSound = !reducedMotion;
-    const controller = shouldPlayIntroSound
-      ? createIntroSoundController({ mobile: isMobileOrNative })
-      : null;
-    soundRef.current = controller;
+    const startIntroSequence = () => {
+      if (cancelled) return;
+      mountedAtRef.current = Date.now();
+      if (isMobileOrNative) {
+        setMobileAnimReady(true);
+      }
+      const shouldPlayIntroSound = !reducedMotion;
+      const controller = shouldPlayIntroSound
+        ? createIntroSoundController({ mobile: isMobileOrNative })
+        : null;
+      activeController = controller;
+      soundRef.current = controller;
 
-    const hintTimer = controller
-      ? window.setTimeout(() => {
-          if (controller.isSuspended()) {
-            setAudioHintVisible(true);
-          }
-        }, 180)
-      : null;
+      hintTimer = controller
+        ? window.setTimeout(() => {
+            if (controller.isSuspended()) {
+              setAudioHintVisible(true);
+            }
+          }, 180)
+        : null;
 
-    const maxWaitMs = reducedMotion ? 300 : 3050;
-    const endTimer = window.setTimeout(() => {
-      skipIntro();
-    }, maxWaitMs);
+      const maxWaitMs = reducedMotion ? 300 : 3050;
+      endTimer = window.setTimeout(() => {
+        skipIntro();
+      }, maxWaitMs);
+    };
+
+    if (isMobileOrNative && !reducedMotion) {
+      // Wait for first painted frame on Android WebView so visual, timer, and sound start in lockstep
+      raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(startIntroSequence);
+      });
+    } else {
+      startIntroSequence();
+    }
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
@@ -89,16 +113,20 @@ export function DesktopStartupSplash({
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
+      cancelled = true;
+      if (raf1 !== null) window.cancelAnimationFrame(raf1);
+      if (raf2 !== null) window.cancelAnimationFrame(raf2);
       if (hintTimer !== null) window.clearTimeout(hintTimer);
-      window.clearTimeout(endTimer);
+      if (endTimer !== null) window.clearTimeout(endTimer);
       window.removeEventListener('keydown', onKeyDown);
-      controller?.stop();
+      activeController?.stop();
       soundRef.current = null;
     };
   }, [mounted, reducedMotion, isMobileOrNative, skipIntro]);
 
   useEffect(() => {
     if (!mounted || !isReady || exitStartedRef.current) return;
+    if (isMobileOrNative && !mobileAnimReady && !reducedMotion) return;
     const elapsed = Date.now() - mountedAtRef.current;
     const minDisplayMs = reducedMotion ? 150 : 2700;
     const remaining = Math.max(0, minDisplayMs - elapsed);
@@ -106,11 +134,12 @@ export function DesktopStartupSplash({
       skipIntro();
     }, remaining);
     return () => window.clearTimeout(timer);
-  }, [mounted, isReady, reducedMotion, isMobileOrNative, skipIntro]);
+  }, [mounted, isReady, reducedMotion, isMobileOrNative, mobileAnimReady, skipIntro]);
 
   if (!mounted) return null;
 
   const splashDuration = '2.85s';
+  const useMobileSplash = isMobileOrNative && !reducedMotion;
 
   return (
     <div
@@ -124,10 +153,14 @@ export function DesktopStartupSplash({
           ? 'opacity-0 pointer-events-none'
           : reducedMotion
             ? 'opacity-100'
-            : 'splash-container-anim'
+            : useMobileSplash
+              ? mobileAnimReady
+                ? 'mobile-splash-container'
+                : 'opacity-100'
+              : 'splash-container-anim'
       }`}
     >
-      {/* Subtle radial studio depth vignette */}
+      {/* Subtle radial studio depth vignette (original desktop look) */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
@@ -137,8 +170,14 @@ export function DesktopStartupSplash({
         }}
       />
 
-      {/* Acoustic pulse rings + studio horizon hairline synced with the sub-bass impact */}
-      {!reducedMotion && (
+      {/* Acoustic pulse rings + studio horizon hairline */}
+      {!reducedMotion && useMobileSplash && mobileAnimReady && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute h-48 w-48 rounded-full border border-[#C084FC]/45 mobile-splash-ring"
+        />
+      )}
+      {!reducedMotion && !useMobileSplash && (
         <>
           <div
             aria-hidden="true"
@@ -155,11 +194,11 @@ export function DesktopStartupSplash({
         </>
       )}
 
-      {/* Expanding violet ambient bloom during the final transition */}
+      {/* Expanding violet ambient bloom */}
       <div
         aria-hidden="true"
-        className={`pointer-events-none absolute h-[400px] w-[400px] sm:h-[520px] sm:w-[520px] rounded-full ${
-          reducedMotion ? 'opacity-60' : 'splash-glow-anim'
+        className={`pointer-events-none absolute h-[360px] w-[360px] sm:h-[520px] sm:w-[520px] rounded-full ${
+          reducedMotion || useMobileSplash ? 'opacity-60' : 'splash-glow-anim'
         }`}
         style={{
           background:
@@ -167,8 +206,8 @@ export function DesktopStartupSplash({
         }}
       />
 
-      {/* Symmetrical fine harmonic lines breathing gently behind the emblem */}
-      {!reducedMotion && (
+      {/* Symmetrical fine harmonic lines breathing gently behind the emblem (desktop) */}
+      {!reducedMotion && !useMobileSplash && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute flex items-center justify-center gap-3 sm:gap-4 h-36 sm:h-44 splash-spectrum-stage"
@@ -202,7 +241,6 @@ export function DesktopStartupSplash({
             <span>Activar sonido</span>
           </button>
         )}
-
         <button
           type="button"
           onClick={(e) => {
@@ -219,13 +257,21 @@ export function DesktopStartupSplash({
       {/* Unified Razor-Sharp Vector M Emblem + Clean Wordmark */}
       <div className="relative z-20 flex flex-col items-center justify-center pointer-events-none">
         <div
-          className={`relative w-40 h-32 sm:w-52 sm:h-42 lg:w-60 lg:h-48 flex items-center justify-center ${
-            reducedMotion ? '' : 'splash-m-stage'
+          className={`relative w-36 h-[120px] sm:w-52 sm:h-42 lg:w-60 lg:h-48 flex items-center justify-center ${
+            reducedMotion
+              ? ''
+              : useMobileSplash
+                ? mobileAnimReady
+                  ? 'mobile-splash-m'
+                  : 'opacity-75 scale-[0.92]'
+                : 'splash-m-stage'
           }`}
         >
           <svg
             viewBox="0 0 240 200"
-            className="w-full h-full overflow-visible drop-shadow-[0_14px_40px_rgba(147,51,234,0.45)]"
+            className={`w-full h-full overflow-visible ${
+              useMobileSplash ? '' : 'drop-shadow-[0_14px_40px_rgba(147,51,234,0.45)]'
+            }`}
             aria-hidden="true"
           >
             <defs>
@@ -251,18 +297,20 @@ export function DesktopStartupSplash({
               </clipPath>
             </defs>
 
-            {/* Precision vector outline stroke that draws cleanly before body fill illuminates */}
-            <path
-              d="M16 178 L42 22 L120 96 L198 22 L224 178 L190 178 L174 84 L120 138 L66 84 L50 178 Z"
-              fill="none"
-              stroke="#E9D5FF"
-              strokeWidth="2.2"
-              strokeLinejoin="round"
-              className={reducedMotion ? 'opacity-0' : 'splash-m-stroke'}
-            />
+            {/* Precision vector outline stroke (desktop) */}
+            {!useMobileSplash && (
+              <path
+                d="M16 178 L42 22 L120 96 L198 22 L224 178 L190 178 L174 84 L120 138 L66 84 L50 178 Z"
+                fill="none"
+                stroke="#E9D5FF"
+                strokeWidth="2.2"
+                strokeLinejoin="round"
+                className={reducedMotion ? 'opacity-0' : 'splash-m-stroke'}
+              />
+            )}
 
-            {/* Unified architectural M body */}
-            <g className={reducedMotion ? '' : 'splash-m-fill'}>
+            {/* Unified architectural M body — always painted immediately on mobile */}
+            <g className={reducedMotion || useMobileSplash ? '' : 'splash-m-fill'}>
               <path
                 d="M16 178 L42 22 L120 96 L198 22 L224 178 L190 178 L174 84 L120 138 L66 84 L50 178 Z"
                 fill="url(#mUnifiedBody)"
@@ -285,8 +333,8 @@ export function DesktopStartupSplash({
                 opacity="0.68"
               />
 
-              {/* Specular light sweep gliding smoothly across the unified M */}
-              {!reducedMotion && (
+              {/* Specular light sweep gliding smoothly across the unified M (desktop) */}
+              {!reducedMotion && !useMobileSplash && (
                 <g clipPath="url(#mShapeClip)">
                   <rect
                     x="-120"
@@ -305,7 +353,13 @@ export function DesktopStartupSplash({
 
         <div
           className={`mt-5 flex items-center justify-center text-center ${
-            reducedMotion ? 'opacity-100' : 'splash-wordmark-anim'
+            reducedMotion
+              ? 'opacity-100'
+              : useMobileSplash
+                ? mobileAnimReady
+                  ? 'mobile-splash-wordmark'
+                  : 'opacity-0'
+                : 'splash-wordmark-anim'
           }`}
         >
           <span className="font-display text-2xl sm:text-3xl font-bold tracking-[0.24em] text-[#F5F3FF]">

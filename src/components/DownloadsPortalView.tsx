@@ -40,7 +40,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix.apk',
-  version: 'v1.4',
+  version: 'v1.5',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/actions',
@@ -58,6 +58,17 @@ const METRICS = [
 ];
 
 const RELEASE_NOTES = [
+  {
+    version: 'v1.5 · Importar Listas, 4 Widgets Android y Espectro Pro',
+    date: 'Diciembre 2026',
+    title: 'Importación de listas, widgets neón para Android y visualizador afinado al ritmo real',
+    bullets: [
+      'Nueva pestaña "Importar lista" junto a "Crear nueva lista": pega un enlace de YouTube/YouTube Music, escribe canciones en texto o sube archivos .txt, .csv, .m3u o .json.',
+      '4 nuevos widgets nativos para la pantalla de inicio de Android: MeloDix Studio, MeloDix Vinilo, MeloDix Onda y MeloDix Pulso.',
+      'Visualizador de espectro mejorado con bandas logarítmicas, auto-ganancia adaptativa y detección de golpe de graves al ritmo real de la canción.',
+      'Corregido el fallo del visualizador que seguía moviéndose al silenciar el audio o bajar el volumen a cero.',
+    ],
+  },
   {
     version: 'v1.4 · Letras en Pantalla Completa y Ajustes por Defecto',
     date: 'Diciembre 2026',

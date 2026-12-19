@@ -2692,6 +2692,7 @@ export default function App() {
     seek: (_sec: number) => {},
     favorite: () => {},
     repeat: () => {},
+    shuffle: () => {},
   });
 
   mediaControlsRef.current = {
@@ -2753,6 +2754,7 @@ export default function App() {
       }
     },
     repeat: () => handleCycleRepeat(),
+    shuffle: () => setShuffle((prev) => !prev),
   };
 
   useEffect(() => {
@@ -2767,6 +2769,7 @@ export default function App() {
         else if (action === 'seek' && typeof value === 'number') ctrl.seek(value);
         else if (action === 'favorite') ctrl.favorite();
         else if (action === 'repeat') ctrl.repeat();
+        else if (action === 'shuffle') ctrl.shuffle();
         else if (action === 'ended') engineRef.current?.handleNativeEnded();
         else if (action === 'nativeError') engineRef.current?.handleNativeError();
       },
@@ -2784,9 +2787,10 @@ export default function App() {
       currentTimeSec,
       isFavorite: isFav,
       repeatMode,
+      shuffle,
       playbackRate,
     });
-  }, [currentTrack, isPlaying, currentTimeSec, favoriteIds, repeatMode, playbackRate]);
+  }, [currentTrack, isPlaying, currentTimeSec, favoriteIds, repeatMode, shuffle, playbackRate]);
 
   const handleSelectEqPreset = (presetId: EqPresetId) => {
     const gains = getPresetGains(presetId);
@@ -2823,6 +2827,42 @@ export default function App() {
     }
     navigateTo({ type: 'playlist', playlistId: created.id });
   };
+
+  const handleImportPlaylist = useCallback(
+    (name: string, description: string, tracks: Track[]) => {
+      if (tracks.length === 0) return;
+      const base = createPlaylistRecord(name, description);
+      if (!base) return;
+      const uniqueIds = Array.from(new Set(tracks.map((t) => t.id)));
+      const created: Playlist = { ...base, trackIds: uniqueIds };
+
+      setSavedStreamTracks((prev) => {
+        const existingIds = new Set(prev.map((t) => t.id));
+        const additions = tracks.filter(
+          (t) => t.sourceType === 'stream' && !existingIds.has(t.id),
+        );
+        return additions.length > 0 ? [...additions, ...prev] : prev;
+      });
+      setPlaylists((prev) => [...prev, created]);
+
+      const uid = currentUserRef.current?.uid;
+      if (uid) {
+        const favSet = new Set(favoriteIdsRef.current);
+        void Promise.all([
+          syncPlaylistUpsert(uid, created, true),
+          ...tracks.map((t) => syncSavedTrack(uid, t, favSet.has(t.id))),
+        ])
+          .then(() => setCloudSyncError(''))
+          .catch((err) => {
+            console.error('Error guardando lista importada en Firestore:', err);
+            setCloudSyncError('No se pudo guardar la lista importada en Firestore.');
+          });
+      }
+
+      navigateTo({ type: 'playlist', playlistId: created.id });
+    },
+    [navigateTo],
+  );
 
   const handleCreateWrappedPlaylist = useCallback(
     (year: number, tracks: Track[]) => {
@@ -3754,6 +3794,8 @@ export default function App() {
                         <SpectrumVisualizer
                           engine={engineRef.current}
                           isPlaying={isPlaying}
+                          muted={muted}
+                          volume={volume}
                           bpm={currentTrack.composition?.bpm}
                           currentTimeSec={currentTimeSec}
                           trackId={currentTrack.id}
@@ -4096,6 +4138,7 @@ export default function App() {
         open={newPlaylistOpen}
         onClose={() => setNewPlaylistOpen(false)}
         onCreate={handleCreatePlaylist}
+        onImport={handleImportPlaylist}
       />
 
       <AddToPlaylistModal

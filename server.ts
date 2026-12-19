@@ -4650,6 +4650,162 @@ export async function startServer() {
     }
   });
 
+  app.get('/api/music/import-playlist', async (req: Request, res: Response) => {
+    const rawId = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+    const playlistId = rawId.replace(/^VL/i, '').slice(0, 80);
+    if (!/^[A-Za-z0-9_-]{10,80}$/.test(playlistId)) {
+      res.status(400).json({ error: 'ID de playlist inválido.', title: '', tracks: [] });
+      return;
+    }
+
+    const browseId = `VL${playlistId}`;
+    try {
+      type YtRuns = { runs?: Array<{ text?: string }> };
+      type YtThumb = { thumbnails?: Array<{ url?: string }> };
+      type YtRow = {
+        musicResponsiveListItemRenderer?: {
+          playlistItemData?: { videoId?: string };
+          thumbnail?: { musicThumbnailRenderer?: { thumbnail?: YtThumb } };
+          fixedColumns?: Array<{ musicResponsiveListItemFixedColumnRenderer?: { text?: YtRuns } }>;
+          flexColumns?: Array<{ musicResponsiveListItemFlexColumnRenderer?: { text?: YtRuns } }>;
+        };
+      };
+      type YtSection = {
+        musicResponsiveHeaderRenderer?: {
+          title?: YtRuns;
+          thumbnail?: { musicThumbnailRenderer?: { thumbnail?: YtThumb } };
+        };
+        musicShelfRenderer?: { contents?: YtRow[] };
+        musicPlaylistShelfRenderer?: { contents?: YtRow[] };
+      };
+      const payload = await fetchJson<{
+        header?: {
+          musicEditablePlaylistDetailHeaderRenderer?: {
+            header?: {
+              musicDetailHeaderRenderer?: { title?: YtRuns; thumbnail?: { croppedSquareThumbnailRenderer?: { thumbnail?: YtThumb } } };
+            };
+          };
+          musicDetailHeaderRenderer?: { title?: YtRuns; thumbnail?: { croppedSquareThumbnailRenderer?: { thumbnail?: YtThumb } } };
+          musicResponsiveHeaderRenderer?: { title?: YtRuns; thumbnail?: { musicThumbnailRenderer?: { thumbnail?: YtThumb } } };
+        };
+        contents?: {
+          twoColumnBrowseResultsRenderer?: {
+            tabs?: Array<{ tabRenderer?: { content?: { sectionListRenderer?: { contents?: YtSection[] } } } }>;
+            secondaryContents?: { sectionListRenderer?: { contents?: YtSection[] } };
+          };
+          singleColumnBrowseResultsRenderer?: {
+            tabs?: Array<{ tabRenderer?: { content?: { sectionListRenderer?: { contents?: YtSection[] } } } }>;
+          };
+        };
+      }>('https://music.youtube.com/youtubei/v1/browse?prettyPrint=false', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          context: {
+            client: {
+              clientName: 'WEB_REMIX',
+              clientVersion: '1.20250101.01.00',
+              hl: 'es',
+              gl: 'ES',
+            },
+          },
+          browseId,
+        }),
+      });
+
+      const twoCol = payload.contents?.twoColumnBrowseResultsRenderer;
+      const singleCol = payload.contents?.singleColumnBrowseResultsRenderer;
+      const leftSections = twoCol?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents ?? [];
+      const rightSections = twoCol?.secondaryContents?.sectionListRenderer?.contents ?? [];
+      const singleSections = singleCol?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents ?? [];
+
+      const respHeader =
+        leftSections.find((s) => s.musicResponsiveHeaderRenderer)?.musicResponsiveHeaderRenderer ??
+        payload.header?.musicResponsiveHeaderRenderer;
+      const detailHeader =
+        payload.header?.musicEditablePlaylistDetailHeaderRenderer?.header?.musicDetailHeaderRenderer ??
+        payload.header?.musicDetailHeaderRenderer;
+
+      const playlistTitle =
+        (respHeader?.title?.runs ?? detailHeader?.title?.runs ?? [])
+          .map((r) => r.text ?? '')
+          .join('')
+          .trim() || 'Lista importada';
+
+      const headerThumbs =
+        respHeader?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ??
+        detailHeader?.thumbnail?.croppedSquareThumbnailRenderer?.thumbnail?.thumbnails ??
+        [];
+      const playlistCover = upgradeYtThumb(headerThumbs[headerThumbs.length - 1]?.url);
+
+      const allSections = [...rightSections, ...leftSections, ...singleSections];
+      const rows =
+        allSections.find((s) => s.musicPlaylistShelfRenderer?.contents?.length)?.musicPlaylistShelfRenderer?.contents ??
+        allSections.find((s) => s.musicShelfRenderer?.contents?.length)?.musicShelfRenderer?.contents ??
+        [];
+
+      const parsedTracks: ApiTrack[] = [];
+      const seenIds = new Set<string>();
+      for (const r of rows) {
+        const m = r.musicResponsiveListItemRenderer;
+        const vid = m?.playlistItemData?.videoId;
+        if (!vid || seenIds.has(vid)) continue;
+        seenIds.add(vid);
+        const tTitle = (m?.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs ?? [])
+          .map((x) => x.text ?? '')
+          .join('')
+          .trim();
+        const rawMeta = (m?.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs ?? [])
+          .map((x) => x.text ?? '')
+          .join('')
+          .trim();
+        const tArtist = rawMeta.split(/\s*[•·]\s*/)[0]?.trim() || 'Artista';
+        const durText = (m?.fixedColumns?.[0]?.musicResponsiveListItemFixedColumnRenderer?.text?.runs ?? [])
+          .map((x) => x.text ?? '')
+          .join('')
+          .trim();
+        const rowThumbs = m?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ?? [];
+        const rowCover = upgradeYtThumb(rowThumbs[rowThumbs.length - 1]?.url) ?? playlistCover;
+        if (!tTitle) continue;
+        parsedTracks.push({
+          id: `yt-${vid}`,
+          trackNumber: parsedTracks.length + 1,
+          title: tTitle,
+          artist: tArtist,
+          album: playlistTitle,
+          genre: inferServerMusicGenre({ title: tTitle, artist: tArtist, album: playlistTitle }),
+          durationSec: parseDurationText(durText) || 180,
+          year: new Date().getFullYear(),
+          coverUrl: rowCover,
+          sourceType: 'stream',
+          ytVideoId: vid,
+          streamProvider: 'YouTube Music',
+          isPreview: false,
+          formatLabel: 'Audio HD · Completa',
+          sampleRateLabel: 'Streaming · Completa',
+        });
+        if (parsedTracks.length >= 100) break;
+      }
+
+      if (parsedTracks.length === 0) {
+        res.status(404).json({
+          error: 'No se encontraron canciones públicas en ese enlace. Verifica que la playlist sea pública o pega las canciones en texto.',
+          title: playlistTitle,
+          tracks: [],
+        });
+        return;
+      }
+
+      res.json({ title: playlistTitle, coverUrl: playlistCover, tracks: parsedTracks });
+    } catch {
+      res.status(502).json({
+        error: 'No se pudo leer la playlist de YouTube. Asegúrate de que sea pública o importa mediante texto/archivo.',
+        title: '',
+        tracks: [],
+      });
+    }
+  });
+
   app.get('/api/music/cover', async (req: Request, res: Response) => {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
     if (!rawUrl || rawUrl.length > 1000) {
@@ -4984,7 +5140,7 @@ export async function startServer() {
             checkedAt: Date.now(),
             available: Boolean(apkAsset?.browser_download_url),
             downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-            version: release.tag_name || 'v1.4',
+            version: release.tag_name || 'v1.5',
             sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
             releasesPageUrl: release.html_url || releasesPageUrl,
             actionsPageUrl,
@@ -5009,7 +5165,7 @@ export async function startServer() {
       checkedAt: Date.now(),
       available: false,
       downloadUrl: fallbackUrl,
-      version: 'v1.4',
+      version: 'v1.5',
       sizeBytes: null,
       releasesPageUrl,
       actionsPageUrl,

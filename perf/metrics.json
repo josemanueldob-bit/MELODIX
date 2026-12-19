@@ -398,5 +398,725 @@
         "bytes": 1328
       }
     ]
+  },
+  {
+    "timestamp": "2026-12-19T18:23:12.077Z",
+    "tscMs": 2255,
+    "tscOk": true,
+    "buildMs": 4923,
+    "buildOk": true,
+    "dist": {
+      "fileCount": 41,
+      "totalBytes": 8914739,
+      "jsRawBytes": 2024746,
+      "jsGzipBytes": 542344,
+      "cssRawBytes": 189266,
+      "cssGzipBytes": 26594,
+      "topJsChunks": [
+        {
+          "file": "assets/firebase-BSeuVzJs.js",
+          "rawBytes": 588020,
+          "gzipBytes": 174936
+        },
+        {
+          "file": "assets/react-vendor-DeBUAFtw.js",
+          "rawBytes": 403986,
+          "gzipBytes": 121668
+        },
+        {
+          "file": "assets/index-HhN57Zxv.js",
+          "rawBytes": 355661,
+          "gzipBytes": 91844
+        },
+        {
+          "file": "workbox-afac4cd2.js",
+          "rawBytes": 174524,
+          "gzipBytes": 37952
+        },
+        {
+          "file": "assets/TogetherView-BmIsgaHt.js",
+          "rawBytes": 95556,
+          "gzipBytes": 16067
+        }
+      ],
+      "leakedPerf": false
+    },
+    "endpoints": [
+      {
+        "route": "/",
+        "status": 200,
+        "ok": true,
+        "ms": 100,
+        "bytes": 3515
+      },
+      {
+        "route": "/api/music/explore",
+        "status": 200,
+        "ok": true,
+        "ms": 20,
+        "bytes": 46165
+      },
+      {
+        "route": "/api/catalog/spanish/artists",
+        "status": 200,
+        "ok": true,
+        "ms": 7,
+        "bytes": 87
+      },
+      {
+        "route": "/api/catalog/latin/artists",
+        "status": 200,
+        "ok": true,
+        "ms": 11,
+        "bytes": 84104
+      },
+      {
+        "route": "/api/music/suggest?q=bad",
+        "status": 200,
+        "ok": true,
+        "ms": 271,
+        "bytes": 1328
+      }
+    ]
+  },
+  {
+    "timestamp": "2026-12-19T18:28:49.793Z",
+    "tscMs": 2255,
+    "tscOk": true,
+    "buildMs": 4689,
+    "buildOk": true,
+    "dist": {
+      "fileCount": 41,
+      "totalBytes": 8914739,
+      "jsRawBytes": 2024746,
+      "jsGzipBytes": 542344,
+      "cssRawBytes": 189266,
+      "cssGzipBytes": 26594,
+      "topJsChunks": [
+        {
+          "file": "assets/firebase-BSeuVzJs.js",
+          "rawBytes": 588020,
+          "gzipBytes": 174936
+        },
+        {
+          "file": "assets/react-vendor-DeBUAFtw.js",
+          "rawBytes": 403986,
+          "gzipBytes": 121668
+        },
+        {
+          "file": "assets/index-HhN57Zxv.js",
+          "rawBytes": 355661,
+          "gzipBytes": 91844
+        },
+        {
+          "file": "workbox-afac4cd2.js",
+          "rawBytes": 174524,
+          "gzipBytes": 37952
+        },
+        {
+          "file": "assets/TogetherView-BmIsgaHt.js",
+          "rawBytes": 95556,
+          "gzipBytes": 16067
+        }
+      ],
+      "leakedPerf": false
+    },
+    "endpoints": [
+      {
+        "route": "/",
+        "status": 200,
+        "ok": true,
+        "ms": 105,
+        "bytes": 3515
+      },
+      {
+        "route": "/api/music/explore",
+        "status": 200,
+        "ok": true,
+        "ms": 22,
+        "bytes": 46525
+      },
+      {
+        "route": "/api/catalog/spanish/artists",
+        "status": 200,
+        "ok": true,
+        "ms": 4,
+        "bytes": 87
+      },
+      {
+        "route": "/api/catalog/latin/artists",
+        "status": 200,
+        "ok": true,
+        "ms": 20,
+        "bytes": 84104
+      },
+      {
+        "route": "/api/music/suggest?q=bad",
+        "status": 200,
+        "ok": true,
+        "ms": 206,
+        "bytes": 1328
+      }
+    ]
+  },
+  {
+    "timestamp": "2026-12-19T18:33:53.795Z",
+    "tscMs": 1916,
+    "tscOk": true,
+    "buildMs": 4672,
+    "buildOk": true,
+    "dist": {
+      "fileCount": 41,
+      "totalBytes": 8916200,
+      "jsRawBytes": 2024644,
+      "jsGzipBytes": 542358,
+      "cssRawBytes": 189396,
+      "cssGzipBytes": 26590,
+      "topJsChunks": [
+        {
+          "file": "assets/firebase-BSeuVzJs.js",
+          "rawBytes": 588020,
+          "gzipBytes": 174936
+        },
+        {
+          "file": "assets/react-vendor-DeBUAFtw.js",
+          "rawBytes": 403986,
+          "gzipBytes": 121668
+        },
+        {
+          "file": "assets/index-Oo_XyUi2.js",
+          "rawBytes": 355559,
+          "gzipBytes": 91853
+        },
+        {
+          "file": "workbox-afac4cd2.js",
+          "rawBytes": 174524,
+          "gzipBytes": 37952
+        },
+        {
+          "file": "assets/TogetherView-BrEbSudX.js",
+          "rawBytes": 95556,
+          "gzipBytes": 16068
+        }
+      ],
+      "leakedPerf": false
+    },
+    "endpoints": [
+      {
+        "route": "/",
+        "status": 200,
+        "ok": true,
+        "ms": 113,
+        "bytes": 4948
+      },
+      {
+        "route": "/api/music/explore",
+        "status": 200,
+        "ok": true,
+        "ms": 15,
+        "bytes": 54391
+      },
+      {
+        "route": "/api/catalog/spanish/artists",
+        "status": 200,
+        "ok": true,
+        "ms": 6,
+        "bytes": 87
+      },
+      {
+        "route": "/api/catalog/latin/artists",
+        "status": 200,
+        "ok": true,
+        "ms": 12,
+        "bytes": 84104
+      },
+      {
+        "route": "/api/music/suggest?q=bad",
+        "status": 200,
+        "ok": true,
+        "ms": 223,
+        "bytes": 1328
+      }
+    ]
+  },
+  {
+    "timestamp": "2026-12-19T18:41:45.010Z",
+    "tscMs": 2066,
+    "tscOk": true,
+    "buildMs": 4945,
+    "buildOk": true,
+    "dist": {
+      "fileCount": 41,
+      "totalBytes": 8916200,
+      "jsRawBytes": 2024644,
+      "jsGzipBytes": 542358,
+      "cssRawBytes": 189396,
+      "cssGzipBytes": 26590,
+      "topJsChunks": [
+        {
+          "file": "assets/firebase-BSeuVzJs.js",
+          "rawBytes": 588020,
+          "gzipBytes": 174936
+        },
+        {
+          "file": "assets/react-vendor-DeBUAFtw.js",
+          "rawBytes": 403986,
+          "gzipBytes": 121668
+        },
+        {
+          "file": "assets/index-Oo_XyUi2.js",
+          "rawBytes": 355559,
+          "gzipBytes": 91853
+        },
+        {
+          "file": "workbox-afac4cd2.js",
+          "rawBytes": 174524,
+          "gzipBytes": 37952
+        },
+        {
+          "file": "assets/TogetherView-BrEbSudX.js",
+          "rawBytes": 95556,
+          "gzipBytes": 16068
+        }
+      ],
+      "leakedPerf": false
+    },
+    "endpoints": [
+      {
+        "route": "/",
+        "status": 200,
+        "ok": true,
+        "ms": 110,
+        "bytes": 4948
+      },
+      {
+        "route": "/api/music/explore",
+        "status": 200,
+        "ok": true,
+        "ms": 15,
+        "bytes": 28082
+      },
+      {
+        "route": "/api/catalog/spanish/artists",
+        "status": 200,
+        "ok": true,
+        "ms": 7,
+        "bytes": 87
+      },
+      {
+        "route": "/api/catalog/latin/artists",
+        "status": 200,
+        "ok": true,
+        "ms": 17,
+        "bytes": 84104
+      },
+      {
+        "route": "/api/music/suggest?q=bad",
+        "status": 200,
+        "ok": true,
+        "ms": 215,
+        "bytes": 1328
+      }
+    ]
+  },
+  {
+    "timestamp": "2026-12-19T18:45:44.698Z",
+    "tscMs": 2219,
+    "tscOk": true,
+    "buildMs": 5543,
+    "buildOk": true,
+    "dist": {
+      "fileCount": 41,
+      "totalBytes": 8916200,
+      "jsRawBytes": 2024644,
+      "jsGzipBytes": 542358,
+      "cssRawBytes": 189396,
+      "cssGzipBytes": 26590,
+      "topJsChunks": [
+        {
+          "file": "assets/firebase-BSeuVzJs.js",
+          "rawBytes": 588020,
+          "gzipBytes": 174936
+        },
+        {
+          "file": "assets/react-vendor-DeBUAFtw.js",
+          "rawBytes": 403986,
+          "gzipBytes": 121668
+        },
+        {
+          "file": "assets/index-Oo_XyUi2.js",
+          "rawBytes": 355559,
+          "gzipBytes": 91853
+        },
+        {
+          "file": "workbox-afac4cd2.js",
+          "rawBytes": 174524,
+          "gzipBytes": 37952
+        },
+        {
+          "file": "assets/TogetherView-BrEbSudX.js",
+          "rawBytes": 95556,
+          "gzipBytes": 16068
+        }
+      ],
+      "leakedPerf": false
+    },
+    "endpoints": [
+      {
+        "route": "/",
+        "status": 200,
+        "ok": true,
+        "ms": 117,
+        "bytes": 4948
+      },
+      {
+        "route": "/api/music/explore",
+        "status": 200,
+        "ok": true,
+        "ms": 17,
+        "bytes": 28118
+      },
+      {
+        "route": "/api/catalog/spanish/artists",
+        "status": 200,
+        "ok": true,
+        "ms": 6,
+        "bytes": 87
+      },
+      {
+        "route": "/api/catalog/latin/artists",
+        "status": 200,
+        "ok": true,
+        "ms": 13,
+        "bytes": 84104
+      },
+      {
+        "route": "/api/music/suggest?q=bad",
+        "status": 200,
+        "ok": true,
+        "ms": 169,
+        "bytes": 1328
+      }
+    ]
+  },
+  {
+    "timestamp": "2026-12-19T18:52:13.098Z",
+    "tscMs": 1854,
+    "tscOk": true,
+    "buildMs": 4697,
+    "buildOk": true,
+    "dist": {
+      "fileCount": 41,
+      "totalBytes": 8918215,
+      "jsRawBytes": 2025340,
+      "jsGzipBytes": 542596,
+      "cssRawBytes": 190651,
+      "cssGzipBytes": 26763,
+      "topJsChunks": [
+        {
+          "file": "assets/firebase-BSeuVzJs.js",
+          "rawBytes": 588020,
+          "gzipBytes": 174936
+        },
+        {
+          "file": "assets/react-vendor-DeBUAFtw.js",
+          "rawBytes": 403986,
+          "gzipBytes": 121668
+        },
+        {
+          "file": "assets/index-C3pYs3BA.js",
+          "rawBytes": 356255,
+          "gzipBytes": 92088
+        },
+        {
+          "file": "workbox-afac4cd2.js",
+          "rawBytes": 174524,
+          "gzipBytes": 37952
+        },
+        {
+          "file": "assets/TogetherView-xBoqcEW1.js",
+          "rawBytes": 95556,
+          "gzipBytes": 16068
+        }
+      ],
+      "leakedPerf": false
+    },
+    "endpoints": [
+      {
+        "route": "/",
+        "status": 200,
+        "ok": true,
+        "ms": 99,
+        "bytes": 5012
+      },
+      {
+        "route": "/api/music/explore",
+        "status": 200,
+        "ok": true,
+        "ms": 15,
+        "bytes": 28275
+      },
+      {
+        "route": "/api/catalog/spanish/artists",
+        "status": 200,
+        "ok": true,
+        "ms": 6,
+        "bytes": 87
+      },
+      {
+        "route": "/api/catalog/latin/artists",
+        "status": 200,
+        "ok": true,
+        "ms": 14,
+        "bytes": 84104
+      },
+      {
+        "route": "/api/music/suggest?q=bad",
+        "status": 200,
+        "ok": true,
+        "ms": 216,
+        "bytes": 1328
+      }
+    ]
+  },
+  {
+    "timestamp": "2026-12-19T18:58:03.250Z",
+    "tscMs": 1905,
+    "tscOk": true,
+    "buildMs": 4561,
+    "buildOk": true,
+    "dist": {
+      "fileCount": 41,
+      "totalBytes": 8919188,
+      "jsRawBytes": 2026313,
+      "jsGzipBytes": 542915,
+      "cssRawBytes": 190651,
+      "cssGzipBytes": 26763,
+      "topJsChunks": [
+        {
+          "file": "assets/firebase-BSeuVzJs.js",
+          "rawBytes": 588020,
+          "gzipBytes": 174936
+        },
+        {
+          "file": "assets/react-vendor-DeBUAFtw.js",
+          "rawBytes": 403986,
+          "gzipBytes": 121668
+        },
+        {
+          "file": "assets/index-DTfyjuyC.js",
+          "rawBytes": 357228,
+          "gzipBytes": 92403
+        },
+        {
+          "file": "workbox-afac4cd2.js",
+          "rawBytes": 174524,
+          "gzipBytes": 37952
+        },
+        {
+          "file": "assets/TogetherView-DYY-9NDI.js",
+          "rawBytes": 95556,
+          "gzipBytes": 16068
+        }
+      ],
+      "leakedPerf": false
+    },
+    "endpoints": [
+      {
+        "route": "/",
+        "status": 200,
+        "ok": true,
+        "ms": 108,
+        "bytes": 5012
+      },
+      {
+        "route": "/api/music/explore",
+        "status": 200,
+        "ok": true,
+        "ms": 15,
+        "bytes": 45671
+      },
+      {
+        "route": "/api/catalog/spanish/artists",
+        "status": 200,
+        "ok": true,
+        "ms": 12,
+        "bytes": 87
+      },
+      {
+        "route": "/api/catalog/latin/artists",
+        "status": 200,
+        "ok": true,
+        "ms": 11,
+        "bytes": 84104
+      },
+      {
+        "route": "/api/music/suggest?q=bad",
+        "status": 200,
+        "ok": true,
+        "ms": 233,
+        "bytes": 1328
+      }
+    ]
+  },
+  {
+    "timestamp": "2026-12-19T19:08:01.946Z",
+    "tscMs": 1910,
+    "tscOk": true,
+    "buildMs": 4620,
+    "buildOk": true,
+    "dist": {
+      "fileCount": 41,
+      "totalBytes": 8919312,
+      "jsRawBytes": 2026431,
+      "jsGzipBytes": 542953,
+      "cssRawBytes": 190657,
+      "cssGzipBytes": 26767,
+      "topJsChunks": [
+        {
+          "file": "assets/firebase-BSeuVzJs.js",
+          "rawBytes": 588020,
+          "gzipBytes": 174936
+        },
+        {
+          "file": "assets/react-vendor-DeBUAFtw.js",
+          "rawBytes": 403986,
+          "gzipBytes": 121668
+        },
+        {
+          "file": "assets/index-DaGPqUjb.js",
+          "rawBytes": 357346,
+          "gzipBytes": 92440
+        },
+        {
+          "file": "workbox-afac4cd2.js",
+          "rawBytes": 174524,
+          "gzipBytes": 37952
+        },
+        {
+          "file": "assets/TogetherView-1D2b0hie.js",
+          "rawBytes": 95556,
+          "gzipBytes": 16069
+        }
+      ],
+      "leakedPerf": false
+    },
+    "endpoints": [
+      {
+        "route": "/",
+        "status": 200,
+        "ok": true,
+        "ms": 99,
+        "bytes": 5012
+      },
+      {
+        "route": "/api/music/explore",
+        "status": 200,
+        "ok": true,
+        "ms": 13,
+        "bytes": 45855
+      },
+      {
+        "route": "/api/catalog/spanish/artists",
+        "status": 200,
+        "ok": true,
+        "ms": 4,
+        "bytes": 87
+      },
+      {
+        "route": "/api/catalog/latin/artists",
+        "status": 200,
+        "ok": true,
+        "ms": 10,
+        "bytes": 84104
+      },
+      {
+        "route": "/api/music/suggest?q=bad",
+        "status": 200,
+        "ok": true,
+        "ms": 156,
+        "bytes": 1328
+      }
+    ]
+  },
+  {
+    "timestamp": "2026-12-19T19:14:38.345Z",
+    "tscMs": 2176,
+    "tscOk": true,
+    "buildMs": 4918,
+    "buildOk": true,
+    "dist": {
+      "fileCount": 41,
+      "totalBytes": 8944768,
+      "jsRawBytes": 2050724,
+      "jsGzipBytes": 549359,
+      "cssRawBytes": 191820,
+      "cssGzipBytes": 26976,
+      "topJsChunks": [
+        {
+          "file": "assets/firebase-BSeuVzJs.js",
+          "rawBytes": 588020,
+          "gzipBytes": 174936
+        },
+        {
+          "file": "assets/react-vendor-BfqPY7Yk.js",
+          "rawBytes": 403986,
+          "gzipBytes": 121667
+        },
+        {
+          "file": "assets/index-BInsM_mC.js",
+          "rawBytes": 377699,
+          "gzipBytes": 97769
+        },
+        {
+          "file": "workbox-afac4cd2.js",
+          "rawBytes": 174524,
+          "gzipBytes": 37952
+        },
+        {
+          "file": "assets/TogetherView-QgM7PAf2.js",
+          "rawBytes": 95554,
+          "gzipBytes": 16056
+        }
+      ],
+      "leakedPerf": false
+    },
+    "endpoints": [
+      {
+        "route": "/",
+        "status": 200,
+        "ok": true,
+        "ms": 101,
+        "bytes": 5012
+      },
+      {
+        "route": "/api/music/explore",
+        "status": 200,
+        "ok": true,
+        "ms": 15,
+        "bytes": 45792
+      },
+      {
+        "route": "/api/catalog/spanish/artists",
+        "status": 200,
+        "ok": true,
+        "ms": 4,
+        "bytes": 87
+      },
+      {
+        "route": "/api/catalog/latin/artists",
+        "status": 200,
+        "ok": true,
+        "ms": 13,
+        "bytes": 84104
+      },
+      {
+        "route": "/api/music/suggest?q=bad",
+        "status": 200,
+        "ok": true,
+        "ms": 220,
+        "bytes": 1328
+      }
+    ]
   }
 ]

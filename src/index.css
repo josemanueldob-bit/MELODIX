@@ -1263,6 +1263,85 @@ input[type="range"].spotify-slider::-moz-range-thumb {
   }
 }
 
+/* Mobile-tuned GPU-only splash synced to scheduleMobileStudioSting (2.85s):
+   0.06s pickup -> 0.32s anchor + ring -> 0.66-0.90s chimes + wordmark -> 1.58-2.73s dissolve */
+@keyframes mobileSplashContainer {
+  0%, 62% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes mobileSplashM {
+  0% {
+    opacity: 0.72;
+    transform: translate3d(0, 4px, 0) scale(0.92);
+  }
+  11% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.03);
+  }
+  19%, 62% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(1.05);
+  }
+}
+
+@keyframes mobileSplashRing {
+  0%, 10% {
+    opacity: 0;
+    transform: scale(0.68);
+  }
+  15% {
+    opacity: 0.62;
+  }
+  58%, 100% {
+    opacity: 0;
+    transform: scale(2.15);
+  }
+}
+
+@keyframes mobileSplashWordmark {
+  0%, 18% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  32%, 62% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0);
+  }
+}
+
+.mobile-splash-container {
+  will-change: opacity;
+  animation: mobileSplashContainer var(--splash-duration, 2.85s) cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+
+.mobile-splash-m {
+  will-change: transform, opacity;
+  animation: mobileSplashM var(--splash-duration, 2.85s) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.mobile-splash-ring {
+  will-change: transform, opacity;
+  animation: mobileSplashRing var(--splash-duration, 2.85s) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mobile-splash-wordmark {
+  will-change: transform, opacity;
+  animation: mobileSplashWordmark var(--splash-duration, 2.85s) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 .splash-container-anim {
   will-change: opacity;
   animation: splashContainerFade var(--splash-duration, 3s) cubic-bezier(0.22, 0.61, 0.36, 1) forwards;

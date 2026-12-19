@@ -8,6 +8,7 @@ on:
     paths:
       - 'src/**'
       - 'public/**'
+      - 'scripts/generateAndroidWidgets.py'
       - 'capacitor.config.json'
       - 'package.json'
       - '.github/workflows/build-android-apk.yml'
@@ -297,6 +298,11 @@ jobs:
                           activePlugin = new WeakReference<>(this);
                       }
 
+                      public static boolean hasActiveListener() {
+                          MeloDixMediaPlugin plugin = activePlugin.get();
+                          return plugin != null && plugin.hasListeners("mediaAction");
+                      }
+
                       public static void emitMediaAction(String action, double value) {
                           MeloDixMediaPlugin plugin = activePlugin.get();
                           if (plugin != null && plugin.hasListeners("mediaAction")) {
@@ -344,6 +350,11 @@ jobs:
 
                       @PluginMethod
                       public void updateState(PluginCall call) {
+                          String payload = call.getData().toString();
+                          Context ctx = getContext();
+                          if (ctx != null) {
+                              MeloDixWidgetUpdater.applyJsonPayload(ctx, payload);
+                          }
                           boolean isPlaying = Boolean.TRUE.equals(call.getBoolean("isPlaying", false));
                           if (!isPlaying && !MeloDixMediaService.isServiceRunning()) {
                               call.resolve();
@@ -351,7 +362,7 @@ jobs:
                           }
                           Intent intent = new Intent(getContext(), MeloDixMediaService.class);
                           intent.setAction(MeloDixMediaService.ACTION_UPDATE_STATE);
-                          intent.putExtra("payload", call.getData().toString());
+                          intent.putExtra("payload", payload);
                           dispatchServiceIntent(intent, isPlaying);
                           call.resolve();
                       }
@@ -629,6 +640,7 @@ jobs:
                       private boolean foregroundStarted = false;
                       private boolean nativeStreamActive = false;
                       private long lastSessionSyncMs = 0;
+                      private long lastWidgetSyncMs = 0;
                       private float pendingVolume = 1.0f;
                       private float pendingRate = 1.0f;
 
@@ -641,6 +653,7 @@ jobs:
                       private long positionMs = 0;
                       private boolean isPlaying = false;
                       private boolean isFavorite = false;
+                      private boolean isShuffle = false;
                       private String repeatMode = "off";
 
                       private final Runnable progressTicker = new Runnable() {
@@ -664,6 +677,10 @@ jobs:
                               if (now - lastSessionSyncMs >= 1000) {
                                   lastSessionSyncMs = now;
                                   updateMediaSessionState();
+                              }
+                              if (now - lastWidgetSyncMs >= 2000) {
+                                  lastWidgetSyncMs = now;
+                                  syncWidgetsNow();
                               }
 
                               if (playingNow || exoPlayer.getPlaybackState() == Player.STATE_BUFFERING) {
@@ -737,7 +754,7 @@ jobs:
 
                               @Override
                               public void onCustomAction(String action, Bundle extras) {
-                                  if ("favorite".equals(action) || "repeat".equals(action)) {
+                                  if ("favorite".equals(action) || "repeat".equals(action) || "shuffle".equals(action)) {
                                       MeloDixMediaPlugin.emitMediaAction(action, 0);
                                   }
                               }
@@ -807,6 +824,7 @@ jobs:
                                       updateWakeLock(false);
                                       updateMediaSessionState();
                                       refreshForegroundNotification();
+                                      syncWidgetsNow();
                                       MeloDixMediaPlugin.emitMediaAction("ended", 0);
                                   }
                               }
@@ -821,6 +839,7 @@ jobs:
                                   updateWakeLock(keepAwake);
                                   updateMediaSessionState();
                                   refreshForegroundNotification();
+                                  syncWidgetsNow();
                                   mainHandler.removeCallbacks(progressTicker);
                                   if (playing || exoPlayer.getPlaybackState() == Player.STATE_BUFFERING) {
                                       mainHandler.post(progressTicker);
@@ -927,6 +946,7 @@ jobs:
                                   }
                               }
                               updateWakeLock(false);
+                              syncWidgetsNow();
                               stopForegroundSafe();
                               stopSelf(startId);
                               return START_NOT_STICKY;
@@ -1067,6 +1087,9 @@ jobs:
                                   durationMs = incomingDurMs;
                               }
                               isFavorite = obj.optBoolean("isFavorite", false);
+                              if (obj.has("shuffle")) {
+                                  isShuffle = obj.optBoolean("shuffle", isShuffle);
+                              }
                               repeatMode = obj.optString("repeatMode", "off");
 
                               if (!nextCover.equals(currentCoverUrl)) {
@@ -1079,8 +1102,25 @@ jobs:
 
                               updateMediaSessionState();
                               refreshForegroundNotification();
+                              syncWidgetsNow();
                           } catch (Exception ignored) {
                           }
+                      }
+
+                      private void syncWidgetsNow() {
+                          MeloDixWidgetUpdater.syncFromService(
+                              this,
+                              currentTitle,
+                              currentArtist,
+                              currentCoverUrl,
+                              durationMs,
+                              positionMs,
+                              isPlaying,
+                              isFavorite,
+                              isShuffle,
+                              repeatMode,
+                              currentArtwork
+                          );
                       }
 
                       private void fetchArtworkAsync(final String urlStr) {
@@ -1100,6 +1140,7 @@ jobs:
                                                   if (notificationManager != null) {
                                                       notificationManager.notify(NOTIF_ID, buildNotification());
                                                   }
+                                                  MeloDixWidgetUpdater.onArtworkLoaded(this, urlStr, bmp);
                                               });
                                           }
                                       }
@@ -1539,6 +1580,9 @@ jobs:
 
               tree.write(manifest_path, encoding='utf-8', xml_declaration=True)
           PY
+
+      - name: Generate 4 MeloDix home-screen widgets
+        run: python3 scripts/generateAndroidWidgets.py
 
       - name: Cache Gradle packages
         uses: actions/cache@v5

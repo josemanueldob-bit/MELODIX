@@ -273,8 +273,8 @@ export class SonataAudioEngine {
 
       this.ctx = new AudioCtx();
       this.analyser = this.ctx.createAnalyser();
-      this.analyser.fftSize = 128;
-      this.analyser.smoothingTimeConstant = 0.78;
+      this.analyser.fftSize = 256;
+      this.analyser.smoothingTimeConstant = 0.6;
 
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.muted ? 0 : this.volume;
@@ -1016,7 +1016,10 @@ export class SonataAudioEngine {
   }
 
   public getFrequencyData(target: Uint8Array<ArrayBuffer>): boolean {
-    if (!this.analyser || !this.isPlaying) return false;
+    if (!this.analyser || !this.isPlaying || this.muted || this.volume <= 0.001) {
+      target.fill(0);
+      return false;
+    }
     this.analyser.getByteFrequencyData(target);
     let sum = 0;
     for (let i = 0; i < target.length; i += 1) {

@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { memo, type CSSProperties } from 'react';
+import { memo, useRef, useState, type CSSProperties, type MouseEvent, type TouchEvent } from 'react';
 import {
   Heart,
   ListPlus,
@@ -90,9 +90,85 @@ export const TransportBar = memo(function TransportBar({
   const effectiveVolume = muted ? 0 : volume;
   const volumePercent = Math.min(100, Math.max(0, effectiveVolume * 100));
 
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const swipeOpenedRef = useRef(false);
+  const [swipeLiftPx, setSwipeLiftPx] = useState(0);
+
+  const handleTouchStart = (e: TouchEvent<HTMLElement>) => {
+    if (!currentTrack || !onOpenNowPlaying) return;
+    if (typeof window !== 'undefined' && window.innerWidth >= 1024) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('input[type="range"]')) return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+    swipeOpenedRef.current = false;
+  };
+
+  const handleTouchMove = (e: TouchEvent<HTMLElement>) => {
+    const start = touchStartRef.current;
+    if (!start || !currentTrack || !onOpenNowPlaying) return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    const dy = start.y - touch.clientY;
+    const dx = Math.abs(touch.clientX - start.x);
+    if (dy > 8 && dy > dx * 1.15) {
+      setSwipeLiftPx(Math.min(28, Math.round(dy * 0.45)));
+    } else if (swipeLiftPx !== 0) {
+      setSwipeLiftPx(0);
+    }
+  };
+
+  const handleTouchEnd = (e: TouchEvent<HTMLElement>) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    setSwipeLiftPx(0);
+    if (!start || !currentTrack || !onOpenNowPlaying) return;
+    const touch = e.changedTouches[0];
+    if (!touch) return;
+    const dy = start.y - touch.clientY;
+    const dx = Math.abs(touch.clientX - start.x);
+    if (dy >= 36 && dy > dx * 1.15) {
+      swipeOpenedRef.current = true;
+      onOpenNowPlaying();
+      window.setTimeout(() => {
+        swipeOpenedRef.current = false;
+      }, 280);
+    }
+  };
+
+  const handleTouchCancel = () => {
+    touchStartRef.current = null;
+    setSwipeLiftPx(0);
+  };
+
+  const handleClickCapture = (e: MouseEvent<HTMLElement>) => {
+    if (swipeOpenedRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      swipeOpenedRef.current = false;
+    }
+  };
+
   return (
     <footer
       aria-label={t.ariaLabel}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchCancel}
+      onClickCapture={handleClickCapture}
+      style={
+        swipeLiftPx > 0
+          ? {
+              transform: `translate3d(0, -${swipeLiftPx}px, 0)`,
+              transition: 'none',
+            }
+          : {
+              transform: 'translate3d(0, 0, 0)',
+              transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }
+      }
       className={`${
         hideOnMobile ? 'hidden lg:block ' : ''
       }glass-chrome relative shrink-0 border-t border-[#2D204D] bg-gradient-to-r from-[#1A0E33] via-[#10091E] to-[#1A0E33] px-3 pt-2.5 pb-[calc(0.625rem+var(--safe-bottom))] sm:px-5 sm:pt-3 sm:pb-[calc(0.75rem+var(--safe-bottom))] lg:px-6 lg:py-3.5 xl:px-7`}

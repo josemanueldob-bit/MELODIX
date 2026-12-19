@@ -15,6 +15,7 @@ export type MediaActionType =
   | 'stop'
   | 'favorite'
   | 'repeat'
+  | 'shuffle'
   | 'ended'
   | 'nativeError';
 
@@ -235,6 +236,7 @@ export function registerNativeMediaHandler(
     'stop',
     'favorite',
     'repeat',
+    'shuffle',
     'ended',
     'nativeError',
   ];
@@ -342,10 +344,20 @@ export function syncNativeMediaSession(params: {
   currentTimeSec: number;
   isFavorite: boolean;
   repeatMode: RepeatMode;
+  shuffle?: boolean;
   playbackRate?: number;
   force?: boolean;
 }): void {
-  const { track, isPlaying, currentTimeSec, isFavorite, repeatMode, playbackRate = 1, force } = params;
+  const {
+    track,
+    isPlaying,
+    currentTimeSec,
+    isFavorite,
+    repeatMode,
+    shuffle = false,
+    playbackRate = 1,
+    force,
+  } = params;
   const plugin = getNativeMediaPlugin();
   const legacyBridge = getLegacyAndroidBridge();
 
@@ -368,7 +380,7 @@ export function syncNativeMediaSession(params: {
   }
 
   lastWebPositionSec = Math.max(0, currentTimeSec || 0);
-  const key = `${track.id}|${isPlaying ? 1 : 0}|${isFavorite ? 1 : 0}|${repeatMode}|${Math.round(track.durationSec)}`;
+  const key = `${track.id}|${isPlaying ? 1 : 0}|${isFavorite ? 1 : 0}|${repeatMode}|${shuffle ? 1 : 0}|${Math.round(track.durationSec)}`;
   const now = Date.now();
   const shouldSyncAndroid =
     Boolean(force) || key !== lastAndroidKey || now - lastAndroidSyncAt >= 2000;
@@ -387,6 +399,7 @@ export function syncNativeMediaSession(params: {
       isPlaying,
       isFavorite,
       repeatMode,
+      shuffle,
     };
 
     if (plugin?.updateState) {

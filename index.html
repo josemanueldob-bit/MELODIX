@@ -57,8 +57,54 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#0A0812] text-[#F5F3FF] antialiased selection:bg-[#9333EA]/40 selection:text-white">
-    <div id="root"></div>
+  <body class="bg-[#090611] text-[#F5F3FF] antialiased selection:bg-[#9333EA]/40 selection:text-white">
+    <div id="root">
+      <div
+        style="
+          position: fixed;
+          inset: 0;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          background: radial-gradient(circle at 50% 48%, rgba(88, 28, 135, 0.22) 0%, rgba(17, 8, 34, 0.65) 45%, #040209 100%);
+          background-color: #05020B;
+          color: #F5F3FF;
+          font-family: Outfit, system-ui, sans-serif;
+        "
+      >
+        <svg viewBox="0 0 240 200" width="128" height="108" aria-hidden="true">
+          <defs>
+            <linearGradient id="bootMGrad" x1="10%" y1="0%" x2="90%" y2="100%">
+              <stop offset="0%" stop-color="#FFFFFF" />
+              <stop offset="28%" stop-color="#E9D5FF" />
+              <stop offset="65%" stop-color="#9333EA" />
+              <stop offset="100%" stop-color="#4C1D95" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M16 178 L42 22 L120 96 L198 22 L224 178 L190 178 L174 84 L120 138 L66 84 L50 178 Z"
+            fill="url(#bootMGrad)"
+          />
+          <path
+            d="M42 22 L120 96 L198 22 L195 31 L120 102 L45 31 Z"
+            fill="#FFFFFF"
+            opacity="0.65"
+          />
+        </svg>
+        <div
+          style="
+            margin-top: 18px;
+            font-size: 22px;
+            font-weight: 700;
+            letter-spacing: 0.24em;
+            color: #F5F3FF;
+          "
+        >
+          MELODIX
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

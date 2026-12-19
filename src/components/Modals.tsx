@@ -3,9 +3,26 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { useEffect, useState, type FormEvent } from 'react';
-import { Check, ExternalLink, Heart, ListMusic, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  Check,
+  ExternalLink,
+  FileText,
+  Heart,
+  Link2,
+  ListMusic,
+  Loader2,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import type { Playlist, Track } from '../types/music';
+import {
+  extractYouTubePlaylistId,
+  parsePlaylistImportText,
+  resolveImportEntries,
+  type ParsedImportEntry,
+} from '../utils/playlistImport';
 
 function useModalEscape(isOpen: boolean, onClose: () => void) {
   useEffect(() => {
@@ -22,16 +39,68 @@ interface NewPlaylistModalProps {
   open: boolean;
   onClose: () => void;
   onCreate: (name: string, description: string) => void;
+  onImport?: (name: string, description: string, tracks: Track[]) => void;
 }
 
-export function NewPlaylistModal({ open, onClose, onCreate }: NewPlaylistModalProps) {
+export function NewPlaylistModal({ open, onClose, onCreate, onImport }: NewPlaylistModalProps) {
+  const [mode, setMode] = useState<'create' | 'import'>('create');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [error, setError] = useState('');
 
-  useModalEscape(open, onClose);
+  // Import state
+  const [importMethod, setImportMethod] = useState<'url' | 'text'>('url');
+  const [urlInput, setUrlInput] = useState('');
+  const [textInput, setTextInput] = useState('');
+  const [importName, setImportName] = useState('');
+  const [importLoading, setImportLoading] = useState(false);
+  const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
+  const [importTracks, setImportTracks] = useState<Track[]>([]);
+  const [unmatchedEntries, setUnmatchedEntries] = useState<ParsedImportEntry[]>([]);
+  const [importError, setImportError] = useState('');
+  const abortRef = useRef<AbortController | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useModalEscape(open, () => {
+    abortRef.current?.abort();
+    onClose();
+  });
+
+  useEffect(() => {
+    if (!open) {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      setImportLoading(false);
+      setImportProgress(null);
+      setImportError('');
+      setError('');
+    }
+  }, [open]);
 
   if (!open) return null;
+
+  const resetAll = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setName('');
+    setDescription('');
+    setError('');
+    setUrlInput('');
+    setTextInput('');
+    setImportName('');
+    setImportLoading(false);
+    setImportProgress(null);
+    setImportTracks([]);
+    setUnmatchedEntries([]);
+    setImportError('');
+  };
+
+  const handleClose = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setImportLoading(false);
+    onClose();
+  };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -40,9 +109,139 @@ export function NewPlaylistModal({ open, onClose, onCreate }: NewPlaylistModalPr
       return;
     }
     onCreate(name, description);
-    setName('');
-    setDescription('');
-    setError('');
+    resetAll();
+    onClose();
+  };
+
+  const handleAnalyzeUrl = async () => {
+    const raw = urlInput.trim();
+    const playlistId = extractYouTubePlaylistId(raw);
+    if (!playlistId) {
+      setImportError('Pega un enlace válido de playlist de YouTube o YouTube Music (con list=...).');
+      return;
+    }
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setImportLoading(true);
+    setImportError('');
+    setImportProgress(null);
+    setUnmatchedEntries([]);
+    setImportTracks([]);
+
+    try {
+      const res = await fetch(`/api/music/import-playlist?id=${encodeURIComponent(playlistId)}`, {
+        signal: controller.signal,
+      });
+      const data = (await res.json()) as {
+        title?: string;
+        tracks?: Track[];
+        error?: string;
+      };
+      if (!res.ok || !Array.isArray(data.tracks) || data.tracks.length === 0) {
+        setImportError(
+          data.error ||
+            'No se pudieron cargar canciones de ese enlace. Verifica que sea pública o pega las canciones en texto.',
+        );
+        return;
+      }
+      setImportTracks(data.tracks);
+      if (!importName.trim() && data.title) {
+        setImportName(data.title);
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        setImportError('No se pudo conectar para leer el enlace. Prueba pegando las canciones en texto.');
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setImportLoading(false);
+      }
+    }
+  };
+
+  const handleAnalyzeText = async (overrideText?: string, fileName = '') => {
+    const source = overrideText ?? textInput;
+    const { entries, suggestedName } = parsePlaylistImportText(source, fileName);
+    if (entries.length === 0) {
+      setImportError(
+        'No se detectaron canciones. Escribe una por línea (ej. "Canción - Artista") o sube un archivo .txt, .csv, .m3u o .json.',
+      );
+      return;
+    }
+    if (!importName.trim() && suggestedName) {
+      setImportName(suggestedName);
+    }
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setImportLoading(true);
+    setImportError('');
+    setImportTracks([]);
+    setUnmatchedEntries([]);
+    setImportProgress({ done: 0, total: entries.length });
+
+    try {
+      const { matched, unmatched } = await resolveImportEntries(
+        entries,
+        (done, total) => {
+          if (!controller.signal.aborted) {
+            setImportProgress({ done, total });
+          }
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      setImportTracks(matched);
+      setUnmatchedEntries(unmatched);
+      if (matched.length === 0) {
+        setImportError('No encontramos coincidencias reproducibles para esas canciones.');
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        setImportError('Hubo un problema al buscar las canciones. Inténtalo de nuevo.');
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setImportLoading(false);
+        setImportProgress(null);
+      }
+    }
+  };
+
+  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setImportError('El archivo es demasiado grande (máximo 2 MB).');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = typeof reader.result === 'string' ? reader.result : '';
+      setImportMethod('text');
+      setTextInput(content.slice(0, 60000));
+      void handleAnalyzeText(content, file.name);
+    };
+    reader.onerror = () => {
+      setImportError('No se pudo leer el archivo seleccionado.');
+    };
+    reader.readAsText(file);
+  };
+
+  const handleConfirmImport = () => {
+    if (importTracks.length === 0) return;
+    const finalName = importName.trim() || 'Lista importada';
+    const finalDesc =
+      importMethod === 'url' && urlInput.trim()
+        ? 'Importada desde enlace de YouTube / YouTube Music'
+        : `Lista importada (${importTracks.length} ${importTracks.length === 1 ? 'canción' : 'canciones'})`;
+    if (onImport) {
+      onImport(finalName, finalDesc, importTracks);
+    }
+    resetAll();
     onClose();
   };
 
@@ -52,75 +251,341 @@ export function NewPlaylistModal({ open, onClose, onCreate }: NewPlaylistModalPr
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-playlist-title"
-        className="w-full max-w-md rounded-xl border border-[#322952] bg-[#130F21] p-6 flex flex-col gap-5"
+        className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-xl border border-[#322952] bg-[#130F21] p-5 sm:p-6 flex flex-col gap-4"
       >
-        <div className="flex items-center justify-between">
-          <h2 id="new-playlist-title" className="font-display text-lg font-semibold text-[#F5F3FF]">
-            Nueva lista de reproducción
-          </h2>
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <h2 id="new-playlist-title" className="sr-only">
+              {mode === 'create' ? 'Crear nueva lista de reproducción' : 'Importar lista de reproducción'}
+            </h2>
+            <div className="inline-flex rounded-lg border border-[#322952] bg-[#0A0812] p-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('create');
+                  setImportError('');
+                }}
+                className={`px-3 py-1.5 rounded-md text-xs sm:text-sm font-semibold transition-colors ${
+                  mode === 'create'
+                    ? 'bg-[#9333EA] text-white'
+                    : 'text-[#BDB3DA] hover:text-[#F5F3FF]'
+                }`}
+              >
+                Crear nueva lista
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('import');
+                  setError('');
+                }}
+                className={`px-3 py-1.5 rounded-md text-xs sm:text-sm font-semibold transition-colors ${
+                  mode === 'import'
+                    ? 'bg-[#9333EA] text-white'
+                    : 'text-[#BDB3DA] hover:text-[#F5F3FF]'
+                }`}
+              >
+                Importar lista
+              </button>
+            </div>
+          </div>
+
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Cerrar diálogo"
-            className="p-1.5 rounded-md text-[#A79EC4] hover:text-[#F5F3FF] hover:bg-[#1D1733]"
+            className="p-1.5 rounded-md text-[#A79EC4] hover:text-[#F5F3FF] hover:bg-[#1D1733] shrink-0"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="playlist-name-input" className="text-xs font-medium text-[#DDD6FE]">
-              Nombre de la lista
-            </label>
-            <input
-              id="playlist-name-input"
-              type="text"
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                if (error) setError('');
-              }}
-              placeholder="Ej. Noche Electrónica"
-              className="w-full rounded-lg border border-[#322952] bg-[#0A0812] px-3 py-2.5 text-sm text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none"
-            />
-            {error && (
+        {mode === 'create' ? (
+          <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="playlist-name-input" className="text-xs font-medium text-[#DDD6FE]">
+                Nombre de la lista
+              </label>
+              <input
+                id="playlist-name-input"
+                type="text"
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (error) setError('');
+                }}
+                placeholder="Ej. Noche Electrónica"
+                className="w-full rounded-lg border border-[#322952] bg-[#0A0812] px-3 py-2.5 text-sm text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none"
+              />
+              {error && (
+                <p className="text-xs text-[#F87171]" role="alert">
+                  {error}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="playlist-desc-input" className="text-xs font-medium text-[#DDD6FE]">
+                Descripción (opcional)
+              </label>
+              <input
+                id="playlist-desc-input"
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Breve nota sobre el estilo o momento"
+                className="w-full rounded-lg border border-[#322952] bg-[#0A0812] px-3 py-2.5 text-sm text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={handleClose}
+                className="px-4 py-2 rounded-lg border border-[#322952] text-sm font-medium text-[#DDD6FE] hover:bg-[#1D1733] transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-[#9333EA] hover:bg-[#7E22CE] text-sm font-semibold text-white transition-colors"
+              >
+                Crear lista
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="flex flex-col gap-4">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setImportMethod('url');
+                  setImportError('');
+                }}
+                className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium transition-colors ${
+                  importMethod === 'url'
+                    ? 'border-[#A855F7] bg-[#241842] text-[#F5F3FF]'
+                    : 'border-[#2E254B] bg-[#0E0A19] text-[#B8AED6] hover:text-[#F5F3FF]'
+                }`}
+              >
+                <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Enlace YouTube</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setImportMethod('text');
+                  setImportError('');
+                }}
+                className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium transition-colors ${
+                  importMethod === 'text'
+                    ? 'border-[#A855F7] bg-[#241842] text-[#F5F3FF]'
+                    : 'border-[#2E254B] bg-[#0E0A19] text-[#B8AED6] hover:text-[#F5F3FF]'
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Texto o archivo</span>
+              </button>
+            </div>
+
+            {importMethod === 'url' ? (
+              <div className="flex flex-col gap-2">
+                <label htmlFor="import-url-input" className="text-xs font-medium text-[#DDD6FE]">
+                  Enlace de playlist de YouTube o YouTube Music
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="import-url-input"
+                    type="url"
+                    value={urlInput}
+                    onChange={(e) => {
+                      setUrlInput(e.target.value);
+                      if (importError) setImportError('');
+                    }}
+                    placeholder="https://music.youtube.com/playlist?list=..."
+                    className="flex-1 min-w-0 rounded-lg border border-[#322952] bg-[#0A0812] px-3 py-2.5 text-sm text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={importLoading || !urlInput.trim()}
+                    onClick={() => void handleAnalyzeUrl()}
+                    className="px-3.5 py-2.5 rounded-lg bg-[#9333EA] hover:bg-[#7E22CE] disabled:opacity-50 text-xs font-semibold text-white transition-colors shrink-0 inline-flex items-center gap-1.5"
+                  >
+                    {importLoading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : null}
+                    <span>Leer</span>
+                  </button>
+                </div>
+                <p className="text-[11px] text-[#9E93BC]">
+                  La playlist debe estar pública o en modo oculto con enlace (hasta 100 canciones).
+                </p>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="import-text-input" className="text-xs font-medium text-[#DDD6FE]">
+                    Pega una canción por línea
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={importLoading}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#3A2E5E] bg-[#1A132F] hover:bg-[#241A42] text-[11px] font-medium text-[#E9D5FF] transition-colors"
+                  >
+                    <Upload className="h-3 w-3" aria-hidden="true" />
+                    <span>Subir archivo</span>
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".txt,.csv,.m3u,.m3u8,.json"
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
+                </div>
+                <textarea
+                  id="import-text-input"
+                  rows={4}
+                  value={textInput}
+                  onChange={(e) => {
+                    setTextInput(e.target.value);
+                    if (importError) setImportError('');
+                  }}
+                  placeholder={'Ej.\nBANE - Lucho RK\nLuna - Feid\nDebí Tirar Más Fotos - Bad Bunny'}
+                  className="w-full rounded-lg border border-[#322952] bg-[#0A0812] px-3 py-2 text-xs text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none resize-y"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] text-[#9E93BC]">
+                    Acepta .txt, .csv, .m3u y .json (ej. listas de otras apps).
+                  </p>
+                  <button
+                    type="button"
+                    disabled={importLoading || !textInput.trim()}
+                    onClick={() => void handleAnalyzeText()}
+                    className="px-3.5 py-2 rounded-lg bg-[#9333EA] hover:bg-[#7E22CE] disabled:opacity-50 text-xs font-semibold text-white transition-colors shrink-0 inline-flex items-center gap-1.5"
+                  >
+                    {importLoading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : null}
+                    <span>Buscar canciones</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {importProgress && (
+              <div className="flex flex-col gap-1.5 rounded-lg border border-[#302652] bg-[#0C0916] px-3 py-2.5">
+                <div className="flex items-center justify-between text-xs text-[#DDD6FE]">
+                  <span>Buscando coincidencias…</span>
+                  <span className="font-mono tabular-nums text-[#C084FC]">
+                    {importProgress.done} / {importProgress.total}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-[#241B3E] overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#9333EA] to-[#38BDF8] transition-all"
+                    style={{
+                      width: `${Math.round((importProgress.done / Math.max(1, importProgress.total)) * 100)}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {importError && (
               <p className="text-xs text-[#F87171]" role="alert">
-                {error}
+                {importError}
               </p>
             )}
-          </div>
 
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="playlist-desc-input" className="text-xs font-medium text-[#DDD6FE]">
-              Descripción (opcional)
-            </label>
-            <input
-              id="playlist-desc-input"
-              type="text"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Breve nota sobre el estilo o momento"
-              className="w-full rounded-lg border border-[#322952] bg-[#0A0812] px-3 py-2.5 text-sm text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none"
-            />
-          </div>
+            {importTracks.length > 0 && (
+              <div className="flex flex-col gap-2.5">
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="import-playlist-name" className="text-xs font-medium text-[#DDD6FE]">
+                    Nombre de la nueva lista
+                  </label>
+                  <input
+                    id="import-playlist-name"
+                    type="text"
+                    value={importName}
+                    onChange={(e) => setImportName(e.target.value)}
+                    placeholder="Ej. Mi lista importada"
+                    className="w-full rounded-lg border border-[#322952] bg-[#0A0812] px-3 py-2 text-sm text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none"
+                  />
+                </div>
 
-          <div className="flex items-center justify-end gap-3 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-lg border border-[#322952] text-sm font-medium text-[#DDD6FE] hover:bg-[#1D1733] transition-colors"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-lg bg-[#9333EA] hover:bg-[#7E22CE] text-sm font-semibold text-white transition-colors"
-            >
-              Crear lista
-            </button>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#C4B5FD] font-medium">
+                    {importTracks.length}{' '}
+                    {importTracks.length === 1 ? 'canción lista' : 'canciones listas'}
+                  </span>
+                  {unmatchedEntries.length > 0 && (
+                    <span className="text-[#FBBF24]">
+                      {unmatchedEntries.length} sin coincidencia
+                    </span>
+                  )}
+                </div>
+
+                <div className="max-h-44 overflow-y-auto rounded-lg border border-[#2C224B] bg-[#0B0815] divide-y divide-[#1F1736]">
+                  {importTracks.map((tr) => (
+                    <div
+                      key={tr.id}
+                      className="flex items-center gap-2.5 px-2.5 py-2 text-left"
+                    >
+                      {tr.coverUrl ? (
+                        <img
+                          src={tr.coverUrl}
+                          alt=""
+                          className="h-8 w-8 rounded object-cover shrink-0 bg-[#1B1431]"
+                        />
+                      ) : (
+                        <div className="h-8 w-8 rounded bg-[#1B1431] flex items-center justify-center shrink-0">
+                          <ListMusic className="h-3.5 w-3.5 text-[#A855F7]" aria-hidden="true" />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-medium text-[#F5F3FF] truncate">{tr.title}</p>
+                        <p className="text-[11px] text-[#A79EC4] truncate">{tr.artist}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setImportTracks((prev) => prev.filter((item) => item.id !== tr.id))
+                        }
+                        aria-label={`Quitar ${tr.title}`}
+                        className="p-1 rounded text-[#9E93BC] hover:text-[#F87171] hover:bg-[#1E1636]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-3 pt-1">
+              <button
+                type="button"
+                onClick={handleClose}
+                className="px-4 py-2 rounded-lg border border-[#322952] text-sm font-medium text-[#DDD6FE] hover:bg-[#1D1733] transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={importLoading || importTracks.length === 0}
+                onClick={handleConfirmImport}
+                className="px-4 py-2 rounded-lg bg-[#9333EA] hover:bg-[#7E22CE] disabled:opacity-45 text-sm font-semibold text-white transition-colors"
+              >
+                {importTracks.length > 0
+                  ? `Crear lista (${importTracks.length})`
+                  : 'Crear lista'}
+              </button>
+            </div>
           </div>
-        </form>
+        )}
       </div>
     </div>
   );
