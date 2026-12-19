@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-const { app, BrowserWindow, dialog, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
@@ -76,6 +76,7 @@ async function createAppWindow() {
     backgroundColor: '#090611',
     autoHideMenuBar: true,
     webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -166,6 +167,9 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
+    ipcMain.handle('melodix:quit', () => {
+      app.quit();
+    });
     createAppWindow().catch(handleStartupError);
 
     app.on('activate', () => {

@@ -39,6 +39,7 @@ import { HomeView, type HomeFeedData } from './components/HomeView';
 import { SeasonalBackdrop } from './components/SeasonalBackdrop';
 import {
   AddToPlaylistModal,
+  ExitAppModal,
   LicenseModal,
   NewPlaylistModal,
 } from './components/Modals';
@@ -92,7 +93,12 @@ import {
   registerNativeMediaHandler,
   syncNativeMediaSession,
 } from './services/nativeMedia';
-import { isCapacitorNative } from './services/platform';
+import {
+  isCapacitorNative,
+  isDesktopPointerDevice,
+  isElectronDesktop,
+  quitDesktopApp,
+} from './services/platform';
 import type {
   AppPreferences,
   ArtistAlbum,
@@ -499,6 +505,8 @@ export default function App() {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [newPlaylistOpen, setNewPlaylistOpen] = useState(false);
   const [licenseOpen, setLicenseOpen] = useState(false);
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+  const [exitBrowserHint, setExitBrowserHint] = useState(false);
   const [addToPlaylistTrack, setAddToPlaylistTrack] = useState<Track | null>(null);
 
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -754,6 +762,87 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Escape on desktop prompts confirmation before exiting the app
+  useEffect(() => {
+    const onEscapeKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key !== 'Escape' ||
+        e.defaultPrevented ||
+        e.repeat ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.metaKey ||
+        e.shiftKey
+      ) {
+        return;
+      }
+      if (!isDesktopPointerDevice()) return;
+      if (exitConfirmOpen) return;
+
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (
+        newPlaylistOpen ||
+        licenseOpen ||
+        authModalOpen ||
+        Boolean(addToPlaylistTrack) ||
+        mobileSidebarOpen ||
+        topSearchFocused ||
+        activeView.type === 'wrapped'
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        return;
+      }
+      if (document.fullscreenElement && !isElectronDesktop()) {
+        return;
+      }
+
+      e.preventDefault();
+      setExitBrowserHint(false);
+      setExitConfirmOpen(true);
+    };
+
+    window.addEventListener('keydown', onEscapeKeyDown);
+    return () => window.removeEventListener('keydown', onEscapeKeyDown);
+  }, [
+    exitConfirmOpen,
+    newPlaylistOpen,
+    licenseOpen,
+    authModalOpen,
+    addToPlaylistTrack,
+    mobileSidebarOpen,
+    topSearchFocused,
+    activeView.type,
+  ]);
+
+  const handleConfirmExitApp = useCallback(() => {
+    engineRef.current?.pause();
+    setIsPlaying(false);
+    if (quitDesktopApp()) {
+      return;
+    }
+    try {
+      window.close();
+    } catch {
+      // Browsers ignore window.close() on tabs not opened by script
+    }
+    window.setTimeout(() => {
+      if (!window.closed) {
+        setExitBrowserHint(true);
+      }
+    }, 120);
   }, []);
 
   const feedTracks = useMemo(() => {
@@ -4038,6 +4127,16 @@ export default function App() {
       )}
 
       <LicenseModal open={licenseOpen} onClose={() => setLicenseOpen(false)} />
+      <ExitAppModal
+        open={exitConfirmOpen}
+        onClose={() => {
+          setExitConfirmOpen(false);
+          setExitBrowserHint(false);
+        }}
+        onConfirm={handleConfirmExitApp}
+        browserCloseHint={exitBrowserHint}
+        language={preferences.language}
+      />
       <Suspense fallback={null}>
         <AppUpdateModal
           reducedMotion={preferences.reducedMotion}

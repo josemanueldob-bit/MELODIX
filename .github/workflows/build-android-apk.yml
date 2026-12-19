@@ -1590,15 +1590,114 @@ jobs:
           }
           GRADLE
 
+      - name: Configure persistent Android signing keystore (if secrets are set)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          has_b64="${ANDROID_KEYSTORE_BASE64:+1}"
+          has_sp="${ANDROID_KEYSTORE_PASSWORD:+1}"
+          has_alias="${ANDROID_KEY_ALIAS:+1}"
+          has_kp="${ANDROID_KEY_PASSWORD:+1}"
+
+          if [ -z "$has_b64" ] && [ -z "$has_sp" ] && [ -z "$has_alias" ] && [ -z "$has_kp" ]; then
+            echo "::warning::No persistent Android keystore secrets configured yet. Falling back to temporary debug signing (signature will change on each build)."
+            echo "SIGNING_MODE=debug" >> "$GITHUB_ENV"
+            echo "APK_PATH=android/app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
+            exit 0
+          fi
+
+          missing=""
+          [ -z "$has_b64" ] && missing="$missing ANDROID_KEYSTORE_BASE64"
+          [ -z "$has_sp" ] && missing="$missing ANDROID_KEYSTORE_PASSWORD"
+          [ -z "$has_alias" ] && missing="$missing ANDROID_KEY_ALIAS"
+          [ -z "$has_kp" ] && missing="$missing ANDROID_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Incomplete Android signing secrets. Missing:$missing"
+            exit 1
+          fi
+
+          KEYSTORE_PATH="$(pwd)/android/app/melodix-release.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
+          if [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::Decoded ANDROID_KEYSTORE_BASE64 produced an empty keystore file."
+            exit 1
+          fi
+
+          if ! keytool -list -keystore "$KEYSTORE_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null 2>&1; then
+            echo "::error::Keystore validation failed. Verify ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS."
+            rm -f "$KEYSTORE_PATH"
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import os, re, sys
+
+          gradle_path = "android/app/build.gradle"
+          with open(gradle_path, "r", encoding="utf-8") as f:
+              gradle = f.read()
+
+          signing_block = """    signingConfigs {
+                  melodixRelease {
+                      storeFile file(System.getenv('MELODIX_KEYSTORE_FILE'))
+                      storePassword System.getenv('MELODIX_KEYSTORE_PASSWORD')
+                      keyAlias System.getenv('MELODIX_KEY_ALIAS')
+                      keyPassword System.getenv('MELODIX_KEY_PASSWORD')
+                  }
+              }
+          """
+
+          if "melodixRelease" not in gradle:
+              gradle, count_cfg = re.subn(
+                  r'(\n\s*buildTypes\s*\{)',
+                  "\n" + signing_block + r'\1',
+                  gradle,
+                  count=1,
+              )
+              if count_cfg != 1:
+                  print("::error::Could not locate buildTypes block in android/app/build.gradle", file=sys.stderr)
+                  sys.exit(1)
+
+          if "signingConfig signingConfigs.melodixRelease" not in gradle:
+              gradle, count_rel = re.subn(
+                  r'(buildTypes\s*\{\s*release\s*\{)',
+                  r'\1\n            signingConfig signingConfigs.melodixRelease',
+                  gradle,
+                  count=1,
+              )
+              if count_rel != 1:
+                  print("::error::Could not locate buildTypes.release block in android/app/build.gradle", file=sys.stderr)
+                  sys.exit(1)
+
+          with open(gradle_path, "w", encoding="utf-8") as f:
+              f.write(gradle)
+          print("Injected persistent melodixRelease signing config into android/app/build.gradle")
+          PY
+
+          echo "SIGNING_MODE=release" >> "$GITHUB_ENV"
+          echo "APK_PATH=android/app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_ENV"
+          echo "MELODIX_KEYSTORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
       - name: Build Android APK with Gradle
         working-directory: android
         env:
           GRADLE_OPTS: -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=60000 -Dorg.gradle.workers.max=2
+          MELODIX_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MELODIX_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          MELODIX_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
+          GRADLE_TASK="assembleDebug"
+          if [ "${SIGNING_MODE:-debug}" = "release" ]; then
+            GRADLE_TASK="assembleRelease"
+          fi
+          echo "Running Gradle task: ${GRADLE_TASK}"
           for attempt in 1 2 3; do
             echo "Gradle build attempt ${attempt}/3..."
-            if ./gradlew assembleDebug --no-parallel; then
+            if ./gradlew "${GRADLE_TASK}" --no-parallel; then
               exit 0
             fi
             if [ "$attempt" -lt 3 ]; then
@@ -1610,29 +1709,38 @@ jobs:
           echo "Gradle build failed after 3 attempts."
           exit 1
 
-      - name: Print APK debug signing fingerprints (for Firebase Android Google Sign-In)
+      - name: Print APK signing fingerprints (for Firebase Android Google Sign-In)
         run: |
-          APK_PATH="android/app/build/outputs/apk/debug/app-debug.apk"
-          if [ -f "$APK_PATH" ]; then
-            echo "=== Signing certificate of $APK_PATH ==="
-            keytool -printcert -jarfile "$APK_PATH" | grep -E "SHA1:|SHA256:" || true
+          TARGET_APK="${APK_PATH:-android/app/build/outputs/apk/debug/app-debug.apk}"
+          if [ -f "$TARGET_APK" ]; then
+            echo "=== Signing certificate of $TARGET_APK (mode: ${SIGNING_MODE:-debug}) ==="
+            keytool -printcert -jarfile "$TARGET_APK" | grep -E "SHA1:|SHA256:" || true
+          else
+            echo "::warning::Expected APK not found at $TARGET_APK"
           fi
-          KEYSTORE=$(find "$HOME" -name "debug.keystore" 2>/dev/null | head -n 1 || true)
-          if [ -z "$KEYSTORE" ] && [ -n "${ANDROID_USER_HOME:-}" ] && [ -f "$ANDROID_USER_HOME/debug.keystore" ]; then
-            KEYSTORE="$ANDROID_USER_HOME/debug.keystore"
+          if [ "${SIGNING_MODE:-debug}" = "debug" ]; then
+            KEYSTORE=$(find "$HOME" -name "debug.keystore" 2>/dev/null | head -n 1 || true)
+            if [ -z "$KEYSTORE" ] && [ -n "${ANDROID_USER_HOME:-}" ] && [ -f "$ANDROID_USER_HOME/debug.keystore" ]; then
+              KEYSTORE="$ANDROID_USER_HOME/debug.keystore"
+            fi
+            if [ -n "$KEYSTORE" ] && [ -f "$KEYSTORE" ]; then
+              echo "=== Keystore: $KEYSTORE ==="
+              keytool -list -v -keystore "$KEYSTORE" -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA-256:" || true
+            fi
           fi
-          if [ -n "$KEYSTORE" ] && [ -f "$KEYSTORE" ]; then
-            echo "=== Keystore: $KEYSTORE ==="
-            keytool -list -v -keystore "$KEYSTORE" -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA-256:" || true
-          fi
+
+      - name: Clean up decoded signing keystore
+        if: always()
+        run: rm -f android/app/melodix-release.keystore
 
       - name: Prepare APK release filenames
         env:
           APP_VERSION_NAME: ${{ steps.app_version.outputs.version }}
         run: |
+          TARGET_APK="${APK_PATH:-android/app/build/outputs/apk/debug/app-debug.apk}"
           mkdir -p release-artifacts
-          cp android/app/build/outputs/apk/debug/app-debug.apk release-artifacts/MeloDix.apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk "release-artifacts/MeloDix-v${APP_VERSION_NAME}-universal.apk"
+          cp "$TARGET_APK" release-artifacts/MeloDix.apk
+          cp "$TARGET_APK" "release-artifacts/MeloDix-v${APP_VERSION_NAME}-universal.apk"
 
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v7

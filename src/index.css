@@ -1396,3 +1396,36 @@ input[type="range"].spotify-slider::-moz-range-thumb {
   }
 }
 
+/* Native-app feel on PC: prevent accidental text selection and dragging outside editable fields */
+@media (hover: hover) and (pointer: fine) {
+  body {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  img,
+  a {
+    -webkit-user-drag: none;
+  }
+}
+
+body.melodix-desktop {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+body.melodix-desktop img,
+body.melodix-desktop a {
+  -webkit-user-drag: none;
+}
+
+input,
+textarea,
+select,
+[contenteditable="true"],
+[contenteditable=""],
+.select-text {
+  -webkit-user-select: text;
+  user-select: text;
+}
+

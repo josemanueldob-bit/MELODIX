@@ -11,3 +11,6 @@ dist-electron/
 release-desktop/
 build-assets/
 electron-builder.json
+*.jks
+*.keystore
+*.p12

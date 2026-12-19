@@ -355,3 +355,86 @@ export function LicenseModal({ open, onClose }: LicenseModalProps) {
     </div>
   );
 }
+
+interface ExitAppModalProps {
+  open: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+  browserCloseHint?: boolean;
+  language?: 'es' | 'en';
+}
+
+export function ExitAppModal({
+  open,
+  onClose,
+  onConfirm,
+  browserCloseHint = false,
+  language = 'es',
+}: ExitAppModalProps) {
+  useModalEscape(open, onClose);
+
+  if (!open) return null;
+
+  const isEn = language === 'en';
+
+  return (
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="exit-app-title"
+        className="w-full max-w-sm rounded-xl border border-[#322952] bg-[#130F21] p-6 flex flex-col gap-5 shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 id="exit-app-title" className="font-display text-lg font-semibold text-[#F5F3FF]">
+              {isEn ? 'Do you want to exit the app?' : '¿Quieres salir de la aplicación?'}
+            </h2>
+            <p className="text-xs text-[#A79EC4] mt-1.5 leading-relaxed">
+              {browserCloseHint
+                ? isEn
+                  ? 'Your browser does not allow closing this tab automatically. Press Ctrl+W (or Cmd+W) to close it.'
+                  : 'Tu navegador no permite cerrar esta pestaña automáticamente. Puedes cerrarla con Ctrl+W.'
+                : isEn
+                  ? 'Your playback will stop and MeloDix will close.'
+                  : 'Se detendrá la reproducción actual y se cerrará MeloDix.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={isEn ? 'Close dialog' : 'Cerrar diálogo'}
+            className="p-1.5 rounded-md text-[#A79EC4] hover:text-[#F5F3FF] hover:bg-[#1D1733] shrink-0"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="flex items-center justify-end gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-lg border border-[#322952] bg-[#1A132D] hover:bg-[#241A3F] text-sm font-medium text-[#E5E0F7] transition-colors"
+          >
+            {browserCloseHint ? (isEn ? 'Stay here' : 'Seguir aquí') : isEn ? 'Cancel' : 'Cancelar'}
+          </button>
+          {!browserCloseHint && (
+            <button
+              type="button"
+              onClick={onConfirm}
+              autoFocus
+              className="px-4 py-2 rounded-lg bg-[#9333EA] hover:bg-[#7E22CE] text-sm font-semibold text-white transition-colors"
+            >
+              {isEn ? 'Exit' : 'Salir'}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
