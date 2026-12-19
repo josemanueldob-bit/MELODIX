@@ -40,7 +40,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix.apk',
-  version: 'v1.55',
+  version: 'v1.55.0',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/actions',
@@ -59,7 +59,7 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v1.55 · Segundo Plano, Arrastre Completo, Sync y Widgets',
+    version: 'v1.55.0 · Segundo Plano, Arrastre Completo, Sync y Widgets',
     date: 'Diciembre 2026',
     title: 'Salto automático en segundo plano, mini-reproductor sin tope, ajustes sincronizados y nuevos widgets',
     bullets: [

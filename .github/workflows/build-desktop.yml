@@ -213,16 +213,40 @@ jobs:
           path: desktop-downloads
           merge-multiple: true
 
+      - name: Generate release notes from CHANGELOG.md
+        env:
+          APP_VERSION_NAME: ${{ steps.app_version.outputs.version }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const ver = process.env.APP_VERSION_NAME;
+            let notes = "";
+            try {
+              const md = fs.readFileSync("CHANGELOG.md", "utf8");
+              const heading = "## v" + ver;
+              const start = md.indexOf(heading);
+              if (start !== -1) {
+                const after = md.slice(start + heading.length);
+                const next = after.search(/\n## /);
+                notes = (next === -1 ? after : after.slice(0, next)).trim();
+              }
+            } catch {}
+            const downloads = [
+              "### Descargas oficiales **v" + ver + "**",
+              "- **Android**: `MeloDix.apk`",
+              "- **Windows (Instalador)**: `MeloDix-Windows-Setup.exe`",
+              "- **Windows (Portable)**: `MeloDix-Windows-Portable.exe`",
+              "- **Linux**: `MeloDix-Linux.AppImage`",
+            ].join("\n");
+            const body = notes ? notes + "\n\n" + downloads + "\n" : downloads + "\n";
+            fs.writeFileSync("release-notes.md", body, "utf8");
+          '
+
       - name: Publish Desktop installers to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.app_version.outputs.version }}
           name: MeloDix v${{ steps.app_version.outputs.version }}
           make_latest: true
-          body: |
-            Compilaciones oficiales **v${{ steps.app_version.outputs.version }}** de **MeloDix**:
-            - **Android**: `MeloDix.apk`
-            - **Windows (Instalador)**: `MeloDix-Windows-Setup.exe`
-            - **Windows (Portable)**: `MeloDix-Windows-Portable.exe`
-            - **Linux**: `MeloDix-Linux.AppImage`
+          body_path: release-notes.md
           files: desktop-downloads/*
