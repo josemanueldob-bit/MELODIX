@@ -17,9 +17,26 @@ import {
   where,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
-import type { EqPresetId, FollowedArtist, ListeningEvent, Playlist, Track } from '../types/music';
+import type {
+  AccentTheme,
+  AppLanguage,
+  AppPreferences,
+  EqPresetId,
+  FollowedArtist,
+  ListeningEvent,
+  LyricsAlign,
+  LyricsFontSize,
+  Playlist,
+  PreferredSource,
+  SeasonTheme,
+  StartupView,
+  Track,
+} from '../types/music';
+import { isValidAccentTheme } from '../utils/accentTheme';
 import { normalizeMusicGenre, sanitizeFormatLabel } from '../utils/genre';
+import { isValidLanguage } from '../utils/i18n';
 import { sanitizeCachedStreamTrack } from '../utils/playerLogic';
+import { isValidSeasonTheme } from '../utils/season';
 import { OperationType, db, handleFirestoreError } from './firebase';
 
 function safeId(raw: string, fallback = 'item'): string {
@@ -31,12 +48,109 @@ function clip(val: string | undefined, max: number, fallback = ''): string {
   return (val ?? fallback).slice(0, max);
 }
 
+function sanitizeAppPreferencesPayload(
+  raw: unknown,
+  fallback?: AppPreferences,
+): Partial<AppPreferences> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const p = raw as Record<string, unknown>;
+  const out: Partial<AppPreferences> = {};
+
+  if (typeof p.autoOpenLyricsOnPlay === 'boolean') out.autoOpenLyricsOnPlay = p.autoOpenLyricsOnPlay;
+  else if (fallback) out.autoOpenLyricsOnPlay = fallback.autoOpenLyricsOnPlay;
+
+  if (typeof p.lyricsAdaptiveColor === 'boolean') out.lyricsAdaptiveColor = p.lyricsAdaptiveColor;
+  else if (fallback) out.lyricsAdaptiveColor = fallback.lyricsAdaptiveColor;
+
+  if (p.lyricsAlign === 'right' || p.lyricsAlign === 'center' || p.lyricsAlign === 'left') {
+    out.lyricsAlign = p.lyricsAlign as LyricsAlign;
+  } else if (fallback) {
+    out.lyricsAlign = fallback.lyricsAlign;
+  }
+
+  if (p.lyricsFontSize === 'normal' || p.lyricsFontSize === 'large' || p.lyricsFontSize === 'cinema') {
+    out.lyricsFontSize = p.lyricsFontSize as LyricsFontSize;
+  } else if (fallback) {
+    out.lyricsFontSize = fallback.lyricsFontSize;
+  }
+
+  if (typeof p.lyricsShowTimestamps === 'boolean') out.lyricsShowTimestamps = p.lyricsShowTimestamps;
+  else if (fallback) out.lyricsShowTimestamps = fallback.lyricsShowTimestamps;
+
+  if (
+    p.defaultStartupView === 'home' ||
+    p.defaultStartupView === 'explore' ||
+    p.defaultStartupView === 'library'
+  ) {
+    out.defaultStartupView = p.defaultStartupView as StartupView;
+  } else if (fallback) {
+    out.defaultStartupView = fallback.defaultStartupView;
+  }
+
+  if (typeof p.trackListeningStats === 'boolean') out.trackListeningStats = p.trackListeningStats;
+  else if (fallback) out.trackListeningStats = fallback.trackListeningStats;
+
+  if (typeof p.reducedMotion === 'boolean') out.reducedMotion = p.reducedMotion;
+  else if (fallback) out.reducedMotion = fallback.reducedMotion;
+
+  if (p.preferredSource === 'all' || p.preferredSource === 'ytmusic' || p.preferredSource === 'audius') {
+    out.preferredSource = p.preferredSource as PreferredSource;
+  } else if (fallback) {
+    out.preferredSource = fallback.preferredSource;
+  }
+
+  if (typeof p.showSpectrumVisualizer === 'boolean') {
+    out.showSpectrumVisualizer = p.showSpectrumVisualizer;
+  } else if (fallback) {
+    out.showSpectrumVisualizer = fallback.showSpectrumVisualizer;
+  }
+
+  if (typeof p.crossfadeVisualGlow === 'boolean') out.crossfadeVisualGlow = p.crossfadeVisualGlow;
+  else if (fallback) out.crossfadeVisualGlow = fallback.crossfadeVisualGlow;
+
+  if (typeof p.compactCards === 'boolean') out.compactCards = p.compactCards;
+  else if (fallback) out.compactCards = fallback.compactCards;
+
+  if (isValidAccentTheme(p.accentTheme)) out.accentTheme = p.accentTheme as AccentTheme;
+  else if (fallback) out.accentTheme = fallback.accentTheme;
+
+  if (isValidLanguage(p.language)) out.language = p.language as AppLanguage;
+  else if (fallback) out.language = fallback.language;
+
+  if (isValidSeasonTheme(p.seasonOverride)) out.seasonOverride = p.seasonOverride as SeasonTheme;
+  else if (fallback && fallback.seasonOverride) out.seasonOverride = fallback.seasonOverride;
+
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function buildStrictAppPreferencesMap(prefs: AppPreferences): AppPreferences {
+  const sanitized = sanitizeAppPreferencesPayload(prefs, prefs);
+  return {
+    autoOpenLyricsOnPlay: Boolean(sanitized?.autoOpenLyricsOnPlay ?? prefs.autoOpenLyricsOnPlay),
+    lyricsAdaptiveColor: Boolean(sanitized?.lyricsAdaptiveColor ?? prefs.lyricsAdaptiveColor),
+    lyricsAlign: sanitized?.lyricsAlign ?? prefs.lyricsAlign,
+    lyricsFontSize: sanitized?.lyricsFontSize ?? prefs.lyricsFontSize,
+    lyricsShowTimestamps: Boolean(sanitized?.lyricsShowTimestamps ?? prefs.lyricsShowTimestamps),
+    defaultStartupView: sanitized?.defaultStartupView ?? prefs.defaultStartupView,
+    trackListeningStats: Boolean(sanitized?.trackListeningStats ?? prefs.trackListeningStats),
+    reducedMotion: Boolean(sanitized?.reducedMotion ?? prefs.reducedMotion),
+    preferredSource: sanitized?.preferredSource ?? prefs.preferredSource,
+    showSpectrumVisualizer: Boolean(sanitized?.showSpectrumVisualizer ?? prefs.showSpectrumVisualizer),
+    crossfadeVisualGlow: Boolean(sanitized?.crossfadeVisualGlow ?? prefs.crossfadeVisualGlow),
+    compactCards: Boolean(sanitized?.compactCards ?? prefs.compactCards),
+    accentTheme: sanitized?.accentTheme ?? prefs.accentTheme,
+    language: sanitized?.language ?? prefs.language,
+    seasonOverride: sanitized?.seasonOverride ?? prefs.seasonOverride ?? 'auto',
+  };
+}
+
 export interface CloudUserHydration {
   preferences?: {
     volume: number;
     eqPreset: EqPresetId;
     eqGains: [number, number, number, number, number];
     autoOpenLyricsOnPlay: boolean;
+    appPreferences?: Partial<AppPreferences>;
   };
   playlists: Playlist[];
   favoriteIds: string[];
@@ -52,6 +166,7 @@ export async function ensureAndLoadUserCloudData(
     eqPreset: EqPresetId;
     eqGains: [number, number, number, number, number];
     autoOpenLyricsOnPlay: boolean;
+    appPreferences?: AppPreferences;
   },
 ): Promise<CloudUserHydration> {
   const uid = safeId(user.uid);
@@ -63,7 +178,7 @@ export async function ensureAndLoadUserCloudData(
   try {
     const snap = await getDoc(userRef);
     if (!snap.exists()) {
-      await setDoc(userRef, {
+      const payload: Record<string, unknown> = {
         uid,
         email: clip(user.email || `${uid}@melodix.local`, 254, `${uid}@melodix.local`),
         displayName: clip(
@@ -77,9 +192,14 @@ export async function ensureAndLoadUserCloudData(
         autoOpenLyricsOnPlay: Boolean(localDefaults.autoOpenLyricsOnPlay),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (localDefaults.appPreferences) {
+        payload.appPreferences = buildStrictAppPreferencesMap(localDefaults.appPreferences);
+      }
+      await setDoc(userRef, payload);
     } else {
       const data = snap.data();
+      const cloudAppPrefs = sanitizeAppPreferencesPayload(data.appPreferences);
       preferences = {
         volume: typeof data.volume === 'number' ? Math.max(0, Math.min(1, data.volume)) : localDefaults.volume,
         eqPreset: (typeof data.eqPreset === 'string' ? data.eqPreset : localDefaults.eqPreset) as EqPresetId,
@@ -91,6 +211,7 @@ export async function ensureAndLoadUserCloudData(
           typeof data.autoOpenLyricsOnPlay === 'boolean'
             ? data.autoOpenLyricsOnPlay
             : localDefaults.autoOpenLyricsOnPlay,
+        ...(cloudAppPrefs ? { appPreferences: cloudAppPrefs } : {}),
       };
     }
   } catch (error) {
@@ -248,18 +369,23 @@ export async function syncUserPreferences(
     eqPreset: EqPresetId;
     eqGains: [number, number, number, number, number];
     autoOpenLyricsOnPlay: boolean;
+    appPreferences?: AppPreferences;
   },
 ): Promise<void> {
   const uid = safeId(uidRaw);
   const path = `users/${uid}`;
+  const payload: Record<string, unknown> = {
+    volume: Math.max(0, Math.min(1, prefs.volume)),
+    eqPreset: clip(prefs.eqPreset, 24, 'flat'),
+    eqGains: [...prefs.eqGains],
+    autoOpenLyricsOnPlay: Boolean(prefs.autoOpenLyricsOnPlay),
+    updatedAt: serverTimestamp(),
+  };
+  if (prefs.appPreferences) {
+    payload.appPreferences = buildStrictAppPreferencesMap(prefs.appPreferences);
+  }
   try {
-    await updateDoc(doc(db, 'users', uid), {
-      volume: Math.max(0, Math.min(1, prefs.volume)),
-      eqPreset: clip(prefs.eqPreset, 24, 'flat'),
-      eqGains: [...prefs.eqGains],
-      autoOpenLyricsOnPlay: Boolean(prefs.autoOpenLyricsOnPlay),
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'users', uid), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

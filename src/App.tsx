@@ -130,6 +130,7 @@ import {
   getPresetGains,
   removeTrackFromPlaylist,
   resolveNextTrackIndex,
+  sanitizeCachedStreamTrack,
   sanitizePersistedState,
   toggleFavoriteId,
 } from './utils/playerLogic';
@@ -217,7 +218,58 @@ function loadInitialResolvedCache(): Map<string, Partial<Track>> {
 const PREFS_KEY = 'melodix_prefs_v1';
 const LISTENING_STORAGE_KEY = 'melodix_listening_v1';
 const HOME_FEED_CACHE_KEY = 'melodix:homeFeedCache:v2';
+const LAST_TRACK_STORAGE_KEY = 'melodix_last_track_v1';
 const FALLBACK_ART = '/pwa-512x512.png';
+
+function loadInitialLastPlayedTrack(): Track | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(LAST_TRACK_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<Track> | null;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      typeof parsed.id !== 'string' ||
+      !parsed.id ||
+      typeof parsed.title !== 'string' ||
+      !parsed.title ||
+      typeof parsed.artist !== 'string' ||
+      !parsed.artist
+    ) {
+      return null;
+    }
+    if (parsed.sourceType === 'local' || parsed.id.startsWith('trk-')) {
+      return null;
+    }
+    const baseTrack: Track = {
+      ...(parsed as Track),
+      objectUrl: undefined,
+    };
+    return baseTrack.sourceType === 'stream' ? sanitizeCachedStreamTrack(baseTrack) : baseTrack;
+  } catch {
+    return null;
+  }
+}
+
+function persistLastPlayedTrack(track: Track): void {
+  if (typeof window === 'undefined') return;
+  if (track.sourceType === 'local' || track.id.startsWith('trk-')) return;
+  try {
+    const cleaned = track.sourceType === 'stream' ? sanitizeCachedStreamTrack(track) : track;
+    const storable: Track = {
+      ...cleaned,
+      objectUrl: undefined,
+      // Signed stream URLs expire quickly; keep ytVideoId for instant cue and re-resolve fresh URL on Play
+      ...(cleaned.sourceType === 'stream' && cleaned.ytVideoId
+        ? { streamUrl: undefined, streamUserAgent: undefined }
+        : {}),
+    };
+    window.localStorage.setItem(LAST_TRACK_STORAGE_KEY, JSON.stringify(storable));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
 
 function loadCachedHomeFeed(): HomeFeedData | null {
   if (typeof window === 'undefined') return null;
@@ -410,7 +462,9 @@ export default function App() {
   const initialPersisted = useMemo(() => loadInitialState(), []);
   const initialPrefs = useMemo(() => loadInitialPreferences(), []);
   const [initialCachedFeed] = useState<HomeFeedData | null>(() => loadCachedHomeFeed());
+  const [initialLastPlayedTrack] = useState<Track | null>(() => loadInitialLastPlayedTrack());
   const initialCueTrack = useMemo(() => {
+    if (initialLastPlayedTrack) return initialLastPlayedTrack;
     if (!initialCachedFeed) return null;
     return (
       initialCachedFeed.featured ??
@@ -419,7 +473,7 @@ export default function App() {
       initialCachedFeed.mixes[0] ??
       null
     );
-  }, [initialCachedFeed]);
+  }, [initialLastPlayedTrack, initialCachedFeed]);
 
   const [savedStreamTracks, setSavedStreamTracks] = useState<Track[]>(
     initialPersisted.savedStreamTracks ?? [],
@@ -578,6 +632,8 @@ export default function App() {
 
   const activeViewTypeRef = useRef<NavView['type']>(activeView.type);
   const lastUiTimeUpdateRef = useRef(-1);
+  const playbackQueueRef = useRef<Track[]>([]);
+  const skipNextPrefsSyncRef = useRef(false);
 
   useEffect(() => {
     activeViewTypeRef.current = activeView.type;
@@ -882,8 +938,11 @@ export default function App() {
     for (const t of streamSessionTracks) {
       if (!map.has(t.id)) map.set(t.id, t);
     }
+    if (initialLastPlayedTrack && !map.has(initialLastPlayedTrack.id)) {
+      map.set(initialLastPlayedTrack.id, initialLastPlayedTrack);
+    }
     return Array.from(map.values());
-  }, [libraryTracks, followedArtistTracks, streamSessionTracks]);
+  }, [libraryTracks, followedArtistTracks, streamSessionTracks, initialLastPlayedTrack]);
 
   const genres = useMemo(() => getGenresFromTracks(libraryTracks), [libraryTracks]);
 
@@ -905,6 +964,18 @@ export default function App() {
     [allKnownTracks, currentTrackId],
   );
   currentTrackRef.current = currentTrack;
+
+  const lastSavedTrackIdRef = useRef<string | null>(initialLastPlayedTrack?.id ?? null);
+  useEffect(() => {
+    if (!currentTrack || currentTrack.sourceType === 'local') return;
+    const isUserSelectedChange = currentTrack.id !== initialCueTrack?.id;
+    if (!isPlaying && !isUserSelectedChange && lastSavedTrackIdRef.current !== currentTrack.id) {
+      return;
+    }
+    if (lastSavedTrackIdRef.current === currentTrack.id && !isPlaying) return;
+    lastSavedTrackIdRef.current = currentTrack.id;
+    persistLastPlayedTrack(currentTrack);
+  }, [currentTrack, isPlaying, initialCueTrack?.id]);
 
   const isGlassTheme = preferences.accentTheme === 'glass';
   const [glassPalette, setGlassPalette] = useState<AdaptivePalette>(DEFAULT_GLASS_PALETTE);
@@ -1010,6 +1081,7 @@ export default function App() {
     eqPreset,
     eqGains,
     autoOpenLyricsOnPlay,
+    preferences,
     playlists,
     favoriteIds,
     savedStreamTracks,
@@ -1022,6 +1094,7 @@ export default function App() {
     eqPreset,
     eqGains,
     autoOpenLyricsOnPlay,
+    preferences,
     playlists,
     favoriteIds,
     savedStreamTracks,
@@ -1051,18 +1124,46 @@ export default function App() {
         eqPreset: initialSnap.eqPreset,
         eqGains: initialSnap.eqGains,
         autoOpenLyricsOnPlay: initialSnap.autoOpenLyricsOnPlay,
+        appPreferences: initialSnap.preferences,
       })
         .then((cloud) => {
           const snap = localSnapshotRef.current;
 
           if (cloud.preferences) {
+            skipNextPrefsSyncRef.current = true;
             setVolume(cloud.preferences.volume);
             setEqPreset(cloud.preferences.eqPreset);
             setEqGains(cloud.preferences.eqGains);
-            setPreferences((prev) => ({
-              ...prev,
-              autoOpenLyricsOnPlay: cloud.preferences!.autoOpenLyricsOnPlay,
-            }));
+            const cloudAppPrefs = cloud.preferences.appPreferences;
+            if (cloudAppPrefs) {
+              setPreferences((prev) => ({
+                ...prev,
+                ...cloudAppPrefs,
+                autoOpenLyricsOnPlay:
+                  typeof cloudAppPrefs.autoOpenLyricsOnPlay === 'boolean'
+                    ? cloudAppPrefs.autoOpenLyricsOnPlay
+                    : cloud.preferences!.autoOpenLyricsOnPlay,
+              }));
+              if (cloudAppPrefs.accentTheme) {
+                applyAccentTheme(cloudAppPrefs.accentTheme);
+              }
+            } else {
+              // Backfill existing accounts created before v1.55 with this device's preferences once
+              setPreferences((prev) => ({
+                ...prev,
+                autoOpenLyricsOnPlay: cloud.preferences!.autoOpenLyricsOnPlay,
+              }));
+              void syncUserPreferences(user.uid, {
+                volume: cloud.preferences.volume,
+                eqPreset: cloud.preferences.eqPreset,
+                eqGains: cloud.preferences.eqGains,
+                autoOpenLyricsOnPlay: cloud.preferences.autoOpenLyricsOnPlay,
+                appPreferences: {
+                  ...snap.preferences,
+                  autoOpenLyricsOnPlay: cloud.preferences.autoOpenLyricsOnPlay,
+                },
+              }).catch(() => {});
+            }
             engineRef.current?.setVolume(cloud.preferences.volume);
             engineRef.current?.setEqGains(cloud.preferences.eqGains);
           }
@@ -1227,19 +1328,24 @@ export default function App() {
     };
   }, [currentUser]);
 
-  // Debounced cloud preferences sync
+  // Debounced cloud preferences sync (syncs volume, EQ, accent theme, language, lyrics & visual settings)
   useEffect(() => {
     if (!currentUser || cloudHydratedUidRef.current !== currentUser.uid) return;
+    if (skipNextPrefsSyncRef.current) {
+      skipNextPrefsSyncRef.current = false;
+      return;
+    }
     const timer = window.setTimeout(() => {
       void syncUserPreferences(currentUser.uid, {
         volume,
         eqPreset,
         eqGains,
         autoOpenLyricsOnPlay,
+        appPreferences: preferences,
       }).catch(() => {});
-    }, 1200);
+    }, 1000);
     return () => window.clearTimeout(timer);
-  }, [currentUser, volume, eqPreset, eqGains, autoOpenLyricsOnPlay]);
+  }, [currentUser, volume, eqPreset, eqGains, autoOpenLyricsOnPlay, preferences]);
 
   // Real-time listening tracker (counts only actual played seconds, persists locally + syncs to Firestore in batches)
   const activeListenSessionRef = useRef<{
@@ -2180,7 +2286,13 @@ export default function App() {
   const warmUpcomingQueue = useCallback(() => {
     const activeId = currentTrackIdRef.current;
     if (!activeId) return;
-    const queue = streamSessionTracks.length > 0 ? streamSessionTracks : libraryTracks;
+    const queue =
+      playbackQueueRef.current.length > 0 &&
+      playbackQueueRef.current.some((t) => t.id === activeId)
+        ? playbackQueueRef.current
+        : streamSessionTracks.length > 0
+          ? streamSessionTracks
+          : libraryTracks;
     const idx = queue.findIndex((t) => t.id === activeId);
     if (idx < 0) return;
     const next1 = queue[idx + 1];
@@ -2273,8 +2385,12 @@ export default function App() {
       }
 
       if (customQueue && customQueue.length > 0) {
+        playbackQueueRef.current = customQueue;
         startTransition(() => setStreamSessionTracks(customQueue));
       } else {
+        playbackQueueRef.current = playbackQueueRef.current.some((t) => t.id === track.id)
+          ? playbackQueueRef.current
+          : [track, ...playbackQueueRef.current];
         startTransition(() =>
           setStreamSessionTracks((prev) =>
             prev.some((t) => t.id === track.id) ? prev : [track, ...prev],
@@ -2578,21 +2694,45 @@ export default function App() {
         return;
       }
 
+      const activeTrackId = currentTrackIdRef.current || currentTrackId;
       const isStreamView =
         activeView.type === 'explore' ||
         activeView.type === 'home' ||
         activeView.type === 'artist' ||
         activeView.type === 'album' ||
         activeView.type === 'lyrics';
-      const activeQueue =
-        isStreamView && streamSessionTracks.length > 0
-          ? streamSessionTracks
-          : filteredTracks.length > 0
-            ? filteredTracks
-            : libraryTracks;
+
+      // Always keep playing from the exact queue/playlist that started playback, even in background or on Lyrics view
+      let activeQueue =
+        playbackQueueRef.current.length > 0 &&
+        (!activeTrackId || playbackQueueRef.current.some((t) => t.id === activeTrackId))
+          ? playbackQueueRef.current
+          : isStreamView && streamSessionTracks.length > 0
+            ? streamSessionTracks
+            : filteredTracks.length > 0
+              ? filteredTracks
+              : streamSessionTracks.length > 0
+                ? streamSessionTracks
+                : libraryTracks;
+
+      // In shuffle mode, if the active queue only holds 1 track, expand to a random pool so it skips to another song
+      if (shuffle && activeQueue.length <= 1) {
+        const expandedPool =
+          streamSessionTracks.length > 1
+            ? streamSessionTracks
+            : filteredTracks.length > 1
+              ? filteredTracks
+              : libraryTracks.length > 1
+                ? libraryTracks
+                : allKnownTracks;
+        if (expandedPool.length > 1) {
+          activeQueue = expandedPool;
+        }
+      }
+
       if (activeQueue.length === 0) return;
 
-      const currentIndex = activeQueue.findIndex((t) => t.id === currentTrackId);
+      const currentIndex = activeQueue.findIndex((t) => t.id === activeTrackId);
       const nextIndex = resolveNextTrackIndex({
         queueLength: activeQueue.length,
         currentIndex,
@@ -2621,6 +2761,7 @@ export default function App() {
       streamSessionTracks,
       filteredTracks,
       libraryTracks,
+      allKnownTracks,
       currentTrackId,
       repeatMode,
       shuffle,

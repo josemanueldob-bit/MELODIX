@@ -90,9 +90,16 @@ export const TransportBar = memo(function TransportBar({
   const effectiveVolume = muted ? 0 : volume;
   const volumePercent = Math.min(100, Math.max(0, effectiveVolume * 100));
 
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number; time: number; barHeight: number } | null>(null);
   const swipeOpenedRef = useRef(false);
+  const snapTimerRef = useRef<number | null>(null);
   const [swipeLiftPx, setSwipeLiftPx] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const getMaxLiftPx = (barHeight = 68) => {
+    if (typeof window === 'undefined') return 600;
+    return Math.max(240, window.innerHeight - barHeight);
+  };
 
   const handleTouchStart = (e: TouchEvent<HTMLElement>) => {
     if (!currentTrack || !onOpenNowPlaying) return;
@@ -101,7 +108,12 @@ export const TransportBar = memo(function TransportBar({
     if (target?.closest('input[type="range"]')) return;
     const touch = e.touches[0];
     if (!touch) return;
-    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+    if (snapTimerRef.current !== null) {
+      window.clearTimeout(snapTimerRef.current);
+      snapTimerRef.current = null;
+    }
+    const barHeight = e.currentTarget.getBoundingClientRect().height || 68;
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY, time: performance.now(), barHeight };
     swipeOpenedRef.current = false;
   };
 
@@ -112,9 +124,11 @@ export const TransportBar = memo(function TransportBar({
     if (!touch) return;
     const dy = start.y - touch.clientY;
     const dx = Math.abs(touch.clientX - start.x);
-    if (dy > 8 && dy > dx * 1.15) {
-      setSwipeLiftPx(Math.min(28, Math.round(dy * 0.45)));
-    } else if (swipeLiftPx !== 0) {
+    if (dy > 6 && (isDragging || dy > dx * 1.05)) {
+      if (!isDragging) setIsDragging(true);
+      const maxLift = getMaxLiftPx(start.barHeight);
+      setSwipeLiftPx(Math.max(0, Math.min(maxLift, Math.round(dy))));
+    } else if (dy <= 6 && (isDragging || swipeLiftPx !== 0)) {
       setSwipeLiftPx(0);
     }
   };
@@ -122,23 +136,42 @@ export const TransportBar = memo(function TransportBar({
   const handleTouchEnd = (e: TouchEvent<HTMLElement>) => {
     const start = touchStartRef.current;
     touchStartRef.current = null;
-    setSwipeLiftPx(0);
-    if (!start || !currentTrack || !onOpenNowPlaying) return;
+    setIsDragging(false);
+    if (!start || !currentTrack || !onOpenNowPlaying) {
+      setSwipeLiftPx(0);
+      return;
+    }
     const touch = e.changedTouches[0];
-    if (!touch) return;
+    if (!touch) {
+      setSwipeLiftPx(0);
+      return;
+    }
     const dy = start.y - touch.clientY;
     const dx = Math.abs(touch.clientX - start.x);
-    if (dy >= 36 && dy > dx * 1.15) {
+    const elapsed = Math.max(1, performance.now() - start.time);
+    const isFastFlick = dy >= 42 && elapsed < 260 && dy > dx * 1.05;
+    const maxLift = getMaxLiftPx(start.barHeight);
+    const draggedFarEnough = dy >= Math.min(120, maxLift * 0.2);
+
+    if ((draggedFarEnough || isFastFlick) && dy > dx * 1.05) {
       swipeOpenedRef.current = true;
-      onOpenNowPlaying();
-      window.setTimeout(() => {
-        swipeOpenedRef.current = false;
-      }, 280);
+      setSwipeLiftPx(maxLift);
+      snapTimerRef.current = window.setTimeout(() => {
+        snapTimerRef.current = null;
+        onOpenNowPlaying();
+        setSwipeLiftPx(0);
+        window.setTimeout(() => {
+          swipeOpenedRef.current = false;
+        }, 280);
+      }, 170);
+    } else {
+      setSwipeLiftPx(0);
     }
   };
 
   const handleTouchCancel = () => {
     touchStartRef.current = null;
+    setIsDragging(false);
     setSwipeLiftPx(0);
   };
 
@@ -150,29 +183,47 @@ export const TransportBar = memo(function TransportBar({
     }
   };
 
+  const maxLiftForBackdrop = getMaxLiftPx(68);
+  const swipeProgress = Math.min(1, Math.max(0, swipeLiftPx / maxLiftForBackdrop));
+
   return (
-    <footer
-      aria-label={t.ariaLabel}
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleTouchEnd}
-      onTouchCancel={handleTouchCancel}
-      onClickCapture={handleClickCapture}
-      style={
-        swipeLiftPx > 0
-          ? {
-              transform: `translate3d(0, -${swipeLiftPx}px, 0)`,
-              transition: 'none',
-            }
-          : {
-              transform: 'translate3d(0, 0, 0)',
-              transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
-            }
-      }
-      className={`${
-        hideOnMobile ? 'hidden lg:block ' : ''
-      }glass-chrome relative shrink-0 border-t border-[#2D204D] bg-gradient-to-r from-[#1A0E33] via-[#10091E] to-[#1A0E33] px-3 pt-2.5 pb-[calc(0.625rem+var(--safe-bottom))] sm:px-5 sm:pt-3 sm:pb-[calc(0.75rem+var(--safe-bottom))] lg:px-6 lg:py-3.5 xl:px-7`}
-    >
+    <>
+      {swipeLiftPx > 0 && !hideOnMobile && (
+        <div
+          aria-hidden="true"
+          className="lg:hidden pointer-events-none fixed inset-0 z-30 bg-[#090611]"
+          style={{
+            opacity: swipeProgress * 0.72,
+            transition: isDragging ? 'none' : 'opacity 180ms ease-out',
+          }}
+        />
+      )}
+      <footer
+        aria-label={t.ariaLabel}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchCancel}
+        onClickCapture={handleClickCapture}
+        style={
+          swipeLiftPx > 0
+            ? {
+                transform: `translate3d(0, -${swipeLiftPx}px, 0)`,
+                transition: isDragging ? 'none' : 'transform 170ms cubic-bezier(0.22, 1, 0.36, 1)',
+                zIndex: 40,
+                boxShadow: '0 -14px 40px rgba(0, 0, 0, 0.5)',
+                touchAction: 'none',
+              }
+            : {
+                transform: 'translate3d(0, 0, 0)',
+                transition: 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+                touchAction: 'pan-x',
+              }
+        }
+        className={`${
+          hideOnMobile ? 'hidden lg:block ' : ''
+        }glass-chrome relative shrink-0 border-t border-[#2D204D] bg-gradient-to-r from-[#1A0E33] via-[#10091E] to-[#1A0E33] px-3 pt-2.5 pb-[calc(0.625rem+var(--safe-bottom))] sm:px-5 sm:pt-3 sm:pb-[calc(0.75rem+var(--safe-bottom))] lg:px-6 lg:py-3.5 xl:px-7`}
+      >
       {/* Slim mobile progress hairline at top of mini-player */}
       <div
         aria-hidden="true"
@@ -434,6 +485,7 @@ export const TransportBar = memo(function TransportBar({
           </div>
         </div>
       </div>
-    </footer>
+      </footer>
+    </>
   );
 });

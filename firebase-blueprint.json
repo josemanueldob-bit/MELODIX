@@ -12,6 +12,7 @@
         "eqPreset": { "type": "string", "maxLength": 24 },
         "eqGains": { "type": "array" },
         "autoOpenLyricsOnPlay": { "type": "boolean" },
+        "appPreferences": { "type": "object", "description": "Preferencias visuales, de idioma, letras y tema sincronizadas entre dispositivos" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

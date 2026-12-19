@@ -40,7 +40,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix.apk',
-  version: 'v1.5',
+  version: 'v1.55',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/actions',
@@ -58,6 +58,17 @@ const METRICS = [
 ];
 
 const RELEASE_NOTES = [
+  {
+    version: 'v1.55 · Segundo Plano, Arrastre Completo, Sync y Widgets',
+    date: 'Diciembre 2026',
+    title: 'Salto automático en segundo plano, mini-reproductor sin tope, ajustes sincronizados y nuevos widgets',
+    bullets: [
+      'Corregido el salto automático al terminar una canción en segundo plano manteniendo la cola activa (playlist o aleatorio) y el dispositivo despierto durante el cambio.',
+      'El mini-reproductor inferior ahora se puede arrastrar libremente hasta la parte superior de la pantalla sin el tope anterior.',
+      'Todos tus ajustes y tu tema de color (Morado, Azul, Esmeralda, Carmesí, Rosa, Cristal) se sincronizan ahora con tu cuenta en cualquier dispositivo.',
+      'Nuevo widget MeloDix Retro, burbujas animadas en MeloDix Onda y vistas previas reales en el selector de widgets de Android.',
+    ],
+  },
   {
     version: 'v1.5 · Importar Listas, 4 Widgets Android y Espectro Pro',
     date: 'Diciembre 2026',

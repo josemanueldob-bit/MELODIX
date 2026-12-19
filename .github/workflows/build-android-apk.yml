@@ -639,10 +639,24 @@ jobs:
                       private final Handler mainHandler = new Handler(Looper.getMainLooper());
                       private boolean foregroundStarted = false;
                       private boolean nativeStreamActive = false;
+                      private volatile boolean transitioningToNext = false;
                       private long lastSessionSyncMs = 0;
                       private long lastWidgetSyncMs = 0;
                       private float pendingVolume = 1.0f;
                       private float pendingRate = 1.0f;
+
+                      private final Runnable transitionReleaseRunnable = new Runnable() {
+                          @Override
+                          public void run() {
+                              transitioningToNext = false;
+                              if (!nativeStreamActive && !isPlaying) {
+                                  updateWakeLock(false);
+                                  updateMediaSessionState();
+                                  refreshForegroundNotification();
+                                  syncWidgetsNow();
+                              }
+                          }
+                      };
 
                       private String currentTitle = "MeloDix";
                       private String currentArtist = "Reproductor musical";
@@ -821,10 +835,11 @@ jobs:
                                       nativeStreamActive = false;
                                       isPlaying = false;
                                       currentlyPlaying = false;
-                                      updateWakeLock(false);
-                                      updateMediaSessionState();
-                                      refreshForegroundNotification();
-                                      syncWidgetsNow();
+                                      // Keep CPU awake while JS resolves and loads the next track in background
+                                      transitioningToNext = true;
+                                      updateWakeLock(true);
+                                      mainHandler.removeCallbacks(transitionReleaseRunnable);
+                                      mainHandler.postDelayed(transitionReleaseRunnable, 25000L);
                                       MeloDixMediaPlugin.emitMediaAction("ended", 0);
                                   }
                               }
@@ -935,6 +950,8 @@ jobs:
 
                           if (ACTION_STOP_SERVICE.equals(action)) {
                               mainHandler.removeCallbacks(progressTicker);
+                              mainHandler.removeCallbacks(transitionReleaseRunnable);
+                              transitioningToNext = false;
                               nativeStreamActive = false;
                               isPlaying = false;
                               currentlyPlaying = false;
@@ -980,6 +997,8 @@ jobs:
                                   float rate = Math.max(0.5f, Math.min(2f, intent.getFloatExtra("playbackRate", pendingRate)));
                                   boolean autoPlay = intent.getBooleanExtra("autoPlay", true);
 
+                                  mainHandler.removeCallbacks(transitionReleaseRunnable);
+                                  transitioningToNext = false;
                                   pendingVolume = vol;
                                   pendingRate = rate;
                                   nativeStreamActive = true;
@@ -1010,6 +1029,8 @@ jobs:
 
                           if (ACTION_PAUSE_AUDIO.equals(action)) {
                               if (nativeStreamActive && exoPlayer != null) {
+                                  mainHandler.removeCallbacks(transitionReleaseRunnable);
+                                  transitioningToNext = false;
                                   exoPlayer.pause();
                                   isPlaying = false;
                                   currentlyPlaying = false;
@@ -1082,7 +1103,13 @@ jobs:
                                   positionMs = Math.max(0, obj.optLong("positionSec", 0) * 1000L);
                                   isPlaying = obj.optBoolean("isPlaying", false);
                                   currentlyPlaying = isPlaying;
-                                  updateWakeLock(isPlaying);
+                                  if (isPlaying) {
+                                      mainHandler.removeCallbacks(transitionReleaseRunnable);
+                                      transitioningToNext = false;
+                                      updateWakeLock(true);
+                                  } else if (!transitioningToNext) {
+                                      updateWakeLock(false);
+                                  }
                               } else if (durationMs <= 0 && incomingDurMs > 0) {
                                   durationMs = incomingDurMs;
                               }
@@ -1330,6 +1357,8 @@ jobs:
                       @Override
                       public void onDestroy() {
                           mainHandler.removeCallbacks(progressTicker);
+                          mainHandler.removeCallbacks(transitionReleaseRunnable);
+                          transitioningToNext = false;
                           serviceRunning = false;
                           foregroundStarted = false;
                           currentlyPlaying = false;
@@ -1501,7 +1530,7 @@ jobs:
                       @Override
                       public void onPause() {
                           super.onPause();
-                          if (this.getBridge() != null && this.getBridge().getWebView() != null && MeloDixMediaService.isCurrentlyPlaying()) {
+                          if (this.getBridge() != null && this.getBridge().getWebView() != null && (MeloDixMediaService.isCurrentlyPlaying() || MeloDixMediaService.isServiceRunning())) {
                               this.getBridge().getWebView().resumeTimers();
                           }
                       }
@@ -1509,7 +1538,7 @@ jobs:
                       @Override
                       public void onStop() {
                           super.onStop();
-                          if (this.getBridge() != null && this.getBridge().getWebView() != null && MeloDixMediaService.isCurrentlyPlaying()) {
+                          if (this.getBridge() != null && this.getBridge().getWebView() != null && (MeloDixMediaService.isCurrentlyPlaying() || MeloDixMediaService.isServiceRunning())) {
                               this.getBridge().getWebView().resumeTimers();
                           }
                       }

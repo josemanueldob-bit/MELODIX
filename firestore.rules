@@ -135,6 +135,42 @@ service cloud.firestore {
         );
     }
 
+    function isValidAppPreferencesMap(p) {
+      return p is map
+        && p.keys().hasOnly([
+          'autoOpenLyricsOnPlay',
+          'lyricsAdaptiveColor',
+          'lyricsAlign',
+          'lyricsFontSize',
+          'lyricsShowTimestamps',
+          'defaultStartupView',
+          'trackListeningStats',
+          'reducedMotion',
+          'preferredSource',
+          'showSpectrumVisualizer',
+          'crossfadeVisualGlow',
+          'compactCards',
+          'accentTheme',
+          'language',
+          'seasonOverride'
+        ])
+        && (!('autoOpenLyricsOnPlay' in p) || p.autoOpenLyricsOnPlay is bool)
+        && (!('lyricsAdaptiveColor' in p) || p.lyricsAdaptiveColor is bool)
+        && (!('lyricsAlign' in p) || p.lyricsAlign in ['right', 'center', 'left'])
+        && (!('lyricsFontSize' in p) || p.lyricsFontSize in ['normal', 'large', 'cinema'])
+        && (!('lyricsShowTimestamps' in p) || p.lyricsShowTimestamps is bool)
+        && (!('defaultStartupView' in p) || p.defaultStartupView in ['home', 'explore', 'library'])
+        && (!('trackListeningStats' in p) || p.trackListeningStats is bool)
+        && (!('reducedMotion' in p) || p.reducedMotion is bool)
+        && (!('preferredSource' in p) || p.preferredSource in ['all', 'ytmusic', 'audius'])
+        && (!('showSpectrumVisualizer' in p) || p.showSpectrumVisualizer is bool)
+        && (!('crossfadeVisualGlow' in p) || p.crossfadeVisualGlow is bool)
+        && (!('compactCards' in p) || p.compactCards is bool)
+        && (!('accentTheme' in p) || p.accentTheme in ['purple', 'blue', 'green', 'rose', 'pink', 'glass'])
+        && (!('language' in p) || p.language in ['es', 'en'])
+        && (!('seasonOverride' in p) || p.seasonOverride in ['auto', 'summer', 'autumn', 'winter', 'off']);
+    }
+
     function isValidUserAccount(data, userId) {
       return data.keys().hasAll([
           'uid',
@@ -155,6 +191,7 @@ service cloud.firestore {
           'eqPreset',
           'eqGains',
           'autoOpenLyricsOnPlay',
+          'appPreferences',
           'createdAt',
           'updatedAt'
         ])
@@ -181,6 +218,7 @@ service cloud.firestore {
         && data.eqGains[3] is number
         && data.eqGains[4] is number
         && data.autoOpenLyricsOnPlay is bool
+        && (!('appPreferences' in data) || isValidAppPreferencesMap(data.appPreferences))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -567,6 +605,7 @@ service cloud.firestore {
           'eqPreset',
           'eqGains',
           'autoOpenLyricsOnPlay',
+          'appPreferences',
           'updatedAt'
         ]);
       allow delete: if false;
