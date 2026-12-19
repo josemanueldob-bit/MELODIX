@@ -1,5 +1,10 @@
 # Historial de cambios de MeloDix
 
+## v1.7.0
+
+### Versión
+- Actualización de la versión del proyecto a **v1.7.0**.
+
 ## v1.6.0
 
 ### Novedades y mejoras de rendimiento

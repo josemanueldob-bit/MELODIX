@@ -40,7 +40,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v1.6.0',
+  version: 'v1.7.0',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -58,6 +58,14 @@ const METRICS = [
 ];
 
 const RELEASE_NOTES = [
+  {
+    version: 'v1.7.0 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Actualización de versión global del proyecto a v1.7.0',
+    bullets: [
+      'Actualizada la numeración de versión en la aplicación, el portal de descargas y los fallbacks de lanzamientos a v1.7.0.',
+    ],
+  },
   {
     version: 'v1.6.0 · Velocidad Extrema, Caché de Álbumes y Widgets Fluidos',
     date: 'Diciembre 2026',
