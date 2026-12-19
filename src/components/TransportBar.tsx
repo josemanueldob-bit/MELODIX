@@ -3,11 +3,13 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { memo, useRef, useState, type CSSProperties, type MouseEvent, type TouchEvent } from 'react';
+import { memo, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type TouchEvent } from 'react';
 import {
+  ChevronDown,
   Heart,
   ListPlus,
   MicVocal,
+  MoreVertical,
   Pause,
   Play,
   Repeat,
@@ -91,12 +93,23 @@ export const TransportBar = memo(function TransportBar({
   const volumePercent = Math.min(100, Math.max(0, effectiveVolume * 100));
 
   const touchStartRef = useRef<{ x: number; y: number; time: number; barHeight: number } | null>(null);
+  const draggingRef = useRef(false);
   const swipeOpenedRef = useRef(false);
   const snapTimerRef = useRef<number | null>(null);
+  const barHeightRef = useRef(68);
   const [swipeLiftPx, setSwipeLiftPx] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+  const [isClosingSheet, setIsClosingSheet] = useState(false);
 
-  const getMaxLiftPx = (barHeight = 68) => {
+  useEffect(() => {
+    return () => {
+      if (snapTimerRef.current !== null) {
+        window.clearTimeout(snapTimerRef.current);
+      }
+    };
+  }, []);
+
+  const getMaxLiftPx = (barHeight = barHeightRef.current) => {
     if (typeof window === 'undefined') return 600;
     return Math.max(240, window.innerHeight - barHeight);
   };
@@ -112,9 +125,12 @@ export const TransportBar = memo(function TransportBar({
       window.clearTimeout(snapTimerRef.current);
       snapTimerRef.current = null;
     }
-    const barHeight = e.currentTarget.getBoundingClientRect().height || 68;
+    const barHeight = Math.round(e.currentTarget.getBoundingClientRect().height) || 68;
+    barHeightRef.current = barHeight;
     touchStartRef.current = { x: touch.clientX, y: touch.clientY, time: performance.now(), barHeight };
+    draggingRef.current = false;
     swipeOpenedRef.current = false;
+    setIsClosingSheet(false);
   };
 
   const handleTouchMove = (e: TouchEvent<HTMLElement>) => {
@@ -124,26 +140,33 @@ export const TransportBar = memo(function TransportBar({
     if (!touch) return;
     const dy = start.y - touch.clientY;
     const dx = Math.abs(touch.clientX - start.x);
-    if (dy > 6 && (isDragging || dy > dx * 1.05)) {
-      if (!isDragging) setIsDragging(true);
+    if (dy > 6 && (draggingRef.current || dy > dx * 1.05)) {
+      if (!draggingRef.current) {
+        draggingRef.current = true;
+        setIsDragging(true);
+      }
       const maxLift = getMaxLiftPx(start.barHeight);
       setSwipeLiftPx(Math.max(0, Math.min(maxLift, Math.round(dy))));
-    } else if (dy <= 6 && (isDragging || swipeLiftPx !== 0)) {
+    } else if (dy <= 6 && draggingRef.current) {
       setSwipeLiftPx(0);
     }
   };
 
   const handleTouchEnd = (e: TouchEvent<HTMLElement>) => {
     const start = touchStartRef.current;
+    const wasDragging = draggingRef.current;
     touchStartRef.current = null;
+    draggingRef.current = false;
     setIsDragging(false);
     if (!start || !currentTrack || !onOpenNowPlaying) {
       setSwipeLiftPx(0);
+      setIsClosingSheet(false);
       return;
     }
     const touch = e.changedTouches[0];
     if (!touch) {
       setSwipeLiftPx(0);
+      setIsClosingSheet(false);
       return;
     }
     const dy = start.y - touch.clientY;
@@ -151,10 +174,11 @@ export const TransportBar = memo(function TransportBar({
     const elapsed = Math.max(1, performance.now() - start.time);
     const isFastFlick = dy >= 42 && elapsed < 260 && dy > dx * 1.05;
     const maxLift = getMaxLiftPx(start.barHeight);
-    const draggedFarEnough = dy >= Math.min(120, maxLift * 0.2);
+    const draggedFarEnough = dy >= Math.min(130, maxLift * 0.2);
 
     if ((draggedFarEnough || isFastFlick) && dy > dx * 1.05) {
       swipeOpenedRef.current = true;
+      setIsClosingSheet(false);
       setSwipeLiftPx(maxLift);
       snapTimerRef.current = window.setTimeout(() => {
         snapTimerRef.current = null;
@@ -163,15 +187,26 @@ export const TransportBar = memo(function TransportBar({
         window.setTimeout(() => {
           swipeOpenedRef.current = false;
         }, 280);
-      }, 170);
+      }, 210);
+    } else if (wasDragging && dy > 0) {
+      // Smoothly retract the emerging sheet back down to the mini-player
+      setIsClosingSheet(true);
+      setSwipeLiftPx(0);
+      snapTimerRef.current = window.setTimeout(() => {
+        snapTimerRef.current = null;
+        setIsClosingSheet(false);
+      }, 240);
     } else {
       setSwipeLiftPx(0);
+      setIsClosingSheet(false);
     }
   };
 
   const handleTouchCancel = () => {
     touchStartRef.current = null;
+    draggingRef.current = false;
     setIsDragging(false);
+    setIsClosingSheet(false);
     setSwipeLiftPx(0);
   };
 
@@ -183,21 +218,168 @@ export const TransportBar = memo(function TransportBar({
     }
   };
 
-  const maxLiftForBackdrop = getMaxLiftPx(68);
-  const swipeProgress = Math.min(1, Math.max(0, swipeLiftPx / maxLiftForBackdrop));
+  const showTransitionSheet = !hideOnMobile && Boolean(currentTrack) && (swipeLiftPx > 0 || isClosingSheet);
+  const maxLiftPx = getMaxLiftPx(barHeightRef.current);
+  const swipeProgress = Math.min(1, Math.max(0, swipeLiftPx / maxLiftPx));
+  const miniFadeOpacity = Math.max(0, Math.min(1, 1 - swipeProgress * 2.4));
+  const sheetContentOpacity = Math.max(0, Math.min(1, (swipeProgress - 0.08) * 1.55));
+  const sheetHeaderOpacity = Math.max(0, Math.min(1, (swipeProgress - 0.22) * 1.9));
+  const coverScale = 0.84 + swipeProgress * 0.16;
+  const sheetTopRadiusPx = Math.round(Math.max(0, 24 * (1 - swipeProgress * 1.15)));
+  const sheetTranslateY = `calc(100% - ${barHeightRef.current + swipeLiftPx}px)`;
+  const sheetTransition = isDragging ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
+  const fadeTransition = isDragging ? 'none' : 'opacity 180ms ease-out';
 
   return (
     <>
-      {swipeLiftPx > 0 && !hideOnMobile && (
-        <div
-          aria-hidden="true"
-          className="lg:hidden pointer-events-none fixed inset-0 z-30 bg-[#090611]"
-          style={{
-            opacity: swipeProgress * 0.72,
-            transition: isDragging ? 'none' : 'opacity 180ms ease-out',
-          }}
-        />
+      {showTransitionSheet && currentTrack && (
+        <>
+          {/* Dimmed backdrop behind the rising sheet */}
+          <div
+            aria-hidden="true"
+            className="lg:hidden pointer-events-none fixed inset-0 z-[38] bg-[#06030C]"
+            style={{
+              opacity: swipeProgress * 0.68,
+              transition: fadeTransition,
+            }}
+          />
+
+          {/* Interactive rising Now Playing sheet anchored seamlessly to the mini-player */}
+          <div
+            aria-hidden="true"
+            className="lg:hidden pointer-events-none fixed inset-0 z-[39] overflow-hidden flex flex-col bg-[#0E061E] shadow-[0_-18px_48px_rgba(0,0,0,0.68)] will-change-transform"
+            style={{
+              transform: `translate3d(0, ${sheetTranslateY}, 0)`,
+              borderTopLeftRadius: `${sheetTopRadiusPx}px`,
+              borderTopRightRadius: `${sheetTopRadiusPx}px`,
+              transition: sheetTransition,
+            }}
+          >
+            {/* Ambient cover background matching LyricsView mobile stage */}
+            <img
+              src={currentTrack.coverUrl || FALLBACK_ART}
+              alt=""
+              referrerPolicy="no-referrer"
+              decoding="async"
+              className="absolute inset-0 h-full w-full object-cover scale-125 blur-xl opacity-35"
+            />
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  'radial-gradient(circle at 22% 32%, rgba(124, 58, 237, 0.28) 0%, rgba(38, 15, 76, 0.92) 45%, rgba(14, 6, 30, 0.98) 100%)',
+              }}
+            />
+
+            {/* Drag handle pill while expanding */}
+            <div
+              className="relative z-10 flex justify-center pt-2 shrink-0"
+              style={{ opacity: Math.min(1, swipeProgress * 3) * (1 - Math.max(0, (swipeProgress - 0.85) * 6)) }}
+            >
+              <span className="h-1 w-10 rounded-full bg-white/30" />
+            </div>
+
+            {/* Emerging Full Now Playing content */}
+            <div
+              className="relative z-10 flex-1 min-h-0 flex flex-col px-5 pt-[calc(0.4rem+var(--safe-top))] pb-[calc(1.1rem+var(--safe-bottom))] gap-3 max-w-md w-full mx-auto"
+              style={{
+                opacity: sheetContentOpacity,
+                transition: fadeTransition,
+              }}
+            >
+              {/* Top bar matching LyricsView */}
+              <div
+                className="flex items-center justify-between gap-3 h-10 shrink-0"
+                style={{ opacity: sheetHeaderOpacity }}
+              >
+                <span className="h-9 w-9 -ml-1.5 flex items-center justify-center text-white/90">
+                  <ChevronDown className="h-6 w-6" />
+                </span>
+                <div className="min-w-0 flex-1 text-center">
+                  <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-white/75 truncate">
+                    Reproduciendo en MeloDix
+                  </p>
+                  <p className="text-xs font-bold text-white truncate">
+                    {currentTrack.album || currentTrack.title}
+                  </p>
+                </div>
+                <span className="h-9 w-9 -mr-1.5 flex items-center justify-center text-white/90">
+                  <MoreVertical className="h-5 w-5" />
+                </span>
+              </div>
+
+              {/* Centered Artwork */}
+              <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-4 w-full max-w-[344px] mx-auto">
+                <div
+                  className="w-[min(86vw,43dvh)] max-w-[344px] aspect-square rounded-2xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.62)] ring-1 ring-white/10 bg-[#12141C] shrink-0 will-change-transform"
+                  style={{
+                    transform: `scale(${coverScale})`,
+                    transition: isDragging ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+                  }}
+                >
+                  <img
+                    src={currentTrack.coverUrl || FALLBACK_ART}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+              </div>
+
+              {/* Track Meta + Progress + Controls */}
+              <div className="shrink-0 flex flex-col gap-3.5 pb-1">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xl font-bold text-white truncate leading-tight">
+                      {currentTrack.title}
+                    </p>
+                    <p className="text-sm text-white/75 truncate mt-0.5">{currentTrack.artist}</p>
+                  </div>
+                  <Heart
+                    className={`h-6 w-6 shrink-0 ${
+                      isFavorite ? 'text-[#C084FC] fill-current' : 'text-white/80'
+                    }`}
+                  />
+                </div>
+
+                {/* Progress bar */}
+                <div className="flex flex-col gap-1.5">
+                  <div className="h-1 w-full rounded-full bg-white/20 overflow-hidden">
+                    <div
+                      className="h-full bg-white rounded-full origin-left"
+                      style={{ transform: `scaleX(${seekPercent / 100})` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-white/70">
+                    <span>{formatDuration(currentTimeSec)}</span>
+                    <span>{formatDuration(duration)}</span>
+                  </div>
+                </div>
+
+                {/* Transport buttons */}
+                <div className="flex items-center justify-between px-2 pt-1">
+                  <Shuffle className={`h-5 w-5 ${shuffle ? 'text-[#C084FC]' : 'text-white/75'}`} />
+                  <SkipBack className="h-7 w-7 text-white fill-current" />
+                  <div className="h-16 w-16 rounded-full bg-white text-[#10091E] flex items-center justify-center shadow-xl">
+                    {isPlaying ? (
+                      <Pause className="h-7 w-7 fill-current" />
+                    ) : (
+                      <Play className="h-7 w-7 fill-current ml-0.5" />
+                    )}
+                  </div>
+                  <SkipForward className="h-7 w-7 text-white fill-current" />
+                  {repeatMode === 'one' ? (
+                    <Repeat1 className="h-5 w-5 text-[#C084FC]" />
+                  ) : (
+                    <Repeat className={`h-5 w-5 ${repeatMode !== 'off' ? 'text-[#C084FC]' : 'text-white/75'}`} />
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </>
       )}
+
       <footer
         aria-label={t.ariaLabel}
         onTouchStart={handleTouchStart}
@@ -206,17 +388,20 @@ export const TransportBar = memo(function TransportBar({
         onTouchCancel={handleTouchCancel}
         onClickCapture={handleClickCapture}
         style={
-          swipeLiftPx > 0
+          showTransitionSheet
             ? {
                 transform: `translate3d(0, -${swipeLiftPx}px, 0)`,
-                transition: isDragging ? 'none' : 'transform 170ms cubic-bezier(0.22, 1, 0.36, 1)',
+                opacity: miniFadeOpacity,
+                transition: `${sheetTransition}, ${fadeTransition}`,
                 zIndex: 40,
-                boxShadow: '0 -14px 40px rgba(0, 0, 0, 0.5)',
+                borderTopLeftRadius: `${sheetTopRadiusPx}px`,
+                borderTopRightRadius: `${sheetTopRadiusPx}px`,
                 touchAction: 'none',
               }
             : {
                 transform: 'translate3d(0, 0, 0)',
-                transition: 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+                opacity: 1,
+                transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out',
                 touchAction: 'pan-x',
               }
         }

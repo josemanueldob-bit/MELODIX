@@ -3257,7 +3257,7 @@ export async function startServer() {
 
     const cached = suggestCache.get(normQ);
     if (cached && cached.expiresAt > Date.now()) {
-      res.setHeader('Cache-Control', 'public, max-age=180');
+      res.setHeader('Cache-Control', 'public, max-age=300');
       res.json(cached.payload);
       return;
     }
@@ -3265,7 +3265,7 @@ export async function startServer() {
     const existing = suggestInFlight.get(normQ);
     if (existing) {
       const payload = await existing;
-      res.setHeader('Cache-Control', 'public, max-age=180');
+      res.setHeader('Cache-Control', 'public, max-age=300');
       res.json(payload);
       return;
     }
@@ -3286,7 +3286,7 @@ export async function startServer() {
         }>(
           `https://api.deezer.com/search/artist?q=${encodeURIComponent(rawQ)}&limit=6`,
           undefined,
-          700,
+          480,
         ),
         fetchJson<{
           data?: Array<{
@@ -3300,9 +3300,9 @@ export async function startServer() {
         }>(
           `https://api.deezer.com/search/track?q=${encodeURIComponent(rawQ)}&limit=6`,
           undefined,
-          700,
+          480,
         ),
-        fetchGoogleYtSuggestions(rawQ, 650),
+        fetchGoogleYtSuggestions(rawQ, 450),
       ]);
 
       const dzArtists = dzArtistRes.status === 'fulfilled' ? dzArtistRes.value.data ?? [] : [];
@@ -3524,7 +3524,7 @@ export async function startServer() {
     const cacheKey = `${source}::${normalizeCatalogText(rawQ)}`;
     const cached = searchCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
-      res.setHeader('Cache-Control', 'public, max-age=120');
+      res.setHeader('Cache-Control', 'public, max-age=300');
       res.json(cached.payload);
       return;
     }
@@ -3532,7 +3532,7 @@ export async function startServer() {
     const existingInFlight = searchInFlight.get(cacheKey);
     if (existingInFlight) {
       const payload = await existingInFlight;
-      res.setHeader('Cache-Control', 'public, max-age=120');
+      res.setHeader('Cache-Control', 'public, max-age=300');
       res.json(payload);
       return;
     }
@@ -3545,18 +3545,18 @@ export async function startServer() {
 
       const [ytSongsRes, saavnRes, audRes, artistRes, deezerRes, deezerArtistRes] =
         await Promise.allSettled([
-          wantYt ? searchYouTubeMusic(rawQ, 22, 'songs', 1300) : Promise.resolve([]),
-          wantYt ? searchSaavn(rawQ, 1200) : Promise.resolve([]),
+          wantYt ? searchYouTubeMusic(rawQ, 22, 'songs', 900) : Promise.resolve([]),
+          wantYt ? searchSaavn(rawQ, 700) : Promise.resolve([]),
           wantAudius
             ? Promise.race([
                 searchAudius(rawQ),
-                new Promise<ApiTrack[]>((resolve) => setTimeout(() => resolve([]), 750)),
+                new Promise<ApiTrack[]>((resolve) => setTimeout(() => resolve([]), 420)),
               ])
             : Promise.resolve([]),
           wantYt ? fetchSearchArtistCard(rawQ) : Promise.resolve(null),
-          wantYt ? searchDeezer(rawQ, 18, 1200) : Promise.resolve({ artist: null, tracks: [] }),
+          wantYt ? searchDeezer(rawQ, 18, 700) : Promise.resolve({ artist: null, tracks: [] }),
           wantYt && !spanishMatch.matchedArtist && !latinMatch.matchedArtist
-            ? fetchDeezerArtistFallback(rawQ, 900)
+            ? fetchDeezerArtistFallback(rawQ, 500)
             : Promise.resolve(null),
         ]);
 
@@ -3564,8 +3564,8 @@ export async function startServer() {
       let ytExtra: ApiTrack[] = [];
       if (wantYt && ytSongs.length < 4 && !isYtSearchCoolingDown()) {
         const [allRes, webRes] = await Promise.allSettled([
-          searchYouTubeMusic(rawQ, 16, 'all', 1500),
-          searchYouTubeWeb(rawQ, 12, 1500),
+          searchYouTubeMusic(rawQ, 16, 'all', 900),
+          searchYouTubeWeb(rawQ, 12, 900),
         ]);
         ytExtra = [
           ...(allRes.status === 'fulfilled' ? allRes.value : []),
@@ -4342,10 +4342,39 @@ export async function startServer() {
     }
   });
 
+  const albumCache = new Map<string, { payload: Record<string, unknown>; expiresAt: number }>();
+  const albumInFlight = new Map<string, Promise<Record<string, unknown> | null>>();
+  const ALBUM_CACHE_TTL_MS = 15 * 60 * 1000;
+  const setAlbumCache = (key: string, payload: Record<string, unknown>) => {
+    if (albumCache.size > 250) {
+      const oldest = albumCache.keys().next().value;
+      if (oldest) albumCache.delete(oldest);
+    }
+    albumCache.set(key, { payload, expiresAt: Date.now() + ALBUM_CACHE_TTL_MS });
+  };
+
   app.get('/api/music/album', async (req: Request, res: Response) => {
     const browseId = typeof req.query.id === 'string' ? req.query.id.trim().slice(0, 80) : '';
     const title = typeof req.query.title === 'string' ? req.query.title.trim().slice(0, 120) : '';
     const artist = typeof req.query.artist === 'string' ? req.query.artist.trim().slice(0, 120) : '';
+    const albumCacheKey = `${browseId.toLowerCase()}::${normalizeCatalogText(title)}::${normalizeCatalogText(artist)}`;
+
+    const cachedAlbum = albumCache.get(albumCacheKey);
+    if (cachedAlbum && cachedAlbum.expiresAt > Date.now()) {
+      res.setHeader('Cache-Control', 'public, max-age=600');
+      res.json(cachedAlbum.payload);
+      return;
+    }
+
+    const pendingAlbum = albumInFlight.get(albumCacheKey);
+    if (pendingAlbum) {
+      const shared = await pendingAlbum;
+      if (shared) {
+        res.setHeader('Cache-Control', 'public, max-age=600');
+        res.json(shared);
+        return;
+      }
+    }
 
     try {
       if (browseId.startsWith('dz-alb-')) {
@@ -4367,7 +4396,7 @@ export async function startServer() {
                 artist?: { name?: string };
               }>;
             };
-          }>(`https://api.deezer.com/album/${albId}`, undefined, 1500);
+          }>(`https://api.deezer.com/album/${albId}`, undefined, 900);
 
           const albTitle = alb.title || title || 'Álbum';
           const albArtist = alb.artist?.name || artist || 'Artista';
@@ -4396,8 +4425,7 @@ export async function startServer() {
               sampleRateLabel: 'Catálogo HD · Completa',
             }));
 
-          res.setHeader('Cache-Control', 'public, max-age=300');
-          res.json({
+          const payload = {
             title: albTitle,
             artistName: albArtist,
             artistId: albArtistId,
@@ -4407,7 +4435,10 @@ export async function startServer() {
             typeLabel: alb.record_type === 'album' ? 'Álbum' : alb.record_type === 'ep' ? 'EP' : 'Single',
             genre: genreName,
             tracks,
-          });
+          };
+          setAlbumCache(albumCacheKey, payload);
+          res.setHeader('Cache-Control', 'public, max-age=600');
+          res.json(payload);
           return;
         }
       }
@@ -4416,7 +4447,7 @@ export async function startServer() {
       if (catalogRelease) {
         const { artist: catArtist, release } = catalogRelease;
         const tracks = release.tracks.map((tr) => mapCatalogTrackToApiTrack(tr, catArtist, false));
-        res.json({
+        const payload = {
           title: release.title,
           artistName: catArtist.name,
           artistId: `es-cat-${catArtist.slug}`,
@@ -4427,7 +4458,10 @@ export async function startServer() {
           genre: release.genre,
           isSpanishCatalog: true,
           tracks,
-        });
+        };
+        setAlbumCache(albumCacheKey, payload);
+        res.setHeader('Cache-Control', 'public, max-age=600');
+        res.json(payload);
         return;
       }
 
@@ -4435,7 +4469,7 @@ export async function startServer() {
       if (latinRelease) {
         const { artist: latArtist, release } = latinRelease;
         const tracks = release.tracks.map((tr) => mapCatalogTrackToApiTrack(tr, latArtist, true));
-        res.json({
+        const payload = {
           title: release.title,
           artistName: latArtist.name,
           artistId: `lat-cat-${latArtist.slug}`,
@@ -4446,7 +4480,10 @@ export async function startServer() {
           genre: release.genre || latArtist.primaryGenre,
           isLatinCatalog: true,
           tracks,
-        });
+        };
+        setAlbumCache(albumCacheKey, payload);
+        res.setHeader('Cache-Control', 'public, max-age=600');
+        res.json(payload);
         return;
       }
 
@@ -4614,7 +4651,10 @@ export async function startServer() {
         }
 
         if (parsedTracks.length > 0) {
-          res.json({ title: albumTitle, coverUrl: albumCover, tracks: parsedTracks });
+          const payload = { title: albumTitle, coverUrl: albumCover, tracks: parsedTracks };
+          setAlbumCache(albumCacheKey, payload);
+          res.setHeader('Cache-Control', 'public, max-age=600');
+          res.json(payload);
           void (async () => {
             try {
               const warmed = await enrichTracksWithDirectStream(parsedTracks, 6, {
@@ -4631,8 +4671,21 @@ export async function startServer() {
         }
       }
 
-      const fallbackTracks = await searchYouTubeMusic(`${title} ${artist}`.trim(), 12, 'songs', 1300);
-      res.json({ title: title || 'Álbum', tracks: fallbackTracks });
+      const fallbackTask = (async () => {
+        const fallbackTracks = await searchYouTubeMusic(`${title} ${artist}`.trim(), 12, 'songs', 900);
+        const payload = { title: title || 'Álbum', tracks: fallbackTracks };
+        if (fallbackTracks.length > 0) {
+          setAlbumCache(albumCacheKey, payload);
+        }
+        return payload;
+      })();
+      albumInFlight.set(albumCacheKey, fallbackTask);
+      const fallbackPayload = await fallbackTask.finally(() => {
+        albumInFlight.delete(albumCacheKey);
+      });
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.json(fallbackPayload);
+      const fallbackTracks = fallbackPayload.tracks as ApiTrack[];
       void (async () => {
         try {
           const warmed = await enrichTracksWithDirectStream(fallbackTracks, 6, {

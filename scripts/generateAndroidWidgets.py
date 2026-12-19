@@ -1205,37 +1205,25 @@ def render_preview_retro(chassis: bytearray, dpad: bytearray, play_btn: bytearra
 def write_drawable_assets(drawable_nodpi_dir: str) -> None:
     os.makedirs(drawable_nodpi_dir, exist_ok=True)
 
-    # Liquid-glass Wave background + 8 seamless looping floating bubble animation frames
+    # Liquid-glass Wave background + 20 seamless looping floating bubble animation frames (exact same model, much smoother)
+    wave_frame_count = 20
     wave_glass = render_wave_glass_bg(560, 210)
     save_png(os.path.join(drawable_nodpi_dir, "mx_widget_wave_glass.png"), 560, 210, wave_glass)
 
     bubbles_0 = None
-    for i in range(8):
-        frame = render_wave_bubbles_frame(i, 8, 560, 210)
+    for i in range(wave_frame_count):
+        frame = render_wave_bubbles_frame(i, wave_frame_count, 560, 210)
         if i == 0:
             bubbles_0 = frame
         save_png(os.path.join(drawable_nodpi_dir, f"mx_wave_bubbles_{i}.png"), 560, 210, frame)
 
-    # Retro pixel-art handheld chassis, buttons & placeholder cover
-    retro_chassis = render_retro_chassis(4)
-    retro_dpad = render_retro_dpad(4)
-    retro_play = render_retro_play_btn(False, 4)
-    retro_pause = render_retro_play_btn(True, 4)
-    retro_next = render_retro_next_btn(4)
-    retro_cover = render_retro_cover_placeholder(96)
-
-    save_png(os.path.join(drawable_nodpi_dir, "mx_widget_retro_chassis.png"), 480, 360, retro_chassis)
-    save_png(os.path.join(drawable_nodpi_dir, "mx_retro_dpad.png"), 96, 96, retro_dpad)
-    save_png(os.path.join(drawable_nodpi_dir, "mx_retro_btn_play.png"), 112, 96, retro_play)
-    save_png(os.path.join(drawable_nodpi_dir, "mx_retro_btn_pause.png"), 112, 96, retro_pause)
-    save_png(os.path.join(drawable_nodpi_dir, "mx_retro_btn_next.png"), 88, 88, retro_next)
-    save_png(os.path.join(drawable_nodpi_dir, "mx_retro_cover_placeholder.png"), 96, 96, retro_cover)
+    # Clean up obsolete 4th widget preview (MeloDix Retro removed from widget picker)
+    remove_if_exists(os.path.join(drawable_nodpi_dir, "mx_widget_preview_retro.png"))
 
     # Realistic widget picker previews (unmistakable in MIUI/HyperOS, Samsung, Pixel, etc.)
     save_png(os.path.join(drawable_nodpi_dir, "mx_widget_preview_studio.png"), 520, 260, render_preview_studio())
     save_png(os.path.join(drawable_nodpi_dir, "mx_widget_preview_vinyl.png"), 520, 260, render_preview_vinyl())
     save_png(os.path.join(drawable_nodpi_dir, "mx_widget_preview_wave.png"), 560, 210, render_preview_wave(wave_glass, bubbles_0))
-    save_png(os.path.join(drawable_nodpi_dir, "mx_widget_preview_retro.png"), 480, 360, render_preview_retro(retro_chassis, retro_dpad, retro_pause, retro_next, retro_cover))
 
 
 def write_drawables(drawable_dir: str) -> None:
@@ -1503,6 +1491,7 @@ def write_strings(values_dir: str) -> None:
 
 def write_widget_info_xml(xml_dir: str) -> None:
     remove_if_exists(os.path.join(xml_dir, "melodix_widget_pulse_info.xml"))
+    remove_if_exists(os.path.join(xml_dir, "melodix_widget_retro_info.xml"))
 
     specs = [
         (
@@ -1538,17 +1527,6 @@ def write_widget_info_xml(xml_dir: str) -> None:
             "1",
             "mx_widget_wave_desc",
         ),
-        (
-            "melodix_widget_retro_info.xml",
-            "widget_melodix_retro",
-            "widget_preview_retro",
-            "mx_widget_preview_retro",
-            "250dp",
-            "160dp",
-            "4",
-            "2",
-            "mx_widget_retro_desc",
-        ),
     ]
     for fname, layout, preview_layout, preview_img, min_w, min_h, cell_w, cell_h, desc in specs:
         write_file(
@@ -1575,13 +1553,13 @@ def write_widget_info_xml(xml_dir: str) -> None:
 
 def write_layouts(layout_dir: str) -> None:
     remove_if_exists(os.path.join(layout_dir, "widget_melodix_pulse.xml"))
+    remove_if_exists(os.path.join(layout_dir, "widget_preview_retro.xml"))
 
     # Dedicated launcher picker preview layouts (guarantees crisp full visuals on Android 12+ & HyperOS)
     for key, drawable_name, desc in [
         ("studio", "mx_widget_preview_studio", "Vista previa MeloDix Studio"),
         ("vinyl", "mx_widget_preview_vinyl", "Vista previa MeloDix Vinilo"),
         ("wave", "mx_widget_preview_wave", "Vista previa MeloDix Onda"),
-        ("retro", "mx_widget_preview_retro", "Vista previa MeloDix Retro"),
     ]:
         write_file(
             os.path.join(layout_dir, f"widget_preview_{key}.xml"),
@@ -1947,7 +1925,7 @@ def write_layouts(layout_dir: str) -> None:
         """,
     )
 
-    # 3. MeloDix Onda (4x1) - Liquid glass blob + ViewFlipper animated 3D glossy floating bubbles
+    # 3. MeloDix Onda (4x1) - Liquid glass blob + smooth 20-frame ViewFlipper animated 3D glossy floating bubbles
     flipper_items = "\n".join(
         f"""
                 <ImageView
@@ -1956,7 +1934,7 @@ def write_layouts(layout_dir: str) -> None:
                     android:scaleType="fitXY"
                     android:src="@drawable/mx_wave_bubbles_{i}"
                     android:importantForAccessibility="no" />"""
-        for i in range(8)
+        for i in range(20)
     )
     write_file(
         os.path.join(layout_dir, "widget_melodix_wave.xml"),
@@ -1981,7 +1959,7 @@ def write_layouts(layout_dir: str) -> None:
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
-                android:flipInterval="500">{flipper_items}
+                android:flipInterval="110">{flipper_items}
             </ViewFlipper>
 
             <LinearLayout
@@ -2803,7 +2781,7 @@ def write_java_classes(java_pkg_dir: str) -> None:
                     c.drawCircle(cx, cy, outerR * f, groove);
                 }
 
-                float sheenAngle = isPlaying ? (positionSec * 12f) % 360f : 28f;
+                float sheenAngle = isPlaying ? (float) ((System.currentTimeMillis() / 35L) % 360L) : 28f;
                 c.save();
                 c.rotate(sheenAngle, cx, cy);
                 Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -3189,7 +3167,6 @@ def write_java_classes(java_pkg_dir: str) -> None:
                 updateProvider(appCtx, mgr, MeloDixWidgetStudioProvider.class, 1, state, art);
                 updateProvider(appCtx, mgr, MeloDixWidgetVinylProvider.class, 2, state, art);
                 updateProvider(appCtx, mgr, MeloDixWidgetWaveProvider.class, 3, state, art);
-                updateProvider(appCtx, mgr, MeloDixWidgetRetroProvider.class, 4, state, art);
             }
 
             public static void updateProvider(
@@ -3239,7 +3216,7 @@ def write_java_classes(java_pkg_dir: str) -> None:
             }
 
             private static int waveSeed(MeloDixWidgetState s) {
-                int base = s.isPlaying ? (int) (s.positionSec % 1000L) : 3;
+                int base = s.isPlaying ? (int) ((System.currentTimeMillis() / 320L) % 10000L) : 3;
                 int titleHash = s.title == null ? 0 : Math.abs(s.title.hashCode() % 17);
                 return base + titleHash;
             }
@@ -3422,7 +3399,6 @@ def write_java_classes(java_pkg_dir: str) -> None:
         ("MeloDixWidgetStudioProvider", 1),
         ("MeloDixWidgetVinylProvider", 2),
         ("MeloDixWidgetWaveProvider", 3),
-        ("MeloDixWidgetRetroProvider", 4),
     ]
     for cls_name, style_id in providers:
         write_file(
@@ -3459,9 +3435,9 @@ def patch_manifest(manifest_path: str) -> None:
     if app_el is None:
         raise RuntimeError("<application> element missing in AndroidManifest.xml")
 
-    # Remove old Pulso widget receiver if present from previous builds
+    # Remove old Pulso and 4th Retro widget receivers from picker preview if present from previous builds
     for rec in list(app_el.findall("receiver")):
-        if rec.get(ns + "name") == ".MeloDixWidgetPulseProvider":
+        if rec.get(ns + "name") in (".MeloDixWidgetPulseProvider", ".MeloDixWidgetRetroProvider"):
             app_el.remove(rec)
 
     existing_receivers = {r.get(ns + "name") for r in app_el.findall("receiver")}
@@ -3470,7 +3446,6 @@ def patch_manifest(manifest_path: str) -> None:
         (".MeloDixWidgetStudioProvider", "@string/mx_widget_studio_label", "@xml/melodix_widget_studio_info"),
         (".MeloDixWidgetVinylProvider", "@string/mx_widget_vinyl_label", "@xml/melodix_widget_vinyl_info"),
         (".MeloDixWidgetWaveProvider", "@string/mx_widget_wave_label", "@xml/melodix_widget_wave_info"),
-        (".MeloDixWidgetRetroProvider", "@string/mx_widget_retro_label", "@xml/melodix_widget_retro_info"),
     ]
 
     for name, label, info_xml in widget_receivers:
@@ -3514,7 +3489,7 @@ def main() -> None:
     write_java_classes(java_pkg_dir)
     patch_manifest(manifest_path)
 
-    print("Generated 4 MeloDix Android home-screen widgets (Studio, Vinilo, Onda, Retro) with real picker previews.")
+    print("Generated 3 MeloDix Android home-screen widgets (Studio, Vinilo, Onda) with smooth animations and real picker previews.")
 
 
 if __name__ == "__main__":

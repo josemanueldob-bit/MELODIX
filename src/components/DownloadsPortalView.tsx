@@ -40,7 +40,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases/latest/download/MeloDix.apk',
-  version: 'v1.55.0',
+  version: 'v1.6.0',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MeloDix0.5/actions',
@@ -58,6 +58,17 @@ const METRICS = [
 ];
 
 const RELEASE_NOTES = [
+  {
+    version: 'v1.6.0 · Velocidad Extrema, Caché de Álbumes y Widgets Fluidos',
+    date: 'Diciembre 2026',
+    title: 'Búsquedas más rápidas, apertura instantánea de álbumes, arranque optimizado y transición completa del mini-reproductor',
+    bullets: [
+      'Búsquedas más ágiles: menor retardo en sugerencias (120 ms → 75 ms), límites de espera optimizados en proveedores externos y caché HTTP.',
+      'Nueva caché en servidor para álbumes externos con deduplicación de peticiones y precarga en segundo plano de las vistas de álbum, artista y letras.',
+      'Arranque más ligero: fuentes de Google no bloqueantes y paquete de imágenes un 67,8 % más ligero sin quitar animaciones ni transiciones.',
+      'Transición de pantalla completa al subir el mini-reproductor y widgets de Android más fluidos (MeloDix Onda a 20 fotogramas / 110 ms, selección limpia de 3 widgets).',
+    ],
+  },
   {
     version: 'v1.55.0 · Segundo Plano, Arrastre Completo, Sync y Widgets',
     date: 'Diciembre 2026',

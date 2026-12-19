@@ -1065,14 +1065,17 @@ export default function App() {
   }, [preferences]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        LISTENING_STORAGE_KEY,
-        JSON.stringify(listeningEvents.slice(0, 500)),
-      );
-    } catch {
-      // Ignore storage quota issues
-    }
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(
+          LISTENING_STORAGE_KEY,
+          JSON.stringify(listeningEvents.slice(0, 500)),
+        );
+      } catch {
+        // Ignore storage quota issues
+      }
+    }, 800);
+    return () => window.clearTimeout(timer);
   }, [listeningEvents]);
 
   // Keep latest local snapshots in refs for clean Firebase sign-in hydration
@@ -1908,17 +1911,18 @@ export default function App() {
       engine.loadTrack(initialCueTrack, false);
     }
 
-    // Pre-warm YouTube IFrame API after the startup splash has settled so animation stays smooth
-    const prewarmTimer = !isCapacitorNative()
-      ? window.setTimeout(() => {
-          engineRef.current?.prewarmYouTube();
-        }, 1800)
-      : null;
+    // Pre-warm lazy views (and YouTube IFrame API on web) after the startup splash settles so animation stays smooth
+    const prewarmTimer = window.setTimeout(() => {
+      void import('./components/AlbumView');
+      void import('./components/ArtistView');
+      void import('./components/LyricsView');
+      if (!isCapacitorNative()) {
+        engineRef.current?.prewarmYouTube();
+      }
+    }, 1800);
 
     return () => {
-      if (prewarmTimer !== null) {
-        window.clearTimeout(prewarmTimer);
-      }
+      window.clearTimeout(prewarmTimer);
       engine.dispose();
       engineRef.current = null;
     };
@@ -3288,7 +3292,8 @@ export default function App() {
               alt=""
               referrerPolicy="no-referrer"
               onError={() => setGlassArtError(true)}
-              className="absolute -inset-12 h-[calc(100%+6rem)] w-[calc(100%+6rem)] object-cover opacity-55 blur-[28px] saturate-150 scale-110 transform-gpu transition-opacity duration-700"
+              decoding="async"
+              className="absolute -inset-12 h-[calc(100%+6rem)] w-[calc(100%+6rem)] object-cover opacity-55 blur-[20px] saturate-150 scale-110 transform-gpu will-change-transform transition-opacity duration-700"
             />
           )}
           <div

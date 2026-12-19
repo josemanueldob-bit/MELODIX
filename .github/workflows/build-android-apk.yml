@@ -692,7 +692,7 @@ jobs:
                                   lastSessionSyncMs = now;
                                   updateMediaSessionState();
                               }
-                              if (now - lastWidgetSyncMs >= 2000) {
+                              if (now - lastWidgetSyncMs >= 700) {
                                   lastWidgetSyncMs = now;
                                   syncWidgetsNow();
                               }

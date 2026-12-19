@@ -1,5 +1,14 @@
 # Historial de cambios de MeloDix
 
+## v1.6.0
+
+### Novedades y mejoras de rendimiento
+- **Búsquedas más rápidas**: reducido el tiempo de espera del autocompletado (120 ms → 75 ms), ajustados los tiempos límite de proveedores externos para evitar bloqueos lentos y añadida caché HTTP (`Cache-Control`).
+- **Apertura instantánea de álbumes**: nueva caché en servidor para álbumes de catálogo externo (`albumCache` de 15 min + deduplicación de peticiones en vuelo) y precarga en segundo plano de las vistas de álbum, artista y reproductor tras la animación inicial.
+- **Entrada a la aplicación más veloz**: carga no bloqueante de tipografías de Google Fonts y reducción de peso total del paquete web (**8,54 MB → 2,75 MB**, -67,8 %) manteniendo todas las animaciones y transiciones intactas.
+- **Transición fluida del mini reproductor**: al deslizar hacia arriba ahora se despliega una vista de reproducción completa con fondo difuminado, portada escalable y controles progresivos.
+- **Widgets de Android más fluidos**: **MeloDix Onda** mantiene su mismo diseño con 20 fotogramas suaves (110 ms) y sincronización de estado más rápida; se elimina el 4.º widget de la vista previa para dejar una selección limpia de 3 widgets (Studio, Vinilo y Onda).
+
 ## v1.55.0
 
 ### Novedades y mejoras

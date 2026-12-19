@@ -484,7 +484,8 @@ export function LyricsView({
               alt=""
               referrerPolicy="no-referrer"
               onError={() => setFullscreenArtError(true)}
-              className={`absolute -inset-12 h-[calc(100%+6rem)] w-[calc(100%+6rem)] object-cover blur-[28px] saturate-150 scale-110 transform-gpu will-change-transform transition-opacity duration-700 ${
+              decoding="async"
+              className={`absolute -inset-12 h-[calc(100%+6rem)] w-[calc(100%+6rem)] object-cover blur-[20px] saturate-150 scale-110 transform-gpu will-change-transform transition-opacity duration-700 ${
                 isGlassTheme ? 'opacity-60' : 'opacity-35'
               }`}
             />
