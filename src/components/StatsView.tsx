@@ -85,38 +85,43 @@ export function StatsView({
   }, [events, resolvedGenreMap]);
 
   useEffect(() => {
-    const pending: Array<{ key: string; title: string; artist: string; album?: string }> = [];
-    for (const ev of enrichedEvents) {
-      const current = normalizeMusicGenre(ev.genre, {
-        title: ev.title,
-        artist: ev.artist,
-        album: ev.album,
-      });
-      if (current === 'Música') {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      const pending: Array<{ key: string; title: string; artist: string; album?: string }> = [];
+      const seenCheck = new Set<string>();
+      for (const ev of enrichedEvents) {
         const key = `${ev.artist.toLowerCase()}::${ev.title.toLowerCase()}`;
-        if (!requestedGenreKeysRef.current.has(key)) {
+        if (seenCheck.has(key) || requestedGenreKeysRef.current.has(key)) continue;
+        seenCheck.add(key);
+        const current = normalizeMusicGenre(ev.genre, {
+          title: ev.title,
+          artist: ev.artist,
+          album: ev.album,
+        });
+        if (current === 'Música') {
           requestedGenreKeysRef.current.add(key);
           pending.push({ key, title: ev.title, artist: ev.artist, album: ev.album });
           if (pending.length >= 25) break;
         }
       }
-    }
-    if (pending.length === 0) return;
-    let cancelled = false;
-    void fetch('/api/music/genres/resolve', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tracks: pending }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { resolved?: Record<string, string> } | null) => {
-        if (!cancelled && data?.resolved && Object.keys(data.resolved).length > 0) {
-          setResolvedGenreMap((prev) => ({ ...prev, ...data.resolved }));
-        }
+      if (pending.length === 0) return;
+      void fetch('/api/music/genres/resolve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tracks: pending }),
       })
-      .catch(() => {});
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { resolved?: Record<string, string> } | null) => {
+          if (!cancelled && data?.resolved && Object.keys(data.resolved).length > 0) {
+            setResolvedGenreMap((prev) => ({ ...prev, ...data.resolved }));
+          }
+        })
+        .catch(() => {});
+    }, 120);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [enrichedEvents]);
 

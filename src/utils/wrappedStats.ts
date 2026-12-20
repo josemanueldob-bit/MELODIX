@@ -134,15 +134,29 @@ export function getAvailableWrappedYears(
   return Array.from(years).sort((a, b) => b - a);
 }
 
+function dateKeyToDayEpoch(key: string): number {
+  const y = Number(key.slice(0, 4));
+  const m = Number(key.slice(5, 7));
+  const d = Number(key.slice(8, 10));
+  if (Number.isFinite(y) && Number.isFinite(m) && Number.isFinite(d)) {
+    return Math.floor(Date.UTC(y, m - 1, d) / 86_400_000);
+  }
+  return Math.floor(new Date(`${key}T12:00:00Z`).getTime() / 86_400_000);
+}
+
 function computeBestStreak(dateKeys: string[]): number {
   if (dateKeys.length === 0) return 0;
-  const sorted = Array.from(new Set(dateKeys)).sort();
-  const toDayEpoch = (key: string) =>
-    Math.floor(new Date(`${key}T12:00:00Z`).getTime() / 86_400_000);
+  const epochs = new Int32Array(dateKeys.length);
+  for (let i = 0; i < dateKeys.length; i += 1) {
+    epochs[i] = dateKeyToDayEpoch(dateKeys[i]);
+  }
+  epochs.sort();
   let best = 1;
   let run = 1;
-  for (let i = 1; i < sorted.length; i += 1) {
-    if (toDayEpoch(sorted[i]) - toDayEpoch(sorted[i - 1]) === 1) {
+  for (let i = 1; i < epochs.length; i += 1) {
+    const diff = epochs[i] - epochs[i - 1];
+    if (diff === 0) continue;
+    if (diff === 1) {
       run += 1;
       if (run > best) best = run;
     } else {
@@ -210,15 +224,43 @@ export function computeWrappedSummary(
   requestedYear?: number,
 ): WrappedSummary {
   const currentYear = new Date().getFullYear();
-  const availableYears = getAvailableWrappedYears(allEvents, currentYear);
+  const yearsSet = new Set<number>([currentYear]);
+  const eventYears = new Int16Array(allEvents.length);
+  const eventMonths = new Uint8Array(allEvents.length);
+  for (let i = 0; i < allEvents.length; i += 1) {
+    const ev = allEvents[i];
+    if (ev.dateKey && ev.dateKey.length >= 7) {
+      const y = Number(ev.dateKey.slice(0, 4));
+      const m = Number(ev.dateKey.slice(5, 7)) - 1;
+      if (Number.isFinite(y) && y > 1900 && Number.isFinite(m) && m >= 0 && m < 12) {
+        eventYears[i] = y;
+        eventMonths[i] = m;
+        yearsSet.add(y);
+        continue;
+      }
+    }
+    if (Number.isFinite(ev.playedAtMs) && ev.playedAtMs > 0) {
+      const d = new Date(ev.playedAtMs);
+      const y = d.getFullYear();
+      eventYears[i] = y;
+      eventMonths[i] = d.getMonth();
+      yearsSet.add(y);
+    }
+  }
+
+  const availableYears = Array.from(yearsSet).sort((a, b) => b - a);
   const year =
-    typeof requestedYear === 'number' && availableYears.includes(requestedYear)
+    typeof requestedYear === 'number' && yearsSet.has(requestedYear)
       ? requestedYear
       : availableYears[0];
 
-  const scoped = allEvents
-    .filter((ev) => new Date(ev.playedAtMs).getFullYear() === year)
-    .sort((a, b) => a.playedAtMs - b.playedAtMs);
+  const scoped: Array<{ ev: ListeningEvent; mIdx: number }> = [];
+  for (let i = 0; i < allEvents.length; i += 1) {
+    if (eventYears[i] === year) {
+      scoped.push({ ev: allEvents[i], mIdx: eventMonths[i] });
+    }
+  }
+  scoped.sort((a, b) => a.ev.playedAtMs - b.ev.playedAtMs);
 
   let totalSec = 0;
   const hourTotals = new Array<number>(24).fill(0);
@@ -230,27 +272,28 @@ export function computeWrappedSummary(
   const artistMap = new Map<string, Omit<WrappedRankedArtist, 'pct'>>();
   const albumKeys = new Set<string>();
   const genreMap = new Map<string, { name: string; plays: number; totalSec: number }>();
+  const genreMemo = new Map<string, string>();
 
   let repeatTrackTitle = '—';
   let repeatStreakCount = 0;
   let curTrackKey = '';
   let curTrackRun = 0;
 
-  for (const ev of scoped) {
+  for (let i = 0; i < scoped.length; i += 1) {
+    const { ev, mIdx } = scoped[i];
     const sec = Math.max(1, Math.round(ev.listenedSec));
     totalSec += sec;
 
-    const d = new Date(ev.playedAtMs);
-    const hr = Number.isFinite(ev.hour) ? Math.max(0, Math.min(23, Math.round(ev.hour))) : d.getHours();
+    const hr = Number.isFinite(ev.hour) ? Math.max(0, Math.min(23, Math.round(ev.hour))) : 12;
     hourTotals[hr] += sec;
-
-    const mIdx = d.getMonth();
     monthSecs[mIdx] += sec;
     monthPlays[mIdx] += 1;
 
     if (ev.dateKey) dateKeys.add(ev.dateKey);
 
-    const tNorm = `${ev.title.toLowerCase()}::${ev.artist.toLowerCase()}`;
+    const titleLower = ev.title.toLowerCase();
+    const artistLower = ev.artist.toLowerCase();
+    const tNorm = `${titleLower}::${artistLower}`;
     if (tNorm === curTrackKey) {
       curTrackRun += 1;
     } else {
@@ -263,40 +306,62 @@ export function computeWrappedSummary(
     }
 
     const prevT = trackMap.get(ev.trackId);
-    trackMap.set(ev.trackId, {
-      trackId: ev.trackId,
-      title: ev.title,
-      artist: ev.artist,
-      album: ev.album || ev.title,
-      coverUrl: ev.coverUrl || prevT?.coverUrl,
-      plays: (prevT?.plays ?? 0) + 1,
-      totalSec: (prevT?.totalSec ?? 0) + sec,
-    });
+    if (prevT) {
+      prevT.plays += 1;
+      prevT.totalSec += sec;
+      if (ev.coverUrl) prevT.coverUrl = ev.coverUrl;
+    } else {
+      trackMap.set(ev.trackId, {
+        trackId: ev.trackId,
+        title: ev.title,
+        artist: ev.artist,
+        album: ev.album || ev.title,
+        coverUrl: ev.coverUrl,
+        plays: 1,
+        totalSec: sec,
+      });
+    }
 
-    const aKey = ev.artist.toLowerCase();
-    const prevA = artistMap.get(aKey);
-    artistMap.set(aKey, {
-      key: aKey,
-      name: ev.artist,
-      coverUrl: ev.coverUrl || prevA?.coverUrl,
-      plays: (prevA?.plays ?? 0) + 1,
-      totalSec: (prevA?.totalSec ?? 0) + sec,
-    });
+    const prevA = artistMap.get(artistLower);
+    if (prevA) {
+      prevA.plays += 1;
+      prevA.totalSec += sec;
+      if (ev.coverUrl) prevA.coverUrl = ev.coverUrl;
+    } else {
+      artistMap.set(artistLower, {
+        key: artistLower,
+        name: ev.artist,
+        coverUrl: ev.coverUrl,
+        plays: 1,
+        totalSec: sec,
+      });
+    }
 
-    albumKeys.add(`${(ev.album || ev.title).toLowerCase()}::${aKey}`);
+    albumKeys.add(`${(ev.album || ev.title).toLowerCase()}::${artistLower}`);
 
-    const gName = normalizeMusicGenre(ev.genre, {
-      title: ev.title,
-      artist: ev.artist,
-      album: ev.album,
-    });
+    const rawGenre = ev.genre || '';
+    const memoKey = `${rawGenre}\0${ev.title}\0${ev.artist}\0${ev.album}`;
+    let gName = genreMemo.get(memoKey);
+    if (gName === undefined) {
+      gName = normalizeMusicGenre(ev.genre, {
+        title: ev.title,
+        artist: ev.artist,
+        album: ev.album,
+      });
+      genreMemo.set(memoKey, gName);
+    }
     const gKey = gName.toLowerCase();
     const prevG = genreMap.get(gKey);
-    genreMap.set(gKey, {
-      name: gName,
-      plays: (prevG?.plays ?? 0) + 1,
-      totalSec: (prevG?.totalSec ?? 0) + sec,
-    });
+    if (prevG) {
+      prevG.plays += 1;
+      prevG.totalSec += sec;
+    } else {
+      genreMap.set(gKey, {
+        name: gName,
+        plays: 1,
+        totalSec: sec,
+      });
+    }
   }
 
   const sortedTracks = Array.from(trackMap.values()).sort(

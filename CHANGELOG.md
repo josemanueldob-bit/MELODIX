@@ -1,5 +1,14 @@
 # Historial de cambios de MeloDix
 
+## v1.9.0
+
+### Novedades y mejoras
+- **Migración única de `playEvents` → `dailyPlayLogs`**: las escuchas históricas se migran una sola vez al formato diario compacto y dejan de consultarse en cada recarga (hasta 400 lecturas ahorradas por inicio), manteniendo los documentos antiguos como respaldo.
+- **Carga diferida y caché de Firestore**: caché de hidratación inicial de 15 min, carga en arranque solo de los últimos 7 días de `dailyPlayLogs` (sin índice compuesto) y descarga bajo demanda de los 90 días completos al pasar o entrar en **Estadísticas / Wrapped** (caché de 30 min sin peticiones duplicadas).
+- **Menos listeners y escrituras**: eliminado el listener duplicado de solicitudes de amistad entrantes en **Together** y mejorado el guardado de preferencias (debounce de 3 s con filtro por firma para evitar escrituras repetidas).
+- **Estadísticas y Wrapped mucho más rápidos**: optimizado el motor de cálculo (**7,32 ms → 2,37 ms** en `30d` y **5,98 ms → 1,16 ms** en `Todo` con 500 eventos; **7,82 ms → 2,46 ms** con 2.000 eventos), precarga de vistas al pasar el ratón o enfocar en el menú lateral y resolución de géneros diferida 120 ms tras el primer pintado.
+- **Versión global v1.9.0**: actualizada en `package.json`, `vite.config.ts`, `appUpdate.ts`, `AboutView`, `DownloadsPortalView`, `standaloneApi.ts` y `server.ts`.
+
 ## v1.8.0
 
 ### Novedades y mejoras

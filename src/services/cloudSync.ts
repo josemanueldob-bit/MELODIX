@@ -145,7 +145,60 @@ function buildStrictAppPreferencesMap(prefs: AppPreferences): AppPreferences {
   };
 }
 
+export const CLOUD_HYDRATE_TTL_MS = 15 * 60 * 1000;
+const FULL_LOGS_TTL_MS = 30 * 60 * 1000;
+const RECENT_STARTUP_DAYS = 7;
+
+const fullLogsInFlight = new Map<string, Promise<ListeningEvent[]>>();
+
+function hydrateTimestampKey(uid: string): string {
+  return `melodix_cloud_hydrate_at_v1_${uid}`;
+}
+
+function fullLogsTimestampKey(uid: string): string {
+  return `melodix_full_logs_at_v1_${uid}`;
+}
+
+function toLocalDateKeyLocal(ms: number): string {
+  const d = new Date(ms);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function parseDailyPlayLogDoc(
+  docId: string,
+  d: Record<string, unknown>,
+  mergeEvent: (ev: ListeningEvent) => void,
+): void {
+  const eventsObj = d.events;
+  if (!eventsObj || typeof eventsObj !== 'object') return;
+  for (const [evKey, rawEv] of Object.entries(eventsObj as Record<string, unknown>)) {
+    if (!rawEv || typeof rawEv !== 'object') continue;
+    const ev = rawEv as Record<string, unknown>;
+    if (typeof ev.trackId === 'string' && typeof ev.title === 'string' && typeof ev.listenedSec === 'number') {
+      mergeEvent({
+        id: typeof ev.id === 'string' ? ev.id : evKey,
+        trackId: ev.trackId,
+        title: ev.title,
+        artist: typeof ev.artist === 'string' ? ev.artist : 'Artista',
+        album: typeof ev.album === 'string' ? ev.album : '',
+        genre: typeof ev.genre === 'string' ? ev.genre : 'Streaming',
+        ...(typeof ev.coverUrl === 'string' ? { coverUrl: ev.coverUrl } : {}),
+        durationSec: typeof ev.durationSec === 'number' ? ev.durationSec : 180,
+        listenedSec: ev.listenedSec,
+        dateKey: typeof ev.dateKey === 'string' ? ev.dateKey : docId,
+        hour: typeof ev.hour === 'number' ? ev.hour : 12,
+        playedAtMs: typeof ev.playedAtMs === 'number' ? ev.playedAtMs : Date.now(),
+      });
+    }
+  }
+}
+
 export interface CloudUserHydration {
+  skipped?: boolean;
+  recentCutoffDateKey?: string;
   preferences?: {
     volume: number;
     eqPreset: EqPresetId;
@@ -160,6 +213,65 @@ export interface CloudUserHydration {
   followedArtists: FollowedArtist[];
 }
 
+export async function loadFullDailyPlayLogs(
+  uidRaw: string,
+  options?: { force?: boolean },
+): Promise<ListeningEvent[]> {
+  const uid = safeId(uidRaw);
+  const tsKey = fullLogsTimestampKey(uid);
+  if (!options?.force) {
+    try {
+      const rawTs = typeof localStorage !== 'undefined' ? localStorage.getItem(tsKey) : null;
+      const lastMs = rawTs ? Number(rawTs) : 0;
+      if (Number.isFinite(lastMs) && lastMs > 0 && Date.now() - lastMs < FULL_LOGS_TTL_MS) {
+        return [];
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+
+  const existing = fullLogsInFlight.get(uid);
+  if (existing) return existing;
+
+  const dailyPath = `users/${uid}/dailyPlayLogs`;
+  const promise = (async () => {
+    const listeningEventMap = new Map<string, ListeningEvent>();
+    const mergeEvent = (ev: ListeningEvent) => {
+      const prev = listeningEventMap.get(ev.id);
+      if (!prev || ev.listenedSec > prev.listenedSec) {
+        listeningEventMap.set(ev.id, ev);
+      }
+    };
+    try {
+      const dq = query(
+        collection(db, 'users', uid, 'dailyPlayLogs'),
+        where('ownerId', '==', uid),
+        limit(90),
+      );
+      const dSnap = await getDocs(dq);
+      dSnap.forEach((docSnap) => {
+        parseDailyPlayLogDoc(docSnap.id, docSnap.data(), mergeEvent);
+      });
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(tsKey, String(Date.now()));
+        }
+      } catch {
+        // Ignore storage write errors
+      }
+    } catch (error) {
+      console.warn(`No se pudieron cargar dailyPlayLogs completos en ${dailyPath}:`, error);
+    }
+    return Array.from(listeningEventMap.values()).sort((a, b) => b.playedAtMs - a.playedAtMs);
+  })().finally(() => {
+    fullLogsInFlight.delete(uid);
+  });
+
+  fullLogsInFlight.set(uid, promise);
+  return promise;
+}
+
 export async function ensureAndLoadUserCloudData(
   user: User,
   localDefaults: {
@@ -169,8 +281,29 @@ export async function ensureAndLoadUserCloudData(
     autoOpenLyricsOnPlay: boolean;
     appPreferences?: AppPreferences;
   },
+  options?: { forceRefresh?: boolean },
 ): Promise<CloudUserHydration> {
   const uid = safeId(user.uid);
+  const hydrateKey = hydrateTimestampKey(uid);
+  if (!options?.forceRefresh) {
+    try {
+      const rawTs = typeof localStorage !== 'undefined' ? localStorage.getItem(hydrateKey) : null;
+      const lastMs = rawTs ? Number(rawTs) : 0;
+      if (Number.isFinite(lastMs) && lastMs > 0 && Date.now() - lastMs < CLOUD_HYDRATE_TTL_MS) {
+        return {
+          skipped: true,
+          playlists: [],
+          favoriteIds: [],
+          savedTracks: [],
+          listeningEvents: [],
+          followedArtists: [],
+        };
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+
   const userDocPath = `users/${uid}`;
   const userRef = doc(db, 'users', uid);
 
@@ -301,74 +434,92 @@ export async function ensureAndLoadUserCloudData(
     }
   };
 
-  // Load new grouped daily play logs (1 doc per day instead of 1 doc per song)
+  // Load only the last 7 days on startup (zero composite index needed, avoids scanning 90 large docs on every boot).
+  // Full 90-day history is fetched lazily via loadFullDailyPlayLogs() when opening Stats / Wrapped.
+  const nowMs = Date.now();
+  const recentDateKeys: string[] = [];
+  for (let offset = 0; offset < RECENT_STARTUP_DAYS; offset += 1) {
+    recentDateKeys.push(toLocalDateKeyLocal(nowMs - offset * 86_400_000));
+  }
+  const recentCutoffDateKey = recentDateKeys[recentDateKeys.length - 1];
   const dailyPath = `users/${uid}/dailyPlayLogs`;
   try {
-    const dq = query(
-      collection(db, 'users', uid, 'dailyPlayLogs'),
-      where('ownerId', '==', uid),
-      limit(90),
+    const snaps = await Promise.all(
+      recentDateKeys.map((dk) => getDoc(doc(db, 'users', uid, 'dailyPlayLogs', dk))),
     );
-    const dSnap = await getDocs(dq);
-    dSnap.forEach((docSnap) => {
-      const d = docSnap.data();
-      const eventsObj = d.events;
-      if (!eventsObj || typeof eventsObj !== 'object') return;
-      for (const [evKey, rawEv] of Object.entries(eventsObj as Record<string, unknown>)) {
-        if (!rawEv || typeof rawEv !== 'object') continue;
-        const ev = rawEv as Record<string, unknown>;
-        if (typeof ev.trackId === 'string' && typeof ev.title === 'string' && typeof ev.listenedSec === 'number') {
-          mergeEvent({
-            id: typeof ev.id === 'string' ? ev.id : evKey,
-            trackId: ev.trackId,
-            title: ev.title,
-            artist: typeof ev.artist === 'string' ? ev.artist : 'Artista',
-            album: typeof ev.album === 'string' ? ev.album : '',
-            genre: typeof ev.genre === 'string' ? ev.genre : 'Streaming',
-            ...(typeof ev.coverUrl === 'string' ? { coverUrl: ev.coverUrl } : {}),
-            durationSec: typeof ev.durationSec === 'number' ? ev.durationSec : 180,
-            listenedSec: ev.listenedSec,
-            dateKey: typeof ev.dateKey === 'string' ? ev.dateKey : docSnap.id,
-            hour: typeof ev.hour === 'number' ? ev.hour : 12,
-            playedAtMs: typeof ev.playedAtMs === 'number' ? ev.playedAtMs : Date.now(),
-          });
-        }
+    for (const docSnap of snaps) {
+      if (docSnap.exists()) {
+        parseDailyPlayLogDoc(docSnap.id, docSnap.data(), mergeEvent);
       }
-    });
+    }
   } catch (error) {
-    console.warn(`No se pudieron cargar dailyPlayLogs en ${dailyPath}:`, error);
+    console.warn(`No se pudieron cargar dailyPlayLogs recientes en ${dailyPath}:`, error);
   }
 
-  // Keep reading legacy playEvents so older listening history is preserved seamlessly
-  const eventsPath = `users/${uid}/playEvents`;
+  // One-time migration from legacy playEvents into dailyPlayLogs (avoids reading up to 400 old docs on every reload)
+  const legacyMigrationKey = `melodix_legacy_play_events_migrated_v1_${uid}`;
+  let alreadyMigratedLegacy = false;
   try {
-    const eq = query(
-      collection(db, 'users', uid, 'playEvents'),
-      where('ownerId', '==', uid),
-      limit(400),
-    );
-    const eSnap = await getDocs(eq);
-    eSnap.forEach((docSnap) => {
-      const d = docSnap.data();
-      if (typeof d.trackId === 'string' && typeof d.title === 'string' && typeof d.listenedSec === 'number') {
-        mergeEvent({
-          id: docSnap.id,
-          trackId: d.trackId,
-          title: d.title,
-          artist: typeof d.artist === 'string' ? d.artist : 'Artista',
-          album: typeof d.album === 'string' ? d.album : '',
-          genre: typeof d.genre === 'string' ? d.genre : 'Streaming',
-          ...(typeof d.coverUrl === 'string' ? { coverUrl: d.coverUrl } : {}),
-          durationSec: typeof d.durationSec === 'number' ? d.durationSec : 180,
-          listenedSec: d.listenedSec,
-          dateKey: typeof d.dateKey === 'string' ? d.dateKey : '2026-12-18',
-          hour: typeof d.hour === 'number' ? d.hour : 12,
-          playedAtMs: typeof d.playedAtMs === 'number' ? d.playedAtMs : Date.now(),
-        });
+    alreadyMigratedLegacy =
+      typeof localStorage !== 'undefined' && localStorage.getItem(legacyMigrationKey) === '1';
+  } catch {
+    alreadyMigratedLegacy = false;
+  }
+
+  if (!alreadyMigratedLegacy) {
+    const eventsPath = `users/${uid}/playEvents`;
+    try {
+      const eq = query(
+        collection(db, 'users', uid, 'playEvents'),
+        where('ownerId', '==', uid),
+        limit(400),
+      );
+      const eSnap = await getDocs(eq);
+      const existingDailyIds = new Map<string, number>();
+      for (const [id, ev] of listeningEventMap.entries()) {
+        existingDailyIds.set(id, ev.listenedSec);
       }
-    });
-  } catch (error) {
-    console.warn(`No se pudieron cargar playEvents en ${eventsPath}:`, error);
+      const legacyEvents: ListeningEvent[] = [];
+      eSnap.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (typeof d.trackId === 'string' && typeof d.title === 'string' && typeof d.listenedSec === 'number') {
+          const ev: ListeningEvent = {
+            id: docSnap.id,
+            trackId: d.trackId,
+            title: d.title,
+            artist: typeof d.artist === 'string' ? d.artist : 'Artista',
+            album: typeof d.album === 'string' ? d.album : '',
+            genre: typeof d.genre === 'string' ? d.genre : 'Streaming',
+            ...(typeof d.coverUrl === 'string' ? { coverUrl: d.coverUrl } : {}),
+            durationSec: typeof d.durationSec === 'number' ? d.durationSec : 180,
+            listenedSec: d.listenedSec,
+            dateKey: typeof d.dateKey === 'string' ? d.dateKey : '2026-12-18',
+            hour: typeof d.hour === 'number' ? d.hour : 12,
+            playedAtMs: typeof d.playedAtMs === 'number' ? d.playedAtMs : Date.now(),
+          };
+          legacyEvents.push(ev);
+          mergeEvent(ev);
+        }
+      });
+
+      // Only persist events that qualify for dailyPlayLogs (>= 8s) and are missing or longer than existing daily entries
+      const eventsToMigrate = legacyEvents.filter(
+        (ev) => ev.listenedSec >= 8 && ev.listenedSec > (existingDailyIds.get(ev.id) ?? -1),
+      );
+      if (eventsToMigrate.length > 0) {
+        await syncDailyListeningEvents(uid, eventsToMigrate);
+      }
+
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(legacyMigrationKey, '1');
+        }
+      } catch {
+        // Ignore storage write errors
+      }
+    } catch (error) {
+      console.warn(`No se pudieron migrar playEvents en ${eventsPath}:`, error);
+    }
   }
 
   const listeningEvents = Array.from(listeningEventMap.values()).sort(
@@ -402,7 +553,16 @@ export async function ensureAndLoadUserCloudData(
     console.warn(`No se pudieron cargar followedArtists en ${followedPath}:`, error);
   }
 
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(hydrateKey, String(Date.now()));
+    }
+  } catch {
+    // Ignore storage write errors
+  }
+
   return {
+    recentCutoffDateKey,
     preferences,
     playlists,
     favoriteIds,

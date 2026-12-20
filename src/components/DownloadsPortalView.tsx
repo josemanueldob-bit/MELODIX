@@ -40,7 +40,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v1.8.0',
+  version: 'v1.9.0',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -59,7 +59,18 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v1.8.0 · Versión actual',
+    version: 'v1.9.0 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Ahorro masivo de lecturas en Firebase y apertura instantánea de Estadísticas y Wrapped',
+    bullets: [
+      'Migración única de escuchas antiguas (playEvents) al formato diario compacto (dailyPlayLogs) para dejar de leer hasta 400 documentos antiguos en cada recarga.',
+      'Caché de hidratación (15 min), carga inicial solo de los últimos 7 días y descarga bajo demanda del historial de 90 días (caché de 30 min) al entrar o pasar por Estadísticas y Wrapped.',
+      'Eliminado el listener duplicado de solicitudes entrantes en Together y mejorado el guardado de preferencias (debounce de 3 s con filtro anti-repetidos).',
+      'Cálculo de Estadísticas 3×–5× más rápido (7,32 ms → 2,37 ms en 30d y 5,98 ms → 1,16 ms en Todo con 500 eventos), precarga al pasar el ratón y resolución de géneros diferida.',
+    ],
+  },
+  {
+    version: 'v1.8.0',
     date: 'Diciembre 2026',
     title: 'Play/Pausa instantáneo en móvil, deslizamiento fluido sin parpadeos y optimización de servidor',
     bullets: [

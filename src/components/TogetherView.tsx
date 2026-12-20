@@ -76,7 +76,6 @@ import {
   sendRoomReaction,
   sendTogetherInvite,
   subscribeFriendships,
-  subscribeIncomingFriendRequests,
   subscribeOutgoingFriendRequests,
   subscribeRoomLive,
   subscribeSharedPlaylistDetails,
@@ -102,7 +101,7 @@ interface TogetherViewProps {
   currentTimeSec: number;
   activeSyncedRoomId: string | null;
   incomingInvites: TogetherInviteRecord[];
-  incomingFriendRequestsCount: number;
+  incomingFriendRequests: FriendRequestRecord[];
   rulesMissingExternal?: boolean;
   initialTab?: 'listen' | 'playlists';
   initialRoomId?: string;
@@ -170,6 +169,7 @@ export function TogetherView({
   currentTimeSec,
   activeSyncedRoomId,
   incomingInvites,
+  incomingFriendRequests,
   rulesMissingExternal = false,
   initialTab,
   initialRoomId,
@@ -192,7 +192,7 @@ export function TogetherView({
 
   // Social state
   const [friendships, setFriendships] = useState<FriendshipRecord[]>([]);
-  const [incomingFriendReqs, setIncomingFriendReqs] = useState<FriendRequestRecord[]>([]);
+  const incomingFriendReqs = incomingFriendRequests;
   const [outgoingFriendReqs, setOutgoingFriendReqs] = useState<FriendRequestRecord[]>([]);
   const [friendQuery, setFriendQuery] = useState('');
   const [friendSearchBusy, setFriendSearchBusy] = useState(false);
@@ -276,7 +276,6 @@ export function TogetherView({
   useEffect(() => {
     if (!user) {
       setFriendships([]);
-      setIncomingFriendReqs([]);
       setOutgoingFriendReqs([]);
       setSharedPlaylists([]);
       setRooms([]);
@@ -296,7 +295,6 @@ export function TogetherView({
     };
 
     const unsubFriends = subscribeFriendships(user.uid, setFriendships, onPermError);
-    const unsubInReqs = subscribeIncomingFriendRequests(user.uid, setIncomingFriendReqs, onPermError);
     const unsubOutReqs = subscribeOutgoingFriendRequests(user.uid, setOutgoingFriendReqs, onPermError);
     const unsubPlaylists = subscribeSharedPlaylists(user.uid, setSharedPlaylists, onPermError);
     const unsubRooms = subscribeTogetherRooms(user.uid, setRooms, onPermError);
@@ -304,7 +302,6 @@ export function TogetherView({
     return () => {
       cancelled = true;
       unsubFriends();
-      unsubInReqs();
       unsubOutReqs();
       unsubPlaylists();
       unsubRooms();

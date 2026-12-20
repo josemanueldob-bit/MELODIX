@@ -103,16 +103,42 @@ function filterEventsByRange(events: ListeningEvent[], range: StatsRange, nowMs:
   return events.filter((e) => e.playedAtMs >= cutoff);
 }
 
+const DAY_LABEL_FMT = new Intl.DateTimeFormat('es-ES', {
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+});
+
+const FIRST_DATE_FMT = new Intl.DateTimeFormat('es-ES', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
+
+function dateKeyToDayEpoch(key: string): number {
+  const y = Number(key.slice(0, 4));
+  const m = Number(key.slice(5, 7));
+  const d = Number(key.slice(8, 10));
+  if (Number.isFinite(y) && Number.isFinite(m) && Number.isFinite(d)) {
+    return Math.floor(Date.UTC(y, m - 1, d) / 86_400_000);
+  }
+  return Math.floor(new Date(`${key}T12:00:00Z`).getTime() / 86_400_000);
+}
+
 function computeStreaks(dateKeys: string[], todayKey: string): { current: number; best: number } {
   if (dateKeys.length === 0) return { current: 0, best: 0 };
-  const sorted = Array.from(new Set(dateKeys)).sort();
+  const epochs = new Int32Array(dateKeys.length);
+  for (let i = 0; i < dateKeys.length; i += 1) {
+    epochs[i] = dateKeyToDayEpoch(dateKeys[i]);
+  }
+  epochs.sort();
+
   let best = 1;
   let run = 1;
-
-  const toDayEpoch = (key: string) => Math.floor(new Date(`${key}T12:00:00Z`).getTime() / 86_400_000);
-
-  for (let i = 1; i < sorted.length; i += 1) {
-    if (toDayEpoch(sorted[i]) - toDayEpoch(sorted[i - 1]) === 1) {
+  for (let i = 1; i < epochs.length; i += 1) {
+    const diff = epochs[i] - epochs[i - 1];
+    if (diff === 0) continue;
+    if (diff === 1) {
       run += 1;
       if (run > best) best = run;
     } else {
@@ -120,13 +146,15 @@ function computeStreaks(dateKeys: string[], todayKey: string): { current: number
     }
   }
 
-  const todayEpoch = toDayEpoch(todayKey);
-  const lastEpoch = toDayEpoch(sorted[sorted.length - 1]);
+  const todayEpoch = dateKeyToDayEpoch(todayKey);
+  const lastEpoch = epochs[epochs.length - 1];
   let current = 0;
   if (todayEpoch - lastEpoch <= 1) {
     current = 1;
-    for (let i = sorted.length - 2; i >= 0; i -= 1) {
-      if (toDayEpoch(sorted[i + 1]) - toDayEpoch(sorted[i]) === 1) {
+    for (let i = epochs.length - 2; i >= 0; i -= 1) {
+      const diff = epochs[i + 1] - epochs[i];
+      if (diff === 0) continue;
+      if (diff === 1) {
         current += 1;
       } else {
         break;
@@ -144,7 +172,9 @@ function computeSessions(sortedAsc: ListeningEvent[]): {
 } {
   if (sortedAsc.length === 0) return { count: 0, avgSec: 0, longestSec: 0 };
   const GAP_MS = 30 * 60 * 1000;
-  const sessionDurations: number[] = [];
+  let count = 1;
+  let totalSessionSec = 0;
+  let longest = 0;
   let currentSec = sortedAsc[0].listenedSec;
 
   for (let i = 1; i < sortedAsc.length; i += 1) {
@@ -152,17 +182,18 @@ function computeSessions(sortedAsc: ListeningEvent[]): {
     if (gap <= GAP_MS) {
       currentSec += sortedAsc[i].listenedSec;
     } else {
-      sessionDurations.push(currentSec);
+      totalSessionSec += currentSec;
+      if (currentSec > longest) longest = currentSec;
+      count += 1;
       currentSec = sortedAsc[i].listenedSec;
     }
   }
-  sessionDurations.push(currentSec);
+  totalSessionSec += currentSec;
+  if (currentSec > longest) longest = currentSec;
 
-  const sum = sessionDurations.reduce((a, b) => a + b, 0);
-  const longest = sessionDurations.reduce((a, b) => Math.max(a, b), 0);
   return {
-    count: sessionDurations.length,
-    avgSec: Math.round(sum / sessionDurations.length),
+    count,
+    avgSec: Math.round(totalSessionSec / count),
     longestSec: longest,
   };
 }
@@ -191,25 +222,35 @@ export function computeListeningStats(
   const artistMap = new Map<string, RankedMetricItem>();
   const albumMap = new Map<string, RankedMetricItem>();
   const genreMap = new Map<string, RankedMetricItem>();
+  const genreMemo = new Map<string, string>();
   const activeDayMap = new Map<string, { sec: number; plays: number }>();
   const hourTotals = new Array<number>(24).fill(0);
+  const hourCounts = new Array<number>(24).fill(0);
 
   let repeatTrackTitle = '—';
   let repeatStreakCount = 0;
   let curTrackKey = '';
   let curTrackRun = 0;
 
-  for (const ev of sortedAsc) {
+  for (let i = 0; i < sortedAsc.length; i += 1) {
+    const ev = sortedAsc[i];
     const sec = Math.max(1, Math.round(ev.listenedSec));
     totalSec += sec;
     const hr = Math.max(0, Math.min(23, Math.round(ev.hour)));
     hourTotals[hr] += sec;
+    hourCounts[hr] += 1;
 
-    const prevDay = activeDayMap.get(ev.dateKey) ?? { sec: 0, plays: 0 };
-    activeDayMap.set(ev.dateKey, { sec: prevDay.sec + sec, plays: prevDay.plays + 1 });
+    const prevDay = activeDayMap.get(ev.dateKey);
+    if (prevDay) {
+      prevDay.sec += sec;
+      prevDay.plays += 1;
+    } else {
+      activeDayMap.set(ev.dateKey, { sec, plays: 1 });
+    }
 
-    // Consecutive track streak
-    const tNorm = `${ev.title.toLowerCase()}::${ev.artist.toLowerCase()}`;
+    const titleLower = ev.title.toLowerCase();
+    const artistLower = ev.artist.toLowerCase();
+    const tNorm = `${titleLower}::${artistLower}`;
     if (tNorm === curTrackKey) {
       curTrackRun += 1;
     } else {
@@ -221,67 +262,100 @@ export function computeListeningStats(
       repeatTrackTitle = ev.title;
     }
 
-    // Track aggregation
+    // Track aggregation (in-place update)
     const prevT = trackMap.get(ev.trackId);
-    trackMap.set(ev.trackId, {
-      key: ev.trackId,
-      label: ev.title,
-      sublabel: ev.artist,
-      coverUrl: ev.coverUrl || prevT?.coverUrl,
-      plays: (prevT?.plays ?? 0) + 1,
-      totalSec: (prevT?.totalSec ?? 0) + sec,
-      pct: 0,
-    });
+    if (prevT) {
+      prevT.plays += 1;
+      prevT.totalSec += sec;
+      if (ev.coverUrl) prevT.coverUrl = ev.coverUrl;
+    } else {
+      trackMap.set(ev.trackId, {
+        key: ev.trackId,
+        label: ev.title,
+        sublabel: ev.artist,
+        coverUrl: ev.coverUrl,
+        plays: 1,
+        totalSec: sec,
+        pct: 0,
+      });
+    }
 
-    // Artist aggregation
-    const aKey = ev.artist.toLowerCase();
-    const prevA = artistMap.get(aKey);
-    artistMap.set(aKey, {
-      key: aKey,
-      label: ev.artist,
-      coverUrl: ev.coverUrl || prevA?.coverUrl,
-      plays: (prevA?.plays ?? 0) + 1,
-      totalSec: (prevA?.totalSec ?? 0) + sec,
-      pct: 0,
-    });
+    // Artist aggregation (in-place update)
+    const prevA = artistMap.get(artistLower);
+    if (prevA) {
+      prevA.plays += 1;
+      prevA.totalSec += sec;
+      if (ev.coverUrl) prevA.coverUrl = ev.coverUrl;
+    } else {
+      artistMap.set(artistLower, {
+        key: artistLower,
+        label: ev.artist,
+        coverUrl: ev.coverUrl,
+        plays: 1,
+        totalSec: sec,
+        pct: 0,
+      });
+    }
 
-    // Album aggregation
-    const alKey = `${ev.album.toLowerCase()}::${aKey}`;
+    // Album aggregation (in-place update)
+    const albumLabel = ev.album || ev.title;
+    const alKey = `${ev.album.toLowerCase()}::${artistLower}`;
     const prevAl = albumMap.get(alKey);
-    albumMap.set(alKey, {
-      key: alKey,
-      label: ev.album || ev.title,
-      sublabel: ev.artist,
-      coverUrl: ev.coverUrl || prevAl?.coverUrl,
-      plays: (prevAl?.plays ?? 0) + 1,
-      totalSec: (prevAl?.totalSec ?? 0) + sec,
-      pct: 0,
-    });
+    if (prevAl) {
+      prevAl.plays += 1;
+      prevAl.totalSec += sec;
+      if (ev.coverUrl) prevAl.coverUrl = ev.coverUrl;
+    } else {
+      albumMap.set(alKey, {
+        key: alKey,
+        label: albumLabel,
+        sublabel: ev.artist,
+        coverUrl: ev.coverUrl,
+        plays: 1,
+        totalSec: sec,
+        pct: 0,
+      });
+    }
 
-    // Genre aggregation
-    const gName = normalizeMusicGenre(ev.genre, {
-      title: ev.title,
-      artist: ev.artist,
-      album: ev.album,
-    });
+    // Genre aggregation with memoized normalization
+    const rawGenre = ev.genre || '';
+    const memoKey = `${rawGenre}\0${ev.title}\0${ev.artist}\0${ev.album}`;
+    let gName = genreMemo.get(memoKey);
+    if (gName === undefined) {
+      gName = normalizeMusicGenre(ev.genre, {
+        title: ev.title,
+        artist: ev.artist,
+        album: ev.album,
+      });
+      genreMemo.set(memoKey, gName);
+    }
     const gKey = gName.toLowerCase();
     const prevG = genreMap.get(gKey);
-    genreMap.set(gKey, {
-      key: gKey,
-      label: gName,
-      plays: (prevG?.plays ?? 0) + 1,
-      totalSec: (prevG?.totalSec ?? 0) + sec,
-      pct: 0,
-    });
+    if (prevG) {
+      prevG.plays += 1;
+      prevG.totalSec += sec;
+    } else {
+      genreMap.set(gKey, {
+        key: gKey,
+        label: gName,
+        plays: 1,
+        totalSec: sec,
+        pct: 0,
+      });
+    }
   }
 
   const finalizeList = (map: Map<string, RankedMetricItem>, maxItems = 25): RankedMetricItem[] => {
     const arr = Array.from(map.values()).sort((a, b) => b.totalSec - a.totalSec || b.plays - a.plays);
     const maxSec = arr[0]?.totalSec || 1;
-    return arr.slice(0, maxItems).map((item) => ({
-      ...item,
-      pct: Math.round((item.totalSec / maxSec) * 100),
-    }));
+    const limit = Math.min(arr.length, maxItems);
+    const out = new Array<RankedMetricItem>(limit);
+    for (let i = 0; i < limit; i += 1) {
+      const item = arr[i];
+      item.pct = Math.round((item.totalSec / maxSec) * 100);
+      out[i] = item;
+    }
+    return out;
   };
 
   const topTracks = finalizeList(trackMap);
@@ -298,12 +372,12 @@ export function computeListeningStats(
 
   let peakHour = 18;
   let peakHourSec = -1;
-  hourTotals.forEach((sec, hr) => {
-    if (sec > peakHourSec) {
-      peakHourSec = sec;
+  for (let hr = 0; hr < 24; hr += 1) {
+    if (hourTotals[hr] > peakHourSec) {
+      peakHourSec = hourTotals[hr];
       peakHour = hr;
     }
-  });
+  }
   const { hourLabel, periodLabel } =
     totalPlays > 0
       ? formatHourRangeLabel(peakHour)
@@ -316,19 +390,12 @@ export function computeListeningStats(
   // Build activity buckets (24h for 'today', up to 30 daily bars for multi-day ranges)
   const activityBuckets: ActivityBucket[] = [];
   if (range === 'today') {
-    const hourCounts = new Array<number>(24).fill(0);
-    const hourSecs = new Array<number>(24).fill(0);
-    for (const ev of sortedAsc) {
-      const hr = Math.max(0, Math.min(23, Math.round(ev.hour)));
-      hourCounts[hr] += 1;
-      hourSecs[hr] += ev.listenedSec;
-    }
     for (let h = 0; h < 24; h += 1) {
       activityBuckets.push({
         key: `h-${h}`,
         label: h % 3 === 0 ? `${String(h).padStart(2, '0')}h` : '',
         fullLabel: `${String(h).padStart(2, '0')}:00 – ${String(h).padStart(2, '0')}:59`,
-        totalSec: hourSecs[h],
+        totalSec: hourTotals[h],
         plays: hourCounts[h],
       });
     }
@@ -336,43 +403,38 @@ export function computeListeningStats(
     const barDays = range === '7d' ? 7 : 30;
     for (let offset = barDays - 1; offset >= 0; offset -= 1) {
       const dayMs = nowMs - offset * 86_400_000;
-      const key = toLocalDateKey(dayMs);
-      const dayObj = activeDayMap.get(key) ?? { sec: 0, plays: 0 };
       const d = new Date(dayMs);
-      const dayNum = String(d.getDate());
-      const fullLabel = new Intl.DateTimeFormat('es-ES', {
-        weekday: 'short',
-        day: 'numeric',
-        month: 'short',
-      }).format(d);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const dayNum = d.getDate();
+      const key = `${y}-${m}-${String(dayNum).padStart(2, '0')}`;
+      const dayObj = activeDayMap.get(key);
       activityBuckets.push({
         key,
-        label: barDays <= 7 || offset % 3 === 0 || offset === 0 ? dayNum : '',
-        fullLabel,
-        totalSec: dayObj.sec,
-        plays: dayObj.plays,
+        label: barDays <= 7 || offset % 3 === 0 || offset === 0 ? String(dayNum) : '',
+        fullLabel: DAY_LABEL_FMT.format(d),
+        totalSec: dayObj?.sec ?? 0,
+        plays: dayObj?.plays ?? 0,
       });
     }
   }
 
-  const nonZeroBuckets = activityBuckets.filter((b) => b.totalSec > 0);
-  const avgBucketSec =
-    nonZeroBuckets.length > 0
-      ? Math.round(nonZeroBuckets.reduce((s, b) => s + b.totalSec, 0) / nonZeroBuckets.length)
-      : 0;
-  const avgBucketPlays =
-    nonZeroBuckets.length > 0
-      ? Math.round(nonZeroBuckets.reduce((s, b) => s + b.plays, 0) / nonZeroBuckets.length)
-      : 0;
+  let nonZeroCount = 0;
+  let sumBucketSec = 0;
+  let sumBucketPlays = 0;
+  for (let i = 0; i < activityBuckets.length; i += 1) {
+    const b = activityBuckets[i];
+    if (b.totalSec > 0) {
+      nonZeroCount += 1;
+      sumBucketSec += b.totalSec;
+      sumBucketPlays += b.plays;
+    }
+  }
+  const avgBucketSec = nonZeroCount > 0 ? Math.round(sumBucketSec / nonZeroCount) : 0;
+  const avgBucketPlays = nonZeroCount > 0 ? Math.round(sumBucketPlays / nonZeroCount) : 0;
 
   const firstDateLabel =
-    sortedAsc.length > 0
-      ? new Intl.DateTimeFormat('es-ES', {
-          day: 'numeric',
-          month: 'short',
-          year: 'numeric',
-        }).format(new Date(sortedAsc[0].playedAtMs))
-      : '';
+    sortedAsc.length > 0 ? FIRST_DATE_FMT.format(new Date(sortedAsc[0].playedAtMs)) : '';
 
   return {
     range,

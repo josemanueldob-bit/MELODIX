@@ -66,9 +66,11 @@ const loadLyricsView = () => import('./components/LyricsView');
 const LyricsView = lazy(() => loadLyricsView().then((m) => ({ default: m.LyricsView })));
 const OfflineDownloadsView = lazy(() => import('./components/OfflineDownloadsView').then((m) => ({ default: m.OfflineDownloadsView })));
 const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
-const StatsView = lazy(() => import('./components/StatsView').then((m) => ({ default: m.StatsView })));
+const loadStatsView = () => import('./components/StatsView');
+const StatsView = lazy(() => loadStatsView().then((m) => ({ default: m.StatsView })));
 const TogetherView = lazy(() => import('./components/TogetherView').then((m) => ({ default: m.TogetherView })));
-const WrappedView = lazy(() => import('./components/WrappedView').then((m) => ({ default: m.WrappedView })));
+const loadWrappedView = () => import('./components/WrappedView');
+const WrappedView = lazy(() => loadWrappedView().then((m) => ({ default: m.WrappedView })));
 import {
   FIREBASE_DATABASE_ID,
   FIREBASE_PROJECT_ID,
@@ -77,6 +79,7 @@ import {
 } from './services/firebase';
 import {
   ensureAndLoadUserCloudData,
+  loadFullDailyPlayLogs,
   publishFriendIdentity,
   subscribeIncomingFriendRequests,
   subscribeIncomingInvites,
@@ -728,6 +731,8 @@ export default function App() {
   const lastUiTimeUpdateRef = useRef(-1);
   const playbackQueueRef = useRef<Track[]>([]);
   const skipNextPrefsSyncRef = useRef(false);
+  const lastSyncedPrefsSigRef = useRef<string>('');
+  const fullHistoryRequestedUidRef = useRef<string | null>(null);
 
   useEffect(() => {
     viewHistoryRef.current = viewHistory;
@@ -1294,6 +1299,13 @@ export default function App() {
         appPreferences: initialSnap.preferences,
       })
         .then((cloud) => {
+          if (cloud.skipped) {
+            cloudHydratedUidRef.current = user.uid;
+            if (dirtyListenEventsRef.current.size > 0) {
+              void flushDirtyDailyLogs('login_merge');
+            }
+            return;
+          }
           const snap = localSnapshotRef.current;
 
           if (cloud.preferences) {
@@ -1409,24 +1421,32 @@ export default function App() {
           }
           setSavedStreamTracks(Array.from(trackMap.values()));
 
-          // Merge listening history (dailyPlayLogs + legacy playEvents + local + pending dirty queue)
+          // Merge listening history (recent dailyPlayLogs + legacy migration + local + pending dirty queue)
           const evMap = new Map<string, ListeningEvent>();
           for (const ev of cloud.listeningEvents) {
             const prev = evMap.get(ev.id);
             if (!prev || ev.listenedSec > prev.listenedSec) evMap.set(ev.id, ev);
           }
+          const recentCutoff = cloud.recentCutoffDateKey ?? '';
           const missingInCloud: ListeningEvent[] = [];
           const checkAndMergeLocal = (ev: ListeningEvent) => {
             const cloudPrev = evMap.get(ev.id);
             if (!cloudPrev || ev.listenedSec > cloudPrev.listenedSec) {
               evMap.set(ev.id, ev);
-              if (ev.listenedSec >= 8) {
+              // Only re-upload events inside the fetched startup window (older days weren't downloaded yet)
+              if (ev.listenedSec >= 8 && (!recentCutoff || ev.dateKey >= recentCutoff)) {
                 missingInCloud.push(ev);
               }
             }
           };
           for (const ev of snap.listeningEvents) checkAndMergeLocal(ev);
-          for (const ev of dirtyListenEventsRef.current.values()) checkAndMergeLocal(ev);
+          for (const ev of dirtyListenEventsRef.current.values()) {
+            const cloudPrev = evMap.get(ev.id);
+            if (!cloudPrev || ev.listenedSec > cloudPrev.listenedSec) {
+              evMap.set(ev.id, ev);
+              if (ev.listenedSec >= 8) missingInCloud.push(ev);
+            }
+          }
 
           // Queue offline/unsynced events into a single daily batch instead of 1 write per song
           if (missingInCloud.length > 0) {
@@ -1515,22 +1535,88 @@ export default function App() {
     };
   }, [currentUser]);
 
-  // Debounced cloud preferences sync (syncs volume, EQ, accent theme, language, lyrics & visual settings)
+  // Lazy-load full 90-day listening history only when opening/hovering Stats or Wrapped
+  const ensureFullListeningHistory = useCallback(() => {
+    const uid = currentUserRef.current?.uid;
+    if (!uid || fullHistoryRequestedUidRef.current === uid) return;
+    fullHistoryRequestedUidRef.current = uid;
+    void loadFullDailyPlayLogs(uid)
+      .then((cloudEvents) => {
+        if (!cloudEvents || cloudEvents.length === 0) return;
+        setListeningEvents((prev) => {
+          const map = new Map<string, ListeningEvent>();
+          for (const ev of cloudEvents) {
+            const existing = map.get(ev.id);
+            if (!existing || ev.listenedSec > existing.listenedSec) map.set(ev.id, ev);
+          }
+          for (const ev of prev) {
+            const existing = map.get(ev.id);
+            if (!existing || ev.listenedSec > existing.listenedSec) map.set(ev.id, ev);
+          }
+          for (const ev of dirtyListenEventsRef.current.values()) {
+            const existing = map.get(ev.id);
+            if (!existing || ev.listenedSec > existing.listenedSec) map.set(ev.id, ev);
+          }
+          return Array.from(map.values())
+            .sort((a, b) => b.playedAtMs - a.playedAtMs)
+            .slice(0, 1200);
+        });
+      })
+      .catch(() => {
+        fullHistoryRequestedUidRef.current = null;
+      });
+  }, []);
+
+  const handlePrefetchView = useCallback(
+    (viewType: NavView['type']) => {
+      if (viewType === 'stats') {
+        void loadStatsView();
+        ensureFullListeningHistory();
+      } else if (viewType === 'wrapped') {
+        void loadWrappedView();
+        ensureFullListeningHistory();
+      }
+    },
+    [ensureFullListeningHistory],
+  );
+
+  useEffect(() => {
+    if (activeView.type === 'stats' || activeView.type === 'wrapped') {
+      ensureFullListeningHistory();
+    }
+  }, [activeView.type, ensureFullListeningHistory]);
+
+  // Debounced + deduplicated cloud preferences sync (saves writes when sliding volume/EQ or repeating values)
   useEffect(() => {
     if (!currentUser || cloudHydratedUidRef.current !== currentUser.uid) return;
+    const sig = JSON.stringify({
+      uid: currentUser.uid,
+      volume,
+      eqPreset,
+      eqGains,
+      autoOpenLyricsOnPlay,
+      preferences,
+    });
     if (skipNextPrefsSyncRef.current) {
       skipNextPrefsSyncRef.current = false;
+      lastSyncedPrefsSigRef.current = sig;
       return;
     }
+    if (lastSyncedPrefsSigRef.current === sig) return;
     const timer = window.setTimeout(() => {
+      lastSyncedPrefsSigRef.current = sig;
       void syncUserPreferences(currentUser.uid, {
         volume,
         eqPreset,
         eqGains,
         autoOpenLyricsOnPlay,
         appPreferences: preferences,
-      }).catch(() => {});
-    }, 1000);
+      }).catch(() => {
+        if (lastSyncedPrefsSigRef.current === sig) {
+          lastSyncedPrefsSigRef.current = '';
+        }
+      });
+    }, 3000);
     return () => window.clearTimeout(timer);
   }, [currentUser, volume, eqPreset, eqGains, autoOpenLyricsOnPlay, preferences]);
 
@@ -3899,6 +3985,7 @@ export default function App() {
             !addToPlaylistTrack
           }
           language={preferences.language}
+          onPrefetchView={handlePrefetchView}
         />
 
         <main
@@ -4080,7 +4167,7 @@ export default function App() {
                 currentTimeSec={currentTimeSec}
                 activeSyncedRoomId={activeSyncedRoomId}
                 incomingInvites={incomingInvites}
-                incomingFriendRequestsCount={incomingFriendRequests.length}
+                incomingFriendRequests={incomingFriendRequests}
                 rulesMissingExternal={togetherRulesMissing}
                 initialTab={activeView.initialTab}
                 initialRoomId={activeView.roomId}

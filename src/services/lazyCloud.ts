@@ -38,6 +38,13 @@ export async function ensureAndLoadUserCloudData(
   return mod.ensureAndLoadUserCloudData(...args);
 }
 
+export async function loadFullDailyPlayLogs(
+  ...args: Parameters<typeof CloudSyncModule.loadFullDailyPlayLogs>
+): ReturnType<typeof CloudSyncModule.loadFullDailyPlayLogs> {
+  const mod = await loadCloudSync();
+  return mod.loadFullDailyPlayLogs(...args);
+}
+
 export async function syncFollowedArtistDelete(
   ...args: Parameters<typeof CloudSyncModule.syncFollowedArtistDelete>
 ): ReturnType<typeof CloudSyncModule.syncFollowedArtistDelete> {

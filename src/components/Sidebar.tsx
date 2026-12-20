@@ -39,6 +39,7 @@ interface SidebarProps {
   onCloseMobile: () => void;
   swipeEnabled?: boolean;
   language?: AppLanguage;
+  onPrefetchView?: (viewType: NavView['type']) => void;
 }
 
 const DRAWER_WIDTH_PX = 256;
@@ -71,6 +72,7 @@ export const Sidebar = memo(function Sidebar({
   onCloseMobile,
   swipeEnabled = true,
   language = 'es',
+  onPrefetchView,
 }: SidebarProps) {
   const t = getTranslations(language).sidebar;
   const asideRef = useRef<HTMLElement | null>(null);
@@ -489,6 +491,8 @@ export const Sidebar = memo(function Sidebar({
                   aria-label={item.label}
                   aria-current={isActive ? 'page' : undefined}
                   onClick={() => handleSelect(item.view)}
+                  onPointerEnter={onPrefetchView ? () => onPrefetchView(item.key) : undefined}
+                  onFocus={onPrefetchView ? () => onPrefetchView(item.key) : undefined}
                   className={`flex items-center rounded-xl transition-colors whitespace-nowrap ${
                     expandedDesktop || mobileOpen
                       ? 'w-full justify-between px-3 py-2.5 text-sm font-medium'
