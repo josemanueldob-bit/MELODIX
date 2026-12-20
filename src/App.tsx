@@ -5,6 +5,7 @@
 
 import {
   lazy,
+  memo,
   startTransition,
   Suspense,
   useCallback,
@@ -130,6 +131,7 @@ import {
 import {
   getNetworkQualityInfo,
   pickStreamUrlForQuality,
+  shouldAllowTempPreload,
 } from './utils/streamHealth';
 import {
   isCapacitorNative,
@@ -199,6 +201,7 @@ import {
   type AdaptivePalette,
 } from './utils/coverColor';
 import { prefetchLyricsForTrack } from './utils/lyrics';
+import { setPlaybackTimeSec, usePlaybackTimeSec } from './utils/playbackClock';
 import {
   DEFAULT_LANGUAGE,
   getTranslations,
@@ -212,9 +215,9 @@ import {
 const STORAGE_KEY = 'melodix_state_v1';
 const LEGACY_STORAGE_KEY = 'sonata_libre_state_v1';
 const RESOLVED_CACHE_STORAGE_KEY = 'melodix_resolved_cache_v3';
-const RESOLVED_CACHE_MAX_ENTRIES = 180;
-const RESOLVED_STREAM_TTL_MS = 2 * 60 * 60 * 1000;
-const RESOLVED_YT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const RESOLVED_CACHE_MAX_ENTRIES = 500;
+const RESOLVED_STREAM_TTL_MS = 12 * 60 * 60 * 1000;
+const RESOLVED_YT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
 interface StoredResolvedEntry {
   ytVideoId?: string;
@@ -274,6 +277,51 @@ const LISTENING_STORAGE_KEY = 'melodix_listening_v1';
 const HOME_FEED_CACHE_KEY = 'melodix:homeFeedCache:v2';
 const LAST_TRACK_STORAGE_KEY = 'melodix_last_track_v1';
 const FALLBACK_ART = '/pwa-512x512.png';
+
+const PlaybackTimeReadout = memo(function PlaybackTimeReadout({
+  durationSec,
+}: {
+  durationSec: number;
+}) {
+  const sec = usePlaybackTimeSec('whole');
+  return (
+    <span className="hidden sm:inline font-mono text-xs tabular-nums text-[#A79EC4]">
+      {formatDuration(sec)} / {formatDuration(durationSec)}
+    </span>
+  );
+});
+
+const LiveSpectrumVisualizer = memo(function LiveSpectrumVisualizer({
+  engine,
+  isPlaying,
+  muted,
+  volume,
+  bpm,
+  trackId,
+  genre,
+}: {
+  engine: SonataAudioEngine | null;
+  isPlaying: boolean;
+  muted: boolean;
+  volume: number;
+  bpm?: number;
+  trackId: string;
+  genre: string;
+}) {
+  const sec = usePlaybackTimeSec('whole');
+  return (
+    <SpectrumVisualizer
+      engine={engine}
+      isPlaying={isPlaying}
+      muted={muted}
+      volume={volume}
+      bpm={bpm}
+      currentTimeSec={sec}
+      trackId={trackId}
+      genre={genre}
+    />
+  );
+});
 
 function loadInitialLastPlayedTrack(): Track | null {
   if (typeof window === 'undefined') return null;
@@ -659,7 +707,6 @@ export default function App() {
   );
   const currentTrackIdRef = useRef<string | null>(initialCueTrack?.id ?? null);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('all');
   const [playbackRate, setPlaybackRate] = useState(1);
@@ -886,7 +933,12 @@ export default function App() {
   const activeSyncedRoomRef = useRef<TogetherRoomRecord | null>(null);
   const syncedRoomQueueRef = useRef<TogetherQueueItem[]>([]);
   const isApplyingRemoteSyncRef = useRef(false);
-  const currentTimeSecRef = useRef(currentTimeSec);
+  const currentTimeSecRef = useRef(0);
+  const setCurrentTimeSec = useCallback((sec: number) => {
+    const safeSec = Number.isFinite(sec) && sec > 0 ? sec : 0;
+    currentTimeSecRef.current = safeSec;
+    setPlaybackTimeSec(safeSec);
+  }, []);
   const isPlayingRef = useRef(isPlaying);
   const currentTrackRef = useRef<Track | null>(null);
 
@@ -981,10 +1033,6 @@ export default function App() {
       }
     }
   }, [activeView, historyIndex, isMobileViewport]);
-
-  useEffect(() => {
-    currentTimeSecRef.current = currentTimeSec;
-  }, [currentTimeSec]);
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
@@ -2167,14 +2215,14 @@ export default function App() {
         if (onLyrics) {
           if (Math.abs(sec - lastUiTimeUpdateRef.current) >= 0.25 || sec < lastUiTimeUpdateRef.current) {
             lastUiTimeUpdateRef.current = sec;
-            setCurrentTimeSec(sec);
+            setPlaybackTimeSec(sec);
           }
           return;
         }
         const wholeSec = Math.floor(sec);
         if (wholeSec !== Math.floor(lastUiTimeUpdateRef.current)) {
           lastUiTimeUpdateRef.current = wholeSec;
-          setCurrentTimeSec(wholeSec);
+          setPlaybackTimeSec(wholeSec);
         }
       },
       onTrackEnded: () => advanceRef.current('next', true),
@@ -2949,31 +2997,26 @@ export default function App() {
     [fetchResolvedTrackPatch, prefetchTrack],
   );
 
-  // Warm the first ~10s of visible home tracks on both web and mobile so the first tap plays right away
+  // Lightly warm only the top visible home track on Wi-Fi / good signal to save battery and mobile data
   useEffect(() => {
     if (!homeFeed) return;
-    const native = isCapacitorNative();
-    const visible = [
+    if (!shouldAllowTempPreload()) return;
+    const net = getNetworkQualityInfo();
+    if (net.isSlowOrMetered) return;
+    const firstStream = [
       ...(homeFeed.featured ? [homeFeed.featured] : []),
-      ...homeFeed.moreForYou.slice(0, 4),
-      ...homeFeed.charts.slice(0, 4),
-      ...homeFeed.mixes.slice(0, 3),
-    ].filter((t) => t.sourceType === 'stream');
-    if (visible.length === 0) return;
+      ...homeFeed.moreForYou.slice(0, 1),
+      ...homeFeed.charts.slice(0, 1),
+    ].find((t) => t.sourceType === 'stream');
+    if (!firstStream) return;
 
     const timer = window.setTimeout(() => {
-      let backupLookups = 0;
-      for (const t of visible.slice(0, native ? 5 : 10)) {
-        if (t.streamUrl) {
-          engineRef.current?.preloadTrack(t);
-        } else if (native || !t.ytVideoId) {
-          prefetchTrack(t);
-        } else if (backupLookups < 5) {
-          backupLookups += 1;
-          prefetchTrack(t);
-        }
+      if (firstStream.streamUrl) {
+        engineRef.current?.preloadTrack(firstStream);
+      } else {
+        prefetchTrack(firstStream);
       }
-    }, native ? 900 : 1200);
+    }, 1200);
 
     return () => window.clearTimeout(timer);
   }, [homeFeed, prefetchTrack]);
@@ -2993,7 +3036,7 @@ export default function App() {
     const idx = queue.findIndex((t) => t.id === activeId);
     if (idx < 0) return;
 
-    const neighborTracks = [queue[idx - 1], queue[idx + 1], queue[idx + 2], queue[idx + 3]].filter(
+    const neighborTracks = [queue[idx - 1], queue[idx + 1]].filter(
       (t): t is Track => Boolean(t),
     );
     // Warm cover art image cache + adaptive dominant color for instant transitions on mobile
@@ -3013,34 +3056,19 @@ export default function App() {
       }
     }
 
+    // Preload only the immediate next track in the active queue (saves battery and mobile data)
     const next1 = queue[idx + 1];
-    if (next1) {
+    if (next1 && shouldAllowTempPreload()) {
       prefetchTrack(next1);
       prefetchLyricsForTrack(next1);
     }
-    const native = isCapacitorNative();
-    const isMobileBrowser =
-      !native &&
-      typeof navigator !== 'undefined' &&
-      (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
-        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
-    const rest = [queue[idx + 2], queue[idx + 3]].filter(
-      (t): t is Track =>
-        Boolean(t) &&
-        t.sourceType === 'stream' &&
-        !t.streamUrl &&
-        (native || isMobileBrowser || !t.ytVideoId),
-    );
-    for (const item of rest) {
-      void fetchResolvedTrackPatch(item);
-    }
-  }, [streamSessionTracks, libraryTracks, prefetchTrack, fetchResolvedTrackPatch]);
+  }, [streamSessionTracks, libraryTracks, prefetchTrack]);
 
   useEffect(() => {
     preloadQueueRef.current = warmUpcomingQueue;
   }, [warmUpcomingQueue]);
 
-  // Fallback timer to prefetch the next 3 tracks in the active queue even if playing event fired before queue update
+  // Fallback timer to prefetch the next track in the active queue even if playing event fired before queue update
   useEffect(() => {
     if (!currentTrackId || !isPlaying) return;
     const timer = window.setTimeout(() => {
@@ -3787,13 +3815,13 @@ export default function App() {
     syncNativeMediaSession({
       track: currentTrack,
       isPlaying,
-      currentTimeSec,
+      currentTimeSec: currentTimeSecRef.current,
       isFavorite: isFav,
       repeatMode,
       shuffle,
       playbackRate,
     });
-  }, [currentTrack, isPlaying, currentTimeSec, favoriteIds, repeatMode, shuffle, playbackRate]);
+  }, [currentTrack, isPlaying, favoriteIds, repeatMode, shuffle, playbackRate]);
 
   useEffect(() => {
     if (!isElectronDesktop()) return;
@@ -3809,7 +3837,7 @@ export default function App() {
     const enabled = Boolean(discordRpcConfig.enabled);
     const trackId = currentTrack?.id ?? null;
     const durationSec = Math.max(0, Math.floor(currentTrack?.durationSec ?? 0));
-    const positionSec = Math.max(0, Math.floor(currentTimeSec || 0));
+    const positionSec = Math.max(0, Math.floor(currentTimeSecRef.current || 0));
     const nowMs = Date.now();
     const prev = lastDiscordSyncRef.current;
 
@@ -3825,11 +3853,6 @@ export default function App() {
       Math.abs(prev.playbackRate - rate) > 0.01
     ) {
       shouldPush = true;
-    } else if (enabled && isPlaying) {
-      const expectedPos = prev.positionSec + ((nowMs - prev.syncedAtMs) / 1000) * rate;
-      if (Math.abs(positionSec - expectedPos) > 2.5) {
-        shouldPush = true;
-      }
     }
 
     if (!shouldPush) return;
@@ -3851,7 +3874,7 @@ export default function App() {
       durationSec: Math.floor(durationSec / rate),
       enabled,
     });
-  }, [currentTrack, isPlaying, currentTimeSec, playbackRate, discordRpcConfig.enabled, discordRpcConfig.clientId]);
+  }, [currentTrack, isPlaying, playbackRate, discordRpcConfig.enabled, discordRpcConfig.clientId]);
 
   const handleSelectEq10Preset = (presetId: string, gains: Eq10Gains) => {
     handleUpdateAudioProConfig({ eq10PresetId: presetId, eq10Gains: gains, autoEqId: null });
@@ -4628,7 +4651,6 @@ export default function App() {
               >
               <LyricsView
                 track={currentTrack}
-                currentTimeSec={currentTimeSec}
                 isPlaying={isPlaying}
                 playbackRate={playbackRate}
                 isFavorite={currentTrack ? favoriteIds.includes(currentTrack.id) : false}
@@ -4685,7 +4707,6 @@ export default function App() {
                 favoriteIds={favoriteIds}
                 currentTrack={currentTrack}
                 isPlaying={isPlaying}
-                currentTimeSec={currentTimeSec}
                 activeSyncedRoomId={activeSyncedRoomId}
                 incomingInvites={incomingInvites}
                 incomingFriendRequests={incomingFriendRequests}
@@ -4942,22 +4963,19 @@ export default function App() {
                               </>
                             )}
                           </button>
-                          <span className="hidden sm:inline font-mono text-xs tabular-nums text-[#A79EC4]">
-                            {formatDuration(currentTimeSec)} / {formatDuration(currentTrack.durationSec)}
-                          </span>
+                          <PlaybackTimeReadout durationSec={currentTrack.durationSec} />
                         </div>
                       </div>
                     </div>
 
                     {preferences.showSpectrumVisualizer && (
                       <div className="hidden md:flex w-auto items-center justify-end shrink-0">
-                        <SpectrumVisualizer
+                        <LiveSpectrumVisualizer
                           engine={engineRef.current}
                           isPlaying={isPlaying}
                           muted={muted}
                           volume={volume}
                           bpm={currentTrack.composition?.bpm}
-                          currentTimeSec={currentTimeSec}
                           trackId={currentTrack.id}
                           genre={currentTrack.genre}
                         />
@@ -5295,7 +5313,6 @@ export default function App() {
       <TransportBar
         currentTrack={currentTrack}
         isPlaying={isPlaying}
-        currentTimeSec={currentTimeSec}
         volume={volume}
         muted={muted}
         shuffle={shuffle}
@@ -5403,7 +5420,6 @@ export default function App() {
             >
               <LyricsView
                 track={currentTrack}
-                currentTimeSec={currentTimeSec}
                 isPlaying={isPlaying}
                 playbackRate={playbackRate}
                 isFavorite={favoriteIds.includes(currentTrack.id)}

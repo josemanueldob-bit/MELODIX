@@ -422,7 +422,7 @@ export function SettingsView({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={t.searchPlaceholder}
             aria-label={t.searchLabel}
-            className="w-full rounded-xl border border-white/10 bg-black/25 backdrop-blur-md pl-9 pr-8 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#C084FC]/70 focus:outline-none"
+            className="w-full rounded-xl border border-white/10 bg-[#0D0818]/78 pl-9 pr-8 py-2 text-xs text-white placeholder:text-white/45 focus:border-[#C084FC]/70 focus:outline-none"
           />
           {searchQuery && (
             <button

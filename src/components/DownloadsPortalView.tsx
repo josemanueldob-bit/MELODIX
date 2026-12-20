@@ -40,7 +40,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v1.9.3',
+  version: 'v1.9.4',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -59,7 +59,19 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v1.9.3 · Versión actual',
+    version: 'v1.9.4 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Más fluida en móvil, menos batería y arranque de canciones más rápido',
+    bullets: [
+      'Scroll mucho más suave en móvil: se eliminaron los desenfoques de cristal repetidos en Ajustes y se aligeraron en Letras.',
+      'El reloj de la canción ya no hace trabajar a toda la app cada segundo: solo se actualizan la barra de progreso, el contador, el visualizador y la letra visible.',
+      'Caché ampliada de canciones y búsquedas (hasta 500 temas, enlaces guardados 12 h y búsquedas 30 min en servidor) para repetir temas al instante.',
+      'Precarga optimizada: solo precarga la siguiente canción de la cola (y en Wi-Fi al abrir), ahorrando datos móviles y batería.',
+      'Audio adaptativo automático: arranca en 160 kbps cuando vas con datos móviles o poca señal para empezar antes, y mantiene 320 kbps en Wi-Fi.',
+    ],
+  },
+  {
+    version: 'v1.9.3',
     date: 'Diciembre 2026',
     title: 'Descubrimiento inteligente, Top 100 por país y audio más estable',
     bullets: [

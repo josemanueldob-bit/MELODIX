@@ -33,13 +33,14 @@ import type { AppLanguage, QueueVarietyMode, RepeatMode, Track } from '../types/
 import { triggerHaptic } from '../utils/haptics';
 import { getTranslations } from '../utils/i18n';
 import { formatDuration } from '../utils/playerLogic';
+import { usePlaybackTimeSec } from '../utils/playbackClock';
 
 const FALLBACK_ART = '/pwa-512x512.png';
 
 interface TransportBarProps {
   currentTrack: Track | null;
   isPlaying: boolean;
-  currentTimeSec: number;
+  currentTimeSec?: number;
   volume: number;
   muted: boolean;
   shuffle: boolean;
@@ -78,7 +79,7 @@ interface TransportBarProps {
 export const TransportBar = memo(function TransportBar({
   currentTrack,
   isPlaying,
-  currentTimeSec,
+  currentTimeSec: currentTimeSecProp,
   volume,
   muted,
   shuffle,
@@ -112,6 +113,8 @@ export const TransportBar = memo(function TransportBar({
   onSheetDragMove,
   onSheetDragEnd,
 }: TransportBarProps) {
+  const liveClockSec = usePlaybackTimeSec('whole', currentTimeSecProp === undefined);
+  const currentTimeSec = currentTimeSecProp ?? liveClockSec;
   const bundle = getTranslations(language);
   const t = bundle.transport;
   const duration = currentTrack?.durationSec ?? 0;

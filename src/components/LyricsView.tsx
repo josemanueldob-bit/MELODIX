@@ -13,6 +13,7 @@ import {
   type FormEvent,
   type PointerEvent,
 } from 'react';
+import { usePlaybackTimeSec } from '../utils/playbackClock';
 import {
   AlignCenter,
   AlignLeft,
@@ -134,7 +135,7 @@ function saveLyricOffset(trackId: string, offsetSec: number): void {
 
 interface LyricsViewProps {
   track: Track | null;
-  currentTimeSec: number;
+  currentTimeSec?: number;
   isPlaying: boolean;
   playbackRate?: number;
   isFavorite: boolean;
@@ -171,7 +172,7 @@ interface LyricsViewProps {
 
 export function LyricsView({
   track,
-  currentTimeSec,
+  currentTimeSec: currentTimeSecProp,
   isPlaying,
   playbackRate = 1,
   isFavorite,
@@ -205,6 +206,8 @@ export function LyricsView({
   onSheetDragMove,
   onSheetDragEnd,
 }: LyricsViewProps) {
+  const liveClockSec = usePlaybackTimeSec('exact', sheetEngaged && currentTimeSecProp === undefined);
+  const currentTimeSec = currentTimeSecProp ?? liveClockSec;
   const [stageTab, setStageTab] = useState<'lyrics' | 'stats'>('lyrics');
   const [payload, setPayload] = useState<LyricsPayload | null>(() =>
     track ? getCachedLyrics(track.title, track.artist, track.album) : null,
@@ -1269,7 +1272,7 @@ export function LyricsView({
           </div>
         ) : (
           /* Compact "Letra chica" Card directly inside the mobile Now Playing stage */
-          <div className="flex-1 min-h-[210px] w-full max-w-[360px] mx-auto rounded-2xl border border-white/15 bg-black/28 backdrop-blur-md flex flex-col overflow-hidden shadow-[0_18px_46px_rgba(0,0,0,0.42)]">
+          <div className="flex-1 min-h-[210px] w-full max-w-[360px] mx-auto rounded-2xl border border-white/15 bg-[#0C0816]/62 flex flex-col overflow-hidden shadow-[0_18px_46px_rgba(0,0,0,0.42)]">
             <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-white/12 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <img
@@ -1686,10 +1689,10 @@ export function LyricsView({
                 type="button"
                 onClick={onToggleFavorite}
                 aria-label={isFavorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}
-                className={`h-11 w-11 rounded-full border-2 border-white backdrop-blur-md flex items-center justify-center shadow-xl shadow-black/60 transition-all hover:scale-105 ${
+                className={`h-11 w-11 rounded-full border-2 border-white flex items-center justify-center shadow-xl shadow-black/60 transition-all hover:scale-105 ${
                   isFavorite
                     ? 'bg-white text-[#120B21]'
-                    : 'bg-white/30 text-white hover:bg-white/45'
+                    : 'bg-black/45 text-white hover:bg-black/60'
                 }`}
               >
                 <Heart className={`h-4 w-4 stroke-[2.25] ${isFavorite ? 'fill-current' : ''}`} />
@@ -1698,7 +1701,7 @@ export function LyricsView({
                 type="button"
                 onClick={onOpenAddToPlaylist}
                 aria-label="Añadir a una lista"
-                className="h-11 w-11 rounded-full border-2 border-white bg-white/30 hover:bg-white/45 backdrop-blur-md text-white shadow-xl shadow-black/60 flex items-center justify-center transition-all hover:scale-105"
+                className="h-11 w-11 rounded-full border-2 border-white bg-black/45 hover:bg-black/60 text-white shadow-xl shadow-black/60 flex items-center justify-center transition-all hover:scale-105"
               >
                 <ListPlus className="h-4 w-4 stroke-[2.25]" />
               </button>
@@ -1717,7 +1720,7 @@ export function LyricsView({
           onClick={() => void toggleFullscreen()}
           aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
           title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
-          className="hidden lg:flex h-9 w-9 rounded-full bg-white/15 hover:bg-white/30 border border-white/40 text-white backdrop-blur-md items-center justify-center transition-colors shadow-lg shadow-black/35"
+          className="hidden lg:flex h-9 w-9 rounded-full bg-black/40 hover:bg-black/55 border border-white/40 text-white items-center justify-center transition-colors shadow-lg shadow-black/35"
         >
           {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
         </button>
@@ -1726,13 +1729,13 @@ export function LyricsView({
           onClick={() => setMenuOpen((prev) => !prev)}
           aria-label="Opciones de letras"
           aria-expanded={menuOpen}
-          className="hidden lg:flex h-9 w-9 rounded-full bg-white/15 hover:bg-white/30 border border-white/40 text-white backdrop-blur-md items-center justify-center transition-colors shadow-lg shadow-black/35"
+          className="hidden lg:flex h-9 w-9 rounded-full bg-black/40 hover:bg-black/55 border border-white/40 text-white items-center justify-center transition-colors shadow-lg shadow-black/35"
         >
           <MoreHorizontal className="h-4 w-4" />
         </button>
 
         {menuOpen && (
-          <div className="absolute right-0 top-0 lg:top-11 w-64 rounded-2xl border border-white/15 bg-[#120B21]/95 backdrop-blur-xl p-2 shadow-2xl shadow-black/70 flex flex-col gap-1 text-xs">
+          <div className="absolute right-0 top-0 lg:top-11 w-64 rounded-2xl border border-white/15 bg-[#120B21]/96 backdrop-blur-sm p-2 shadow-2xl shadow-black/70 flex flex-col gap-1 text-xs">
             <button
               type="button"
               onClick={() => {
@@ -2138,7 +2141,7 @@ export function LyricsView({
         {showManualSearch && (
           <form
             onSubmit={handleManualSearch}
-            className="mb-4 rounded-2xl border border-white/15 bg-black/35 backdrop-blur-md p-3.5 flex flex-col gap-2.5 max-w-md self-end w-full"
+            className="mb-4 rounded-2xl border border-white/15 bg-[#100A1E]/88 p-3.5 flex flex-col gap-2.5 max-w-md self-end w-full"
           >
             <div className="flex items-center justify-between">
               <p className="text-xs font-semibold text-white">Buscar letra en LRCLIB</p>

@@ -83,6 +83,8 @@ export function getAdaptiveStreamFailoverMs(params: {
 interface NetworkInformationLike {
   type?: string;
   effectiveType?: string;
+  downlink?: number;
+  rtt?: number;
   saveData?: boolean;
   addEventListener?: (type: string, listener: () => void) => void;
   removeEventListener?: (type: string, listener: () => void) => void;
@@ -132,7 +134,10 @@ export function getNetworkQualityInfo(pref: AudioQualityPref = loadAudioQualityP
   const connType = (conn?.type || '').toLowerCase();
 
   const isCellular = connType === 'cellular' || connType === 'wimax';
-  const isSlow = eff === 'slow-2g' || eff === '2g' || eff === '3g';
+  const downlink = typeof conn?.downlink === 'number' && Number.isFinite(conn.downlink) ? conn.downlink : 0;
+  const rtt = typeof conn?.rtt === 'number' && Number.isFinite(conn.rtt) ? conn.rtt : 0;
+  const isWeakSignal = (downlink > 0 && downlink < 2.5) || rtt >= 250;
+  const isSlow = eff === 'slow-2g' || eff === '2g' || eff === '3g' || isWeakSignal;
   const isSlowOrMetered = saveData || isSlow || isCellular;
 
   if (pref === 'high') {
@@ -154,7 +159,7 @@ export function getNetworkQualityInfo(pref: AudioQualityPref = loadAudioQualityP
     };
   }
 
-  // 'auto': high quality on Wi-Fi / Ethernet / unknown fast, lighter bitrate on cellular / slow / Data Saver
+  // 'auto': high quality (320 kbps) on Wi-Fi / good signal, faster start (160 kbps) on cellular / weak signal / Data Saver
   const effectiveQuality: 'high' | 'data' = isSlowOrMetered ? 'data' : 'high';
   return {
     effectiveQuality,
@@ -165,10 +170,10 @@ export function getNetworkQualityInfo(pref: AudioQualityPref = loadAudioQualityP
       effectiveQuality === 'high'
         ? 'Automática · Alta (Wi-Fi)'
         : saveData
-          ? 'Automática · Ahorro de datos'
-          : isSlow
-            ? 'Automática · Red lenta (ligera)'
-            : 'Automática · Datos móviles (ligera)',
+          ? 'Automática · Ahorro de datos (160 kbps)'
+          : isWeakSignal || isSlow
+            ? 'Automática · Poca señal (160 kbps)'
+            : 'Automática · Datos móviles (160 kbps)',
   };
 }
 

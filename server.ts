@@ -2909,7 +2909,7 @@ export async function startServer() {
         altYtVideoIds: cachedAltsUsable,
       });
       if (adapted.streamUrl) scheduleIntroWarm([adapted.streamUrl]);
-      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('Cache-Control', 'public, max-age=14400');
       res.json(adapted);
       return;
     }
@@ -3612,7 +3612,7 @@ export async function startServer() {
                 .then((tracks) => {
                   audiusQueryCache.set(audiusCacheKey, {
                     tracks,
-                    expiresAt: Date.now() + 5 * 60_000,
+                    expiresAt: Date.now() + 15 * 60_000,
                   });
                   if (audiusQueryCache.size > 200) {
                     const firstKey = audiusQueryCache.keys().next().value;
@@ -3826,7 +3826,7 @@ export async function startServer() {
         }
         searchCache.set(cacheKey, {
           payload,
-          expiresAt: Date.now() + 10 * 60 * 1000,
+          expiresAt: Date.now() + 30 * 60 * 1000,
         });
       }
       return payload;
@@ -5168,7 +5168,7 @@ export async function startServer() {
             url.searchParams.set('artist_name', track.artist);
             const lrRes = await fetch(url.toString(), {
               signal: AbortSignal.timeout(1600),
-              headers: { 'User-Agent': 'MeloDix/1.9.3 (LyricsSearch)' },
+              headers: { 'User-Agent': 'MeloDix/1.9.4 (LyricsSearch)' },
             });
             if (lrRes.ok) {
               const lrData = (await lrRes.json()) as { plainLyrics?: string; syncedLyrics?: string };
@@ -6331,7 +6331,7 @@ export async function startServer() {
             checkedAt: Date.now(),
             available: Boolean(apkAsset?.browser_download_url),
             downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-            version: release.tag_name || 'v1.9.3',
+            version: release.tag_name || 'v1.9.4',
             sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
             releasesPageUrl: release.html_url || releasesPageUrl,
             actionsPageUrl,
@@ -6356,7 +6356,7 @@ export async function startServer() {
       checkedAt: Date.now(),
       available: false,
       downloadUrl: fallbackUrl,
-      version: 'v1.9.3',
+      version: 'v1.9.4',
       sizeBytes: null,
       releasesPageUrl,
       actionsPageUrl,

@@ -33,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
+import { usePlaybackTimeSec } from '../utils/playbackClock';
 import type {
   FriendRequestRecord,
   FriendshipRecord,
@@ -99,7 +100,7 @@ interface TogetherViewProps {
   favoriteIds: string[];
   currentTrack: Track | null;
   isPlaying: boolean;
-  currentTimeSec: number;
+  currentTimeSec?: number;
   activeSyncedRoomId: string | null;
   incomingInvites: TogetherInviteRecord[];
   incomingFriendRequests: FriendRequestRecord[];
@@ -167,7 +168,7 @@ export function TogetherView({
   favoriteIds,
   currentTrack,
   isPlaying,
-  currentTimeSec,
+  currentTimeSec: currentTimeSecProp,
   activeSyncedRoomId,
   incomingInvites,
   incomingFriendRequests,
@@ -186,6 +187,8 @@ export function TogetherView({
   onApplySavedPlaylistLocal,
   onOpenArtist,
 }: TogetherViewProps) {
+  const liveClockSec = usePlaybackTimeSec('whole', currentTimeSecProp === undefined);
+  const currentTimeSec = currentTimeSecProp ?? liveClockSec;
   const [activeTab, setActiveTab] = useState<'listen' | 'playlists'>(initialTab ?? 'listen');
   const [friendsDrawerOpen, setFriendsDrawerOpen] = useState(false);
   const [myFriendCode, setMyFriendCode] = useState('');

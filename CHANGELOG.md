@@ -1,5 +1,16 @@
 # Historial de cambios de MeloDix
 
+## v1.9.4
+
+### Fluidez, batería y scroll en móvil
+- **Scroll mucho más suave**: eliminados los desenfoques de cristal repetidos en **Ajustes** y aligerados en **Letras** manteniendo el mismo aspecto oscuro translúcido.
+- **Menos trabajo cada segundo**: el reloj de la canción se separó del resto de la aplicación para que Inicio, Explorar, tus listas y el menú no se repinten cada segundo mientras suena música (solo se actualizan la barra de progreso, el contador, el visualizador y la letra cuando está visible).
+
+### Arranque de canciones y ahorro de datos
+- **Mejor caché de búsquedas y canciones**: ampliada la memoria de canciones resueltas (hasta **500 temas** y enlaces guardados durante **12 horas**, identificadores de YouTube **14 días**) y ampliada la caché de búsquedas en servidor (**30 minutos**) para que repetir canciones o artistas sea casi instantáneo.
+- **Precarga inteligente solo de la siguiente canción**: la app ahora precarga únicamente el siguiente tema de la cola (en lugar de 3 canciones + hasta 10 al abrir Inicio), reduciendo mucho el gasto de datos y batería.
+- **Inicio rápido en 160 kbps con datos o poca señal**: en modo **Automática**, cuando vas con datos móviles, modo ahorro o mala cobertura / velocidad baja, las canciones arrancan en **160 kbps** para empezar antes; en Wi-Fi normal mantienen **320 kbps**.
+
 ## v1.9.3
 
 ### Descubrimiento y recomendaciones
