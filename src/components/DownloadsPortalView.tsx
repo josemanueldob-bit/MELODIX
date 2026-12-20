@@ -40,7 +40,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v1.9.5',
+  version: 'v1.9.7',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -59,7 +59,27 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v1.9.5 · Versión actual',
+    version: 'v1.9.7 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Modo TV bloqueado en Smart TV, mando mejorado y más fluidez',
+    bullets: [
+      'En Smart TV, el Modo TV queda bloqueado para que no se pueda salir accidentalmente (sin botones «Salir TV» ni «Todos los ajustes», ni salida con Escape/Atrás desde Inicio).',
+      'Mucho más fluido en TVs con pocos recursos: reloj de reproducción separado de la interfaz, portadas con carga diferida, transiciones por GPU y opción para desactivar videoclips de fondo.',
+      'Mejor soporte de mando en Samsung Tizen, LG webOS y Android TV: Play/Pause, Siguiente/Anterior, ±10 s y Silenciar con aviso visual en pantalla, además de memoria de foco y trampa de foco en Ajustes.',
+      'Protección anti-apagado de pantalla mientras suena música, desplazamiento sutil en reposo para evitar quemados OLED, márgenes de seguridad overscan y búsquedas recientes guardadas.',
+    ],
+  },
+  {
+    version: 'v1.9.6',
+    date: 'Diciembre 2026',
+    title: 'Nuevo Modo TV y APK para Android TV / Google TV',
+    bullets: [
+      'Interfaz de 10 pies pensada para el salón con navegación D-Pad, teclado en pantalla y escenario Reproduciendo con letras karaoke.',
+      'Flujo automático para generar el APK específico de Android TV / Google TV con soporte Leanback y banner oficial.',
+    ],
+  },
+  {
+    version: 'v1.9.5',
     date: 'Diciembre 2026',
     title: 'Playlists más cómodas, nuevos ajustes móviles y reproductor mucho más fluido',
     bullets: [

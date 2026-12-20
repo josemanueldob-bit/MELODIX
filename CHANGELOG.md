@@ -1,5 +1,13 @@
 # Historial de cambios de MeloDix
 
+## v1.9.7
+
+### Modo TV bloqueado en Smart TV y optimización de rendimiento
+- **Bloqueo real en Smart TV**: cuando la app se abre en una televisión, el Modo TV queda bloqueado y no se puede salir (se ocultan los botones «Salir TV» y «Todos los ajustes», se desactiva la salida con Escape/Atrás desde Inicio y se impide navegar fuera del Modo TV). En ordenador y móvil se puede entrar y salir normalmente.
+- **Mucho más fluido en TVs con pocos recursos**: el reloj de reproducción se aisló del resto de la vista para evitar redibujos continuos, se añadió carga diferida de portadas, transiciones por GPU y un interruptor en **Ajustes de TV** para activar o desactivar los videoclips de fondo (guardado en el dispositivo).
+- **Mando a distancia y navegación D-Pad mejorados**: soporte ampliado para Samsung Tizen, LG webOS y Android TV (Atrás, Play/Pause, Play, Pause, Stop, Siguiente/Anterior, Avanzar/Retroceder 10 s y Silenciar con aviso visual en pantalla), navegación real dentro de las barras de progreso y volumen, memoria de foco al volver de una playlist o de Reproduciendo, trampa de foco en Ajustes y foco inicial + botón Atrás en el inicio con QR.
+- **Experiencia de salón mejorada**: bloqueo para que la pantalla no se apague mientras suena música, desplazamiento sutil del badge en reposo para evitar quemados en OLED, márgenes de seguridad contra overscan en Smart TV, búsquedas recientes guardadas, cancelación de búsquedas antiguas y corrección del contador de colecciones en Biblioteca.
+
 ## v1.9.6
 
 ### Modo TV y APK para Android TV / Google TV

@@ -19,6 +19,7 @@ import {
   loginWithGoogleIdToken,
   mapAuthErrorMessage,
 } from '../services/firebase';
+import { isTvBackKey } from './TvModeStageParts';
 import type { AppLanguage } from '../types/music';
 
 interface TvQrLoginScreenProps {
@@ -26,6 +27,7 @@ interface TvQrLoginScreenProps {
   onSkip: () => void;
   onExitTvMode: () => void;
   onAuthenticated: () => void;
+  canExitTvMode?: boolean;
 }
 
 type QrPhase =
@@ -63,6 +65,7 @@ export function TvQrLoginScreen({
   onSkip,
   onExitTvMode,
   onAuthenticated,
+  canExitTvMode = true,
 }: TvQrLoginScreenProps) {
   const isEn = language === 'en';
   const [phase, setPhase] = useState<QrPhase>('creating');
@@ -82,6 +85,39 @@ export function TvQrLoginScreen({
   const pollTimerRef = useRef<number | null>(null);
   const createAbortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
+  const skipButtonRef = useRef<HTMLButtonElement | null>(null);
+  const backToQrButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  // Ensure TV remotes always start with a visible focus ring and Back works intuitively
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (emailMode) {
+        backToQrButtonRef.current?.focus();
+      } else {
+        skipButtonRef.current?.focus();
+      }
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [emailMode]);
+
+  useEffect(() => {
+    const onBack = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput = Boolean(
+        target &&
+          (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable),
+      );
+      if (!isTvBackKey(e, isInput)) return;
+      e.preventDefault();
+      if (emailMode) {
+        setEmailMode(false);
+      } else {
+        onSkip();
+      }
+    };
+    window.addEventListener('keydown', onBack);
+    return () => window.removeEventListener('keydown', onBack);
+  }, [emailMode, onSkip]);
 
   const stopPolling = useCallback(() => {
     if (pollTimerRef.current !== null) {
@@ -289,6 +325,7 @@ export function TvQrLoginScreen({
 
         <div className="flex items-center gap-3">
           <button
+            ref={skipButtonRef}
             type="button"
             data-tv-focusable="true"
             onClick={onSkip}
@@ -296,15 +333,17 @@ export function TvQrLoginScreen({
           >
             {isEn ? 'Continue without account' : 'Continuar sin cuenta'}
           </button>
-          <button
-            type="button"
-            data-tv-focusable="true"
-            onClick={onExitTvMode}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/15 text-sm lg:text-base font-medium text-white/80 hover:text-white transition-colors whitespace-nowrap"
-          >
-            <Monitor className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{isEn ? 'Exit TV' : 'Salir TV'}</span>
-          </button>
+          {canExitTvMode && (
+            <button
+              type="button"
+              data-tv-focusable="true"
+              onClick={onExitTvMode}
+              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/15 text-sm lg:text-base font-medium text-white/80 hover:text-white transition-colors whitespace-nowrap"
+            >
+              <Monitor className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{isEn ? 'Exit TV' : 'Salir TV'}</span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -530,6 +569,7 @@ export function TvQrLoginScreen({
             className="w-full max-w-md rounded-3xl bg-white/[0.06] border border-white/15 backdrop-blur-xl p-8 flex flex-col gap-5 shadow-2xl shadow-black/60"
           >
             <button
+              ref={backToQrButtonRef}
               type="button"
               data-tv-focusable="true"
               onClick={() => setEmailMode(false)}

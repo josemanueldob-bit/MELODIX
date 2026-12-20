@@ -5170,7 +5170,7 @@ export async function startServer() {
             url.searchParams.set('artist_name', track.artist);
             const lrRes = await fetch(url.toString(), {
               signal: AbortSignal.timeout(1600),
-              headers: { 'User-Agent': 'MeloDix/1.9.5 (LyricsSearch)' },
+              headers: { 'User-Agent': 'MeloDix/1.9.7 (LyricsSearch)' },
             });
             if (lrRes.ok) {
               const lrData = (await lrRes.json()) as { plainLyrics?: string; syncedLyrics?: string };
@@ -6333,7 +6333,7 @@ export async function startServer() {
             checkedAt: Date.now(),
             available: Boolean(apkAsset?.browser_download_url),
             downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-            version: release.tag_name || 'v1.9.5',
+            version: release.tag_name || 'v1.9.7',
             sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
             releasesPageUrl: release.html_url || releasesPageUrl,
             actionsPageUrl,
@@ -6358,7 +6358,7 @@ export async function startServer() {
       checkedAt: Date.now(),
       available: false,
       downloadUrl: fallbackUrl,
-      version: 'v1.9.5',
+      version: 'v1.9.7',
       sizeBytes: null,
       releasesPageUrl,
       actionsPageUrl,

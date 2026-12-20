@@ -756,6 +756,7 @@ export default function App() {
     }
     return [{ type: initialPrefs.defaultStartupView }];
   });
+  const isTvLocked = useMemo(() => isSmartTvDevice(), []);
   const [historyIndex, setHistoryIndex] = useState(0);
   const activeView = viewHistory[historyIndex] ?? { type: 'home' };
 
@@ -1163,6 +1164,9 @@ export default function App() {
 
   const navigateTo = useCallback(
     (nextView: NavView) => {
+      if (isTvLocked && nextView.type !== 'tv') {
+        return;
+      }
       if (nextView.type === 'lyrics' && activeViewTypeRef.current !== 'lyrics') {
         savedScrollBeforeLyricsRef.current = mainScrollRef.current?.scrollTop ?? 0;
         const idx = historyIndexRef.current;
@@ -1208,7 +1212,7 @@ export default function App() {
         return updated;
       });
     },
-    [historyIndex],
+    [historyIndex, isTvLocked],
   );
 
   const leaveLyrics = useCallback(() => {
@@ -6554,7 +6558,9 @@ export default function App() {
             onCycleRepeat={handleCycleRepeat}
             onToggleFavorite={handleToggleFavoriteTrack}
             onUpdatePreferences={updatePreferences}
+            canExitTvMode={!isTvLocked}
             onOpenFullSettings={() => {
+              if (isTvLocked) return;
               if (typeof document !== 'undefined' && document.fullscreenElement) {
                 void document.exitFullscreen().catch(() => {});
               }
@@ -6566,6 +6572,7 @@ export default function App() {
               void logoutAccount();
             }}
             onExitTvMode={() => {
+              if (isTvLocked) return;
               if (typeof document !== 'undefined' && document.fullscreenElement) {
                 void document.exitFullscreen().catch(() => {});
               }
