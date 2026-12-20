@@ -71,6 +71,7 @@ const StatsView = lazy(() => loadStatsView().then((m) => ({ default: m.StatsView
 const TogetherView = lazy(() => import('./components/TogetherView').then((m) => ({ default: m.TogetherView })));
 const loadWrappedView = () => import('./components/WrappedView');
 const WrappedView = lazy(() => loadWrappedView().then((m) => ({ default: m.WrappedView })));
+import { MobileSheetController } from './utils/mobileSheetController';
 import {
   FIREBASE_DATABASE_ID,
   FIREBASE_PROJECT_ID,
@@ -925,6 +926,27 @@ export default function App() {
   const lastSyncedPrefsSigRef = useRef<string>('');
   const fullHistoryRequestedUidRef = useRef<string | null>(null);
 
+  // Single persistent mobile Now Playing sheet state & controller
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1024 : false,
+  );
+  const [mobileSheetEngaged, setMobileSheetEngaged] = useState(false);
+  const mobileShellRef = useRef<HTMLDivElement | null>(null);
+  const mobileSheetRef = useRef<HTMLDivElement | null>(null);
+  const mobileSheetBackdropRef = useRef<HTMLDivElement | null>(null);
+  const mobileSheetHandleRef = useRef<HTMLDivElement | null>(null);
+  const mobileFooterElRef = useRef<HTMLElement | null>(null);
+  const mobileSheetCtrlRef = useRef<MobileSheetController | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 1023px)');
+    const sync = () => setIsMobileViewport(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
   useEffect(() => {
     viewHistoryRef.current = viewHistory;
   }, [viewHistory]);
@@ -943,7 +965,7 @@ export default function App() {
       lastNonLyricsIndexRef.current = historyIndex;
     }
 
-    if (prevType === 'lyrics' && activeView.type !== 'lyrics') {
+    if (!isMobileViewport && prevType === 'lyrics' && activeView.type !== 'lyrics') {
       const targetScroll = savedScrollBeforeLyricsRef.current;
       savedScrollBeforeLyricsRef.current = null;
       if (typeof targetScroll === 'number' && targetScroll > 0) {
@@ -958,7 +980,7 @@ export default function App() {
         });
       }
     }
-  }, [activeView, historyIndex]);
+  }, [activeView, historyIndex, isMobileViewport]);
 
   useEffect(() => {
     currentTimeSecRef.current = currentTimeSec;
@@ -1050,6 +1072,62 @@ export default function App() {
     }
     navigateTo(lastNonLyricsViewRef.current);
   }, [navigateTo]);
+
+  const handleOpenMobileLyricsRef = useRef<() => void>(() => {});
+  const handleCloseMobileLyricsRef = useRef<() => void>(() => {});
+  handleOpenMobileLyricsRef.current = () => {
+    if (currentTrackRef.current && activeViewTypeRef.current !== 'lyrics') {
+      navigateTo({ type: 'lyrics' });
+    }
+  };
+  handleCloseMobileLyricsRef.current = () => {
+    if (activeViewTypeRef.current === 'lyrics') {
+      leaveLyrics();
+    }
+  };
+
+  useEffect(() => {
+    const ctrl = new MobileSheetController({
+      onRequestOpen: () => handleOpenMobileLyricsRef.current(),
+      onRequestClose: () => handleCloseMobileLyricsRef.current(),
+      onEngagedChange: (engaged) => setMobileSheetEngaged(engaged),
+    });
+    mobileSheetCtrlRef.current = ctrl;
+    ctrl.setReducedMotion(preferences.reducedMotion);
+    ctrl.setElements({
+      sheetEl: mobileSheetRef.current,
+      backdropEl: mobileSheetBackdropRef.current,
+      shellEl: mobileShellRef.current,
+      footerEl: mobileFooterElRef.current,
+      handleEl: mobileSheetHandleRef.current,
+    });
+    return () => {
+      ctrl.dispose();
+      mobileSheetCtrlRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    mobileSheetCtrlRef.current?.setReducedMotion(preferences.reducedMotion);
+  }, [preferences.reducedMotion]);
+
+  const handleFooterElChange = useCallback((el: HTMLElement | null) => {
+    mobileFooterElRef.current = el;
+    mobileSheetCtrlRef.current?.setElements({ footerEl: el });
+  }, []);
+
+  const handleMobileSheetDragBegin = useCallback((mode: 'up' | 'down', clientY: number) => {
+    mobileSheetCtrlRef.current?.beginDrag(mode, clientY);
+  }, []);
+
+  const handleMobileSheetDragMove = useCallback((clientY: number) => {
+    mobileSheetCtrlRef.current?.moveDrag(clientY);
+  }, []);
+
+  const handleMobileSheetDragEnd = useCallback((clientY: number | null, cancelled: boolean) => {
+    mobileSheetCtrlRef.current?.endDrag(clientY, cancelled);
+  }, []);
 
   const openArtist = useCallback(
     (artistName: string, artistId?: string) => {
@@ -1316,6 +1394,23 @@ export default function App() {
     [allKnownTracks, currentTrackId],
   );
   currentTrackRef.current = currentTrack;
+
+  useEffect(() => {
+    const ctrl = mobileSheetCtrlRef.current;
+    if (!ctrl) return;
+    ctrl.setElements({
+      sheetEl: mobileSheetRef.current,
+      backdropEl: mobileSheetBackdropRef.current,
+      shellEl: mobileShellRef.current,
+      footerEl: mobileFooterElRef.current,
+      handleEl: mobileSheetHandleRef.current,
+    });
+    if (!isMobileViewport || !currentTrack) {
+      ctrl.reset();
+      return;
+    }
+    ctrl.syncOpenState(activeView.type === 'lyrics', true);
+  }, [isMobileViewport, currentTrack?.id, activeView.type]);
 
   const lastSavedTrackIdRef = useRef<string | null>(initialLastPlayedTrack?.id ?? null);
   useEffect(() => {
@@ -4103,9 +4198,17 @@ export default function App() {
     navigateTo({ type: 'explore' });
   };
 
+  if (activeView.type !== 'lyrics') {
+    lastNonLyricsViewRef.current = activeView;
+  }
+  const renderedMainView: NavView =
+    isMobileViewport && activeView.type === 'lyrics'
+      ? lastNonLyricsViewRef.current
+      : activeView;
+
   const activePlaylist =
-    activeView.type === 'playlist'
-      ? playlists.find((p) => p.id === activeView.playlistId) ?? null
+    renderedMainView.type === 'playlist'
+      ? playlists.find((p) => p.id === renderedMainView.playlistId) ?? null
       : null;
 
   const isMobileNowPlayingFullscreen = activeView.type === 'lyrics' && Boolean(currentTrack);
@@ -4163,11 +4266,14 @@ export default function App() {
 
       <DesktopStartupSplash reducedMotion={preferences.reducedMotion} isReady={!feedLoading} />
 
+      {/* Background app shell that gently scales into depth as the single real mobile sheet slides up */}
+      <div
+        ref={mobileShellRef}
+        className="flex-1 min-h-0 flex flex-col origin-top will-change-transform"
+      >
       {/* Slim Top Header in MeloDix purple tones */}
       <header
-        className={`relative z-40 ${
-          isMobileNowPlayingFullscreen ? 'hidden lg:flex ' : 'flex '
-        }glass-chrome shrink-0 border-b border-[#241A3D] bg-[#0A0713] px-3 pt-[calc(0.5rem+var(--safe-top))] pb-2 lg:pt-0 lg:pb-0 lg:h-12 lg:px-4 items-center justify-between gap-3`}
+        className="relative z-40 flex glass-chrome shrink-0 border-b border-[#241A3D] bg-[#0A0713] px-3 pt-[calc(0.5rem+var(--safe-top))] pb-2 lg:pt-0 lg:pb-0 lg:h-12 lg:px-4 items-center justify-between gap-3"
       >
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <button
@@ -4378,13 +4484,13 @@ export default function App() {
         <main
           ref={mainScrollRef}
           className={`flex-1 min-w-0 overflow-y-auto ${
-            isMobileNowPlayingFullscreen
+            !isMobileViewport && activeView.type === 'lyrics'
               ? 'p-0 lg:px-7 lg:py-6'
               : 'px-3 py-3 sm:px-4 sm:py-5 lg:px-7 lg:py-6'
           }`}
         >
           <div className="mx-auto w-full max-w-[1920px] flex flex-col gap-3.5 sm:gap-6">
-            {activeView.type === 'home' ? (
+            {renderedMainView.type === 'home' ? (
               <HomeView
                 feed={homeFeed}
                 loading={feedLoading}
@@ -4428,7 +4534,7 @@ export default function App() {
                   navigateTo({ type: 'explore' });
                 }}
               />
-            ) : activeView.type === 'explore' ? (
+            ) : renderedMainView.type === 'explore' ? (
               <ExploreView
                 initialFeed={homeFeed}
                 externalSearchRequest={exploreSearchRequest}
@@ -4457,11 +4563,11 @@ export default function App() {
                 onOpenAlbum={openAlbum}
                 onRefreshFeed={loadFeed}
               />
-            ) : activeView.type === 'artist' ? (
+            ) : renderedMainView.type === 'artist' ? (
               <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <ArtistView
-                artistId={activeView.artistId}
-                artistName={activeView.artistName}
+                artistId={renderedMainView.artistId}
+                artistName={renderedMainView.artistName}
                 currentTrackId={currentTrackId}
                 isPlaying={isPlaying}
                 favoriteIds={favoriteIds}
@@ -4477,20 +4583,20 @@ export default function App() {
                 onOpenAlbum={openAlbum}
               />
               </Suspense>
-            ) : activeView.type === 'album' ? (
+            ) : renderedMainView.type === 'album' ? (
               <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <AlbumView
-                albumId={activeView.albumId}
-                albumTitle={activeView.albumTitle}
-                artistName={activeView.artistName}
-                artistId={activeView.artistId}
-                coverUrl={activeView.coverUrl}
-                year={activeView.year}
-                typeLabel={activeView.typeLabel}
+                albumId={renderedMainView.albumId}
+                albumTitle={renderedMainView.albumTitle}
+                artistName={renderedMainView.artistName}
+                artistId={renderedMainView.artistId}
+                coverUrl={renderedMainView.coverUrl}
+                year={renderedMainView.year}
+                typeLabel={renderedMainView.typeLabel}
                 currentTrackId={currentTrackId}
                 isPlaying={isPlaying}
                 favoriteIds={favoriteIds}
-                onBackToArtist={() => openArtist(activeView.artistName, activeView.artistId)}
+                onBackToArtist={() => openArtist(renderedMainView.artistName, renderedMainView.artistId)}
                 onOpenArtist={openArtist}
                 onPlayTrack={playSpecificTrack}
                 onPlayShuffled={(albumTracks) => {
@@ -4510,7 +4616,7 @@ export default function App() {
                 }}
               />
               </Suspense>
-            ) : activeView.type === 'lyrics' ? (
+            ) : renderedMainView.type === 'lyrics' ? (
               <Suspense
                 fallback={
                   <div
@@ -4570,7 +4676,7 @@ export default function App() {
                 getAudioEnergy={handleGetAudioEnergy}
               />
               </Suspense>
-            ) : activeView.type === 'together' ? (
+            ) : renderedMainView.type === 'together' ? (
               <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <TogetherView
                 user={currentUser}
@@ -4584,9 +4690,9 @@ export default function App() {
                 incomingInvites={incomingInvites}
                 incomingFriendRequests={incomingFriendRequests}
                 rulesMissingExternal={togetherRulesMissing}
-                initialTab={activeView.initialTab}
-                initialRoomId={activeView.roomId}
-                initialPlaylistId={activeView.playlistId}
+                initialTab={renderedMainView.initialTab}
+                initialRoomId={renderedMainView.roomId}
+                initialPlaylistId={renderedMainView.playlistId}
                 onOpenAuth={() => setAuthModalOpen(true)}
                 onActivateSyncedRoom={handleActivateSyncedRoom}
                 onLeaveSyncedRoom={handleLeaveSyncedRoom}
@@ -4599,7 +4705,7 @@ export default function App() {
                 onOpenArtist={openArtist}
               />
               </Suspense>
-            ) : activeView.type === 'stats' ? (
+            ) : renderedMainView.type === 'stats' ? (
               <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <StatsView
                 events={listeningEvents}
@@ -4614,7 +4720,7 @@ export default function App() {
                 onOpenWrapped={() => navigateTo({ type: 'wrapped' })}
               />
               </Suspense>
-            ) : activeView.type === 'wrapped' ? (
+            ) : renderedMainView.type === 'wrapped' ? (
               <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <WrappedView
                 events={listeningEvents}
@@ -4635,7 +4741,7 @@ export default function App() {
                 onNavigate={navigateTo}
               />
               </Suspense>
-            ) : activeView.type === 'equalizer' ? (
+            ) : renderedMainView.type === 'equalizer' ? (
               <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <EqualizerPanel
                 eq10Gains={audioProConfig.eq10Gains}
@@ -4651,7 +4757,7 @@ export default function App() {
                 onChangePlaybackRate={handleChangePlaybackRate}
               />
               </Suspense>
-            ) : activeView.type === 'settings' ? (
+            ) : renderedMainView.type === 'settings' ? (
               <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <SettingsView
                 currentTrack={currentTrack}
@@ -4695,7 +4801,7 @@ export default function App() {
                 onOpenFullLicense={() => setLicenseOpen(true)}
               />
               </Suspense>
-            ) : activeView.type === 'about' ? (
+            ) : renderedMainView.type === 'about' ? (
               <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <AboutView
                 isSignedIn={Boolean(currentUser)}
@@ -4704,11 +4810,11 @@ export default function App() {
                 onOpenAuth={() => setAuthModalOpen(true)}
               />
               </Suspense>
-            ) : activeView.type === 'portal' ? (
+            ) : renderedMainView.type === 'portal' ? (
               <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <DownloadsPortalView onNavigate={navigateTo} />
               </Suspense>
-            ) : activeView.type === 'downloads' ? (
+            ) : renderedMainView.type === 'downloads' ? (
               <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <OfflineDownloadsView
                 currentTrackId={currentTrackId}
@@ -4860,7 +4966,7 @@ export default function App() {
                   </section>
                 )}
 
-                {activeView.type === 'library' ? (
+                {renderedMainView.type === 'library' ? (
                   <section aria-label="Tus álbumes y listas" className="flex flex-col gap-4">
                     {(() => {
                       const normLibQ = librarySearchQuery.trim().toLowerCase();
@@ -5248,12 +5354,101 @@ export default function App() {
         onDislikeCurrent={() => {
           if (currentTrack) handleDislikeTrack(currentTrack);
         }}
-        hideOnMobile={isMobileNowPlayingFullscreen}
-        adaptiveColorEnabled={preferences.lyricsAdaptiveColor}
-        isGlassTheme={isGlassTheme}
-        glassPalette={glassPalette}
+        hideOnMobile={false}
         language={preferences.language}
+        onFooterElChange={handleFooterElChange}
+        onSheetDragBegin={handleMobileSheetDragBegin}
+        onSheetDragMove={handleMobileSheetDragMove}
+        onSheetDragEnd={handleMobileSheetDragEnd}
       />
+      </div>
+
+      {/* Single shared dimmed backdrop behind the persistent real mobile player sheet (works identically up AND down) */}
+      {isMobileViewport && currentTrack && (
+        <>
+          <div
+            ref={mobileSheetBackdropRef}
+            aria-hidden="true"
+            className="lg:hidden pointer-events-none fixed inset-0 z-[45] bg-[#040208]"
+            style={{ visibility: 'hidden', opacity: 0, backfaceVisibility: 'hidden', contain: 'strict' }}
+          />
+          <div
+            ref={mobileSheetRef}
+            className="lg:hidden fixed inset-0 z-[50] overflow-hidden will-change-transform shadow-[0_-18px_48px_rgba(0,0,0,0.68)]"
+            style={{
+              visibility: 'hidden',
+              pointerEvents: 'none',
+              transform: 'translate3d(0, 100%, 0)',
+              backfaceVisibility: 'hidden',
+              contain: 'strict',
+            }}
+          >
+            {/* Subtle top drag handle pill shown while sliding */}
+            <div
+              ref={mobileSheetHandleRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-30"
+              style={{ opacity: 0 }}
+            >
+              <span className="block h-1 w-10 rounded-full bg-white/35" />
+            </div>
+            <Suspense
+              fallback={
+                <div
+                  className={`h-[100dvh] w-full ${
+                    isGlassTheme ? 'bg-[#070812]' : 'bg-[#120726]'
+                  }`}
+                />
+              }
+            >
+              <LyricsView
+                track={currentTrack}
+                currentTimeSec={currentTimeSec}
+                isPlaying={isPlaying}
+                playbackRate={playbackRate}
+                isFavorite={favoriteIds.includes(currentTrack.id)}
+                isInPlaylist={playlists.some((p) => p.trackIds.includes(currentTrack.id))}
+                shuffle={shuffle}
+                repeatMode={repeatMode}
+                listeningEvents={listeningEvents}
+                isSignedIn={Boolean(currentUser)}
+                preferences={preferences}
+                onUpdatePreferences={updatePreferences}
+                onOpenAuth={() => setAuthModalOpen(true)}
+                onTogglePlay={handleTogglePlay}
+                onPrev={() => handleStepTrack('prev')}
+                onNext={() => handleStepTrack('next')}
+                onToggleShuffle={() => setShuffle((prev) => !prev)}
+                onCycleRepeat={handleCycleRepeat}
+                onToggleFavorite={() => handleToggleFavoriteTrack(currentTrack)}
+                onOpenAddToPlaylist={() => {
+                  rememberStreamTrack(currentTrack);
+                  setAddToPlaylistTrack(currentTrack);
+                }}
+                onSeek={handleSeek}
+                onOpenArtist={openArtist}
+                onSearchPlayTrack={(queryText) => {
+                  setExploreSearchRequest({ query: queryText, nonce: Date.now() });
+                  navigateTo({ type: 'explore' });
+                }}
+                onGoToExplore={() => navigateTo({ type: 'explore' })}
+                onMinimize={leaveLyrics}
+                onOpenEqualizer={() => navigateTo({ type: 'equalizer' })}
+                canvasBackground={audioProConfig.canvasBackground}
+                onToggleCanvasBackground={() =>
+                  handleUpdateAudioProConfig({ canvasBackground: !audioProConfig.canvasBackground })
+                }
+                getAudioEnergy={handleGetAudioEnergy}
+                externalMobileSheet={true}
+                sheetEngaged={mobileSheetEngaged || isMobileNowPlayingFullscreen}
+                onSheetDragBegin={handleMobileSheetDragBegin}
+                onSheetDragMove={handleMobileSheetDragMove}
+                onSheetDragEnd={handleMobileSheetDragEnd}
+              />
+            </Suspense>
+          </div>
+        </>
+      )}
 
       <NewPlaylistModal
         open={newPlaylistOpen}

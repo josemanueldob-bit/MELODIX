@@ -11,6 +11,7 @@ interface CanvasBackdropProps {
   accent: string;
   isPlaying: boolean;
   reducedMotion?: boolean;
+  paused?: boolean;
   getAudioEnergy?: () => number;
   className?: string;
 }
@@ -81,6 +82,7 @@ export const CanvasBackdrop = memo(function CanvasBackdrop({
   accent,
   isPlaying,
   reducedMotion = false,
+  paused = false,
   getAudioEnergy,
   className = '',
 }: CanvasBackdropProps) {
@@ -177,7 +179,7 @@ export const CanvasBackdrop = memo(function CanvasBackdrop({
     resize();
     drawFrame(performance.now(), reducedMotion);
 
-    if (reducedMotion) return;
+    if (reducedMotion || paused) return;
 
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
     ro?.observe(canvas);
@@ -196,7 +198,7 @@ export const CanvasBackdrop = memo(function CanvasBackdrop({
       if (rafId !== null) cancelAnimationFrame(rafId);
       ro?.disconnect();
     };
-  }, [reducedMotion]);
+  }, [reducedMotion, paused]);
 
   return (
     <canvas

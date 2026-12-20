@@ -61,8 +61,10 @@ import type {
 } from '../types/music';
 import {
   DEFAULT_GLASS_PALETTE,
+  DEFAULT_LYRICS_RGB,
   extractAdaptivePalette,
   extractDominantColor,
+  getCachedAdaptivePalette,
   getCachedDominantColor,
   type AdaptivePalette,
   type AdaptiveRgb,
@@ -92,7 +94,7 @@ import { KaraokeLyricLine } from './KaraokeLyricLine';
 import { StatsView } from './StatsView';
 
 const FALLBACK_ART = '/pwa-512x512.png';
-const DEFAULT_RGB: AdaptiveRgb = { r: 78, g: 28, b: 146 };
+const DEFAULT_RGB: AdaptiveRgb = DEFAULT_LYRICS_RGB;
 const lyricsTransformCache = new Map<string, string[]>();
 const LYRIC_OFFSETS_KEY = 'melodix_lyric_offsets_v1';
 
@@ -160,6 +162,11 @@ interface LyricsViewProps {
   canvasBackground?: boolean;
   onToggleCanvasBackground?: () => void;
   getAudioEnergy?: () => number;
+  sheetEngaged?: boolean;
+  externalMobileSheet?: boolean;
+  onSheetDragBegin?: (mode: 'up' | 'down', clientY: number) => void;
+  onSheetDragMove?: (clientY: number) => void;
+  onSheetDragEnd?: (clientY: number | null, cancelled: boolean) => void;
 }
 
 export function LyricsView({
@@ -192,6 +199,11 @@ export function LyricsView({
   canvasBackground = true,
   onToggleCanvasBackground,
   getAudioEnergy,
+  sheetEngaged = true,
+  externalMobileSheet = false,
+  onSheetDragBegin,
+  onSheetDragMove,
+  onSheetDragEnd,
 }: LyricsViewProps) {
   const [stageTab, setStageTab] = useState<'lyrics' | 'stats'>('lyrics');
   const [payload, setPayload] = useState<LyricsPayload | null>(() =>
@@ -208,7 +220,10 @@ export function LyricsView({
     if (!track || !preferences.lyricsAdaptiveColor) return DEFAULT_RGB;
     return getCachedDominantColor(track.coverUrl || FALLBACK_ART) ?? DEFAULT_RGB;
   });
-  const [adaptivePalette, setAdaptivePalette] = useState<AdaptivePalette>(DEFAULT_GLASS_PALETTE);
+  const [adaptivePalette, setAdaptivePalette] = useState<AdaptivePalette>(() => {
+    if (!track || !preferences.lyricsAdaptiveColor) return DEFAULT_GLASS_PALETTE;
+    return getCachedAdaptivePalette(track.coverUrl || FALLBACK_ART) ?? DEFAULT_GLASS_PALETTE;
+  });
   const [fullscreenArtError, setFullscreenArtError] = useState(false);
   const [proLyricsEnabled, setProLyricsEnabled] = useState<boolean>(() => loadProLyricsPref());
   const [translationMode, setTranslationMode] = useState<'off' | 'translate' | 'romanize'>('off');
@@ -254,9 +269,17 @@ export function LyricsView({
   const onMinimizeRef = useRef(onMinimize);
   const onNextRef = useRef(onNext);
   const onPrevRef = useRef(onPrev);
+  const externalMobileSheetRef = useRef(externalMobileSheet);
+  const onSheetDragBeginRef = useRef(onSheetDragBegin);
+  const onSheetDragMoveRef = useRef(onSheetDragMove);
+  const onSheetDragEndRef = useRef(onSheetDragEnd);
   onMinimizeRef.current = onMinimize;
   onNextRef.current = onNext;
   onPrevRef.current = onPrev;
+  externalMobileSheetRef.current = externalMobileSheet;
+  onSheetDragBeginRef.current = onSheetDragBegin;
+  onSheetDragMoveRef.current = onSheetDragMove;
+  onSheetDragEndRef.current = onSheetDragEnd;
 
   const handlePlayPointerDown = useCallback((e: PointerEvent<HTMLButtonElement>) => {
     if (e.pointerType !== 'touch') return;
@@ -353,23 +376,28 @@ export function LyricsView({
     [track?.id],
   );
 
-  // Mobile swipe-down to dismiss & swipe artwork left/right to skip track (zero re-renders per frame)
+  // Mobile swipe-down to dismiss & swipe artwork left/right to skip track (rAF-throttled, opaque GPU drag, zero color wash)
   useEffect(() => {
     const stageEl = stageRef.current;
     if (!stageEl) return;
 
     let closeTimer: number | null = null;
     let skipTimer: number | null = null;
+    let rafId: number | null = null;
     let active = false;
     let mode: 'none' | 'down' | 'cover' = 'none';
     let startedOnCover = false;
     let startX = 0;
     let startY = 0;
+    let dragOriginX = 0;
+    let dragOriginY = 0;
     let lastX = 0;
     let lastY = 0;
     let lastT = 0;
     let vx = 0;
     let vy = 0;
+    let pendingDx = 0;
+    let pendingDy = 0;
     let crossedHaptic = false;
 
     const clearTimers = () => {
@@ -381,15 +409,21 @@ export function LyricsView({
         window.clearTimeout(skipTimer);
         skipTimer = null;
       }
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
     };
 
     const resetStage = (animateMs = 0) => {
       stageEl.style.transition =
         animateMs > 0
-          ? `transform ${animateMs}ms cubic-bezier(0.22, 1, 0.36, 1), opacity ${animateMs}ms ease-out`
+          ? `transform ${animateMs}ms cubic-bezier(0.22, 1, 0.36, 1)`
           : 'none';
       stageEl.style.transform = 'translate3d(0, 0, 0)';
       stageEl.style.opacity = '1';
+      stageEl.style.borderTopLeftRadius = '';
+      stageEl.style.borderTopRightRadius = '';
     };
 
     const resetCover = (animateMs = 0) => {
@@ -403,6 +437,31 @@ export function LyricsView({
       coverEl.style.opacity = '1';
     };
 
+    const applyDragFrame = () => {
+      rafId = null;
+      if (!active) return;
+      if (mode === 'down') {
+        const clampedDy = Math.max(0, pendingDy);
+        stageEl.style.transition = 'none';
+        stageEl.style.transform = `translate3d(0, ${clampedDy.toFixed(1)}px, 0)`;
+        // Keep sheet 100% opaque so colors never wash out against the view behind it
+        stageEl.style.opacity = '1';
+      } else if (mode === 'cover') {
+        const coverEl = mobileCoverRef.current;
+        if (!coverEl) return;
+        const clampedDx = Math.max(-180, Math.min(180, pendingDx));
+        const ratio = Math.min(1, Math.abs(clampedDx) / 140);
+        coverEl.style.transition = 'none';
+        coverEl.style.transform = `translate3d(${clampedDx.toFixed(1)}px, 0, 0) rotate(${(clampedDx * 0.032).toFixed(2)}deg)`;
+        coverEl.style.opacity = (1 - ratio * 0.36).toFixed(3);
+      }
+    };
+
+    const scheduleFrame = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(applyDragFrame);
+    };
+
     const onTouchStart = (e: TouchEvent) => {
       if (window.innerWidth >= 1024 || e.touches.length !== 1) return;
       const target = e.target as HTMLElement | null;
@@ -412,14 +471,19 @@ export function LyricsView({
 
       const touch = e.touches[0];
       if (!touch) return;
+      clearTimers();
       active = true;
       mode = 'none';
       crossedHaptic = false;
       startedOnCover = Boolean(mobileCoverRef.current && target && mobileCoverRef.current.contains(target));
       startX = touch.clientX;
       startY = touch.clientY;
+      dragOriginX = touch.clientX;
+      dragOriginY = touch.clientY;
       lastX = touch.clientX;
       lastY = touch.clientY;
+      pendingDx = 0;
+      pendingDy = 0;
       lastT = performance.now();
       vx = 0;
       vy = 0;
@@ -430,22 +494,34 @@ export function LyricsView({
       const touch = e.touches[0];
       if (!touch) return;
       const now = performance.now();
-      const dt = Math.max(8, now - lastT);
-      vx = (touch.clientX - lastX) / dt;
-      vy = (touch.clientY - lastY) / dt;
-      lastX = touch.clientX;
-      lastY = touch.clientY;
-      lastT = now;
+      const dt = now - lastT;
+      if (dt > 0) {
+        const instantVx = (touch.clientX - lastX) / dt;
+        const instantVy = (touch.clientY - lastY) / dt;
+        vx = vx * 0.4 + instantVx * 0.6;
+        vy = vy * 0.4 + instantVy * 0.6;
+        lastX = touch.clientX;
+        lastY = touch.clientY;
+        lastT = now;
+      }
 
-      const dx = touch.clientX - startX;
-      const dy = touch.clientY - startY;
+      const rawDx = touch.clientX - startX;
+      const rawDy = touch.clientY - startY;
 
       if (mode === 'none') {
-        if (startedOnCover && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+        if (startedOnCover && Math.abs(rawDx) > 9 && Math.abs(rawDx) > Math.abs(rawDy) * 1.15) {
           mode = 'cover';
-        } else if (dy > 10 && dy > Math.abs(dx) * 1.15 && onMinimizeRef.current) {
+          dragOriginX = touch.clientX;
+        } else if (rawDy > 8 && rawDy > Math.abs(rawDx) * 1.15 && (onMinimizeRef.current || externalMobileSheetRef.current)) {
           mode = 'down';
-        } else if (Math.abs(dx) > 18 || dy < -14) {
+          dragOriginY = touch.clientY;
+          if (externalMobileSheetRef.current && onSheetDragBeginRef.current) {
+            onSheetDragBeginRef.current('down', touch.clientY);
+          } else {
+            stageEl.style.borderTopLeftRadius = '20px';
+            stageEl.style.borderTopRightRadius = '20px';
+          }
+        } else if (Math.abs(rawDx) > 18 || rawDy < -14) {
           active = false;
           return;
         } else {
@@ -454,54 +530,63 @@ export function LyricsView({
       }
 
       if (mode === 'down') {
-        e.preventDefault();
-        const clampedDy = Math.max(0, dy);
-        const progress = Math.min(1, clampedDy / Math.max(300, window.innerHeight * 0.72));
-        stageEl.style.transition = 'none';
-        stageEl.style.transform = `translate3d(0, ${clampedDy.toFixed(1)}px, 0)`;
-        stageEl.style.opacity = (1 - progress * 0.28).toFixed(3);
+        if (e.cancelable) e.preventDefault();
+        if (externalMobileSheetRef.current && onSheetDragMoveRef.current) {
+          onSheetDragMoveRef.current(touch.clientY);
+        } else {
+          pendingDy = Math.max(0, touch.clientY - dragOriginY);
+          scheduleFrame();
+        }
       } else if (mode === 'cover') {
-        const coverEl = mobileCoverRef.current;
-        if (!coverEl) return;
-        e.preventDefault();
-        const clampedDx = Math.max(-180, Math.min(180, dx));
-        const ratio = Math.min(1, Math.abs(clampedDx) / 140);
-        coverEl.style.transition = 'none';
-        coverEl.style.transform = `translate3d(${clampedDx.toFixed(1)}px, 0, 0) rotate(${(clampedDx * 0.032).toFixed(2)}deg)`;
-        coverEl.style.opacity = (1 - ratio * 0.36).toFixed(3);
-        const past = Math.abs(clampedDx) >= 68;
+        if (!mobileCoverRef.current) return;
+        if (e.cancelable) e.preventDefault();
+        pendingDx = touch.clientX - dragOriginX;
+        const past = Math.abs(Math.max(-180, Math.min(180, pendingDx))) >= 68;
         if (past && !crossedHaptic) {
           crossedHaptic = true;
           triggerHaptic(6);
         } else if (!past && crossedHaptic) {
           crossedHaptic = false;
         }
+        scheduleFrame();
       }
     };
 
     const finish = (cancelled: boolean) => {
       if (!active) return;
       const finalMode = mode;
-      const dx = lastX - startX;
-      const dy = lastY - startY;
+      const dx = lastX - dragOriginX;
+      const dy = lastY - dragOriginY;
       active = false;
       mode = 'none';
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
 
       if (finalMode === 'down') {
-        const threshold = Math.min(145, window.innerHeight * 0.22);
-        const shouldClose = !cancelled && Boolean(onMinimizeRef.current) && (vy > 0.52 || (vy >= -0.25 && dy >= threshold));
+        if (externalMobileSheetRef.current && onSheetDragEndRef.current) {
+          onSheetDragEndRef.current(cancelled ? null : lastY, cancelled);
+          return;
+        }
+        const viewportH = stageEl.offsetHeight || window.innerHeight;
+        const threshold = Math.min(140, viewportH * 0.22);
+        const shouldClose = !cancelled && Boolean(onMinimizeRef.current) && (vy > 0.48 || (vy >= -0.25 && dy >= threshold));
         if (shouldClose && onMinimizeRef.current) {
           triggerHaptic(8);
-          stageEl.style.transition = 'transform 190ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease-out';
-          stageEl.style.transform = `translate3d(0, ${window.innerHeight}px, 0)`;
-          stageEl.style.opacity = '0.35';
+          const remaining = Math.max(0, viewportH - Math.max(0, dy));
+          const speed = Math.max(1.35, Math.abs(vy));
+          const durationMs = Math.max(145, Math.min(220, Math.round(remaining / speed)));
+          stageEl.style.transition = `transform ${durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+          stageEl.style.transform = `translate3d(0, ${viewportH}px, 0)`;
+          stageEl.style.opacity = '1';
           closeTimer = window.setTimeout(() => {
             closeTimer = null;
             onMinimizeRef.current?.();
             resetStage(0);
-          }, 185);
+          }, durationMs);
         } else {
-          resetStage(200);
+          resetStage(190);
         }
       } else if (finalMode === 'cover') {
         const coverEl = mobileCoverRef.current;
@@ -520,7 +605,7 @@ export function LyricsView({
             resetCover(0);
           }, 135);
         } else {
-          resetCover(200);
+          resetCover(190);
         }
       }
     };
@@ -600,9 +685,14 @@ export function LyricsView({
         if (!cancelled) setAdaptiveRgb(rgb);
       });
     }
-    void extractAdaptivePalette(coverSrc).then((pal) => {
-      if (!cancelled) setAdaptivePalette(pal);
-    });
+    const cachedPal = getCachedAdaptivePalette(coverSrc);
+    if (cachedPal) {
+      setAdaptivePalette(cachedPal);
+    } else {
+      void extractAdaptivePalette(coverSrc).then((pal) => {
+        if (!cancelled) setAdaptivePalette(pal);
+      });
+    }
     return () => {
       cancelled = true;
     };
@@ -930,7 +1020,7 @@ export function LyricsView({
       aria-label={`Reproductor y letra de ${track.title}`}
       className={`relative overflow-hidden select-none ${
         isGlassTheme
-          ? isFullscreen
+          ? isFullscreen || externalMobileSheet
             ? 'bg-[#070812]'
             : 'bg-transparent'
           : 'bg-[#120726]'
@@ -938,12 +1028,52 @@ export function LyricsView({
         isFullscreen
           ? 'h-screen w-screen rounded-none'
           : 'h-[100dvh] w-full lg:-mx-7 lg:-my-6 lg:w-auto lg:h-[calc(100vh-116px)]'
-      } flex flex-col lg:flex-row transition-colors duration-700`}
+      } flex flex-col lg:flex-row lg:transition-colors lg:duration-700 will-change-transform`}
     >
+      {/* Solid blurred glass backing inside the persistent mobile sheet so Home never bleeds through Cristal theme */}
+      {externalMobileSheet && isGlassTheme && (
+        <div
+          aria-hidden="true"
+          className="lg:hidden pointer-events-none absolute inset-0 overflow-hidden bg-[#070812]"
+          style={{ contain: 'strict' }}
+        >
+          {!fullscreenArtError && (
+            <img
+              src={artSrc}
+              alt=""
+              loading="eager"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onError={() => setFullscreenArtError(true)}
+              className="absolute -inset-12 h-[calc(100%+6rem)] w-[calc(100%+6rem)] object-cover opacity-55 blur-[28px] saturate-150 scale-110 transform-gpu will-change-transform"
+            />
+          )}
+          <div
+            className="absolute -top-[18%] -left-[12%] h-[68vmax] w-[68vmax] rounded-full opacity-75 transform-gpu"
+            style={{
+              background: `radial-gradient(circle, rgba(${adaptivePalette.primary.r}, ${adaptivePalette.primary.g}, ${adaptivePalette.primary.b}, 0.58) 0%, transparent 68%)`,
+            }}
+          />
+          <div
+            className="absolute -bottom-[20%] -right-[10%] h-[72vmax] w-[72vmax] rounded-full opacity-70 transform-gpu"
+            style={{
+              background: `radial-gradient(circle, rgba(${adaptivePalette.secondary.r}, ${adaptivePalette.secondary.g}, ${adaptivePalette.secondary.b}, 0.52) 0%, transparent 68%)`,
+            }}
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(circle at 50% 0%, rgba(10, 12, 22, 0.24) 0%, rgba(7, 8, 16, 0.62) 100%)',
+            }}
+          />
+        </div>
+      )}
+
       {/* Mobile background: adaptive cover color at top fading into MeloDix purple at bottom controls */}
       <div
         aria-hidden="true"
-        className="lg:hidden absolute inset-0 pointer-events-none transition-colors duration-700"
+        className="lg:hidden absolute inset-0 pointer-events-none"
         style={{
           background: isGlassTheme
             ? `linear-gradient(178deg, rgba(${r}, ${g}, ${b}, 0.28) 0%, rgba(10, 12, 22, 0.36) 55%, rgba(8, 10, 18, 0.58) 100%)`
@@ -957,6 +1087,7 @@ export function LyricsView({
           accent={canvasAccent}
           isPlaying={isPlaying}
           reducedMotion={preferences.reducedMotion}
+          paused={externalMobileSheet && !sheetEngaged}
           getAudioEnergy={getAudioEnergy}
           className="lg:hidden absolute inset-0 h-full w-full opacity-75"
         />

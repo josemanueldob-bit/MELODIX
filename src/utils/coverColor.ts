@@ -11,6 +11,7 @@ export interface AdaptiveRgb {
   b: number;
 }
 
+export const DEFAULT_LYRICS_RGB: AdaptiveRgb = { r: 78, g: 28, b: 146 };
 const DEFAULT_MELODIX_RGB: AdaptiveRgb = { r: 62, g: 24, b: 108 };
 const colorCache = new Map<string, AdaptiveRgb>();
 
@@ -134,6 +135,11 @@ export const DEFAULT_GLASS_PALETTE: AdaptivePalette = {
 };
 
 const paletteCache = new Map<string, AdaptivePalette>();
+
+export function getCachedAdaptivePalette(imageUrl: string | undefined): AdaptivePalette | null {
+  if (!imageUrl) return null;
+  return paletteCache.get(imageUrl) ?? null;
+}
 
 function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
   const rn = r / 255;
