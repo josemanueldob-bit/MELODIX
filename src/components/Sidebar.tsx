@@ -97,6 +97,7 @@ export const Sidebar = memo(function Sidebar({
     lastTime: 0,
     vx: 0,
     progress: mobileOpen ? 1 : 0,
+    latestProgress: mobileOpen ? 1 : 0,
     snapping: false,
     pendingTargetOpen: null as boolean | null,
     raf: null as number | null,
@@ -152,17 +153,20 @@ export const Sidebar = memo(function Sidebar({
       const clamped = Math.max(0, Math.min(1, p));
       g.progress = clamped;
       const offsetX = (-DRAWER_WIDTH_PX * (1 - clamped)).toFixed(1);
-      const trans = animateMs > 0 ? `transform ${animateMs}ms cubic-bezier(0.22, 1, 0.36, 1)` : 'none';
-      const opTrans = animateMs > 0 ? `opacity ${animateMs}ms ease-out` : 'none';
+      const ease = 'cubic-bezier(0.22, 1, 0.36, 1)';
+      const trans = animateMs > 0 ? `transform ${animateMs}ms ${ease}` : 'none';
+      const opTrans = animateMs > 0 ? `opacity ${animateMs}ms ${ease}` : 'none';
 
       aside.style.transition = trans;
       aside.style.transform = `translate3d(${offsetX}px, 0, 0)`;
       if (backdrop) {
-        const isVisible = clamped > 0.005;
+        // Keep visible while fading out during a close animation; hide only once settled at 0
+        const isVisible = clamped > 0.005 || (animateMs > 0 && g.snapping);
         backdrop.style.visibility = isVisible ? 'visible' : 'hidden';
-        backdrop.style.pointerEvents = isVisible ? 'auto' : 'none';
+        backdrop.style.pointerEvents = clamped > 0.005 ? 'auto' : 'none';
         backdrop.style.transition = opTrans;
-        backdrop.style.opacity = (clamped * 0.7).toFixed(3);
+        // bg-black/70 already applies the 0.70 alpha, so animate element opacity 0 -> 1 cleanly
+        backdrop.style.opacity = clamped.toFixed(3);
       }
     };
 
@@ -256,12 +260,15 @@ export const Sidebar = memo(function Sidebar({
         g.lastTime = now;
       }
 
+      const nextProgress = Math.max(0, Math.min(1, g.startProgress + dx / DRAWER_WIDTH_PX));
+      g.latestProgress = nextProgress;
+
       if (!g.dragging) {
         if (g.opening) {
           if (dx > 16 && dx > dy * 1.5) {
             g.dragging = true;
-            // Freeze current computed position with transition: none before moving
-            applyProgress(g.startProgress, 0);
+            // Apply live finger position immediately so drawer and backdrop appear together on frame 0
+            applyProgress(nextProgress, 0);
           } else if (dy > 9 || dx < -8) {
             g.active = false;
             return;
@@ -271,7 +278,7 @@ export const Sidebar = memo(function Sidebar({
         } else {
           if (dx < -14 && Math.abs(dx) > dy * 1.4) {
             g.dragging = true;
-            applyProgress(g.startProgress, 0);
+            applyProgress(nextProgress, 0);
           } else if (dy > 11 || dx > 10) {
             g.active = false;
             return;
@@ -282,13 +289,12 @@ export const Sidebar = memo(function Sidebar({
       }
 
       if (e.cancelable) e.preventDefault();
-      const nextProgress = Math.max(0, Math.min(1, g.startProgress + dx / DRAWER_WIDTH_PX));
 
       if (g.raf === null) {
         g.raf = window.requestAnimationFrame(() => {
           g.raf = null;
           if (g.dragging) {
-            applyProgress(nextProgress, 0);
+            applyProgress(g.latestProgress, 0);
           }
         });
       }
@@ -434,7 +440,7 @@ export const Sidebar = memo(function Sidebar({
     <>
       <div
         ref={backdropRef}
-        className={`fixed inset-0 z-40 bg-black/70 lg:hidden transition-opacity duration-200 ${
+        className={`fixed inset-0 z-40 bg-black/70 lg:hidden transition-[opacity,visibility] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[opacity] ${
           mobileOpen ? 'opacity-100 visible pointer-events-auto' : 'opacity-0 invisible pointer-events-none'
         }`}
         onClick={onCloseMobile}

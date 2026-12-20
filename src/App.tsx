@@ -123,6 +123,14 @@ import {
   subscribeOfflineCache,
 } from './services/offlineCache';
 import {
+  cacheTempAudioTrack,
+  getTempCachedAudioUrl,
+} from './services/tempAudioCache';
+import {
+  getNetworkQualityInfo,
+  pickStreamUrlForQuality,
+} from './utils/streamHealth';
+import {
   isCapacitorNative,
   isDesktopPointerDevice,
   isElectronDesktop,
@@ -132,19 +140,32 @@ import type {
   AppPreferences,
   ArtistAlbum,
   ArtistSummary,
+  DiscoveryMoodId,
   EqPresetId,
   FollowedArtist,
+  FollowedReleaseItem,
   FriendRequestRecord,
   ListeningEvent,
   NavView,
   PersistedLibraryState,
   Playlist,
+  QueueVarietyMode,
   RepeatMode,
   TogetherInviteRecord,
   TogetherQueueItem,
   TogetherRoomRecord,
+  Top100CountryCode,
   Track,
 } from './types/music';
+import {
+  isTrackDisliked,
+  loadDiscoveryFeedback,
+  recordTrackSkipInState,
+  saveDiscoveryFeedback,
+  toggleDislikeTrackInState,
+  type DiscoveryFeedbackState,
+} from './utils/discoveryFeedback';
+import { applyQueueVarietyMode } from './utils/recommendations';
 import { toggleFollowedArtistInList } from './utils/followedArtists';
 import { normalizeMusicGenre, sanitizeFormatLabel } from './utils/genre';
 import { toLocalDateKey } from './utils/listeningStats';
@@ -647,6 +668,65 @@ export default function App() {
     ytVideoId?: string;
   } | null>(null);
 
+  // Discovery, skip learning, dislikes, variety mode, mood & Top 100 country (localStorage only — 0 Firestore quota)
+  const [discoveryFeedback, setDiscoveryFeedback] = useState<DiscoveryFeedbackState>(() =>
+    loadDiscoveryFeedback(),
+  );
+  const discoveryFeedbackRef = useRef(discoveryFeedback);
+  discoveryFeedbackRef.current = discoveryFeedback;
+
+  const [discoveryPool, setDiscoveryPool] = useState<Track[]>([]);
+  const [followedReleases, setFollowedReleases] = useState<FollowedReleaseItem[]>([]);
+  const [exploreInitialTab, setExploreInitialTab] = useState<'trending' | 'top100'>('trending');
+  const [discoveryToast, setDiscoveryToast] = useState<{
+    message: string;
+    undoTrack?: Track;
+  } | null>(null);
+  const discoveryToastTimerRef = useRef<number | null>(null);
+  const radioExtendInFlightRef = useRef(false);
+  const infiniteRadioSeedRef = useRef<Track | null>(null);
+
+  const showDiscoveryToast = useCallback((message: string, undoTrack?: Track) => {
+    if (discoveryToastTimerRef.current) {
+      window.clearTimeout(discoveryToastTimerRef.current);
+    }
+    setDiscoveryToast({ message, undoTrack });
+    discoveryToastTimerRef.current = window.setTimeout(() => {
+      setDiscoveryToast(null);
+      discoveryToastTimerRef.current = null;
+    }, 4500);
+  }, []);
+
+  useEffect(() => {
+    saveDiscoveryFeedback(discoveryFeedback);
+  }, [discoveryFeedback]);
+
+  const handleChangeVarietyMode = useCallback((mode: QueueVarietyMode) => {
+    setDiscoveryFeedback((prev) => ({ ...prev, queueVarietyMode: mode }));
+    const label =
+      mode === 'discover'
+        ? 'Cola: Descubrir nuevo'
+        : mode === 'favorites'
+          ? 'Cola: Mis favoritos'
+          : 'Cola: Equilibrado';
+    showDiscoveryToast(label);
+  }, [showDiscoveryToast]);
+
+  const handleCycleVarietyMode = useCallback(() => {
+    const order: QueueVarietyMode[] = ['balanced', 'discover', 'favorites'];
+    const cur = discoveryFeedbackRef.current.queueVarietyMode;
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    handleChangeVarietyMode(next);
+  }, [handleChangeVarietyMode]);
+
+  const handleChangeMood = useCallback((mood: DiscoveryMoodId) => {
+    setDiscoveryFeedback((prev) => ({ ...prev, selectedMood: mood }));
+  }, []);
+
+  const handleChangeTopCountry = useCallback((country: Top100CountryCode) => {
+    setDiscoveryFeedback((prev) => ({ ...prev, selectedTopCountry: country }));
+  }, []);
+
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [newPlaylistOpen, setNewPlaylistOpen] = useState(false);
   const [licenseOpen, setLicenseOpen] = useState(false);
@@ -662,6 +742,114 @@ export default function App() {
   const [listeningEvents, setListeningEvents] = useState<ListeningEvent[]>(() =>
     loadInitialListeningEvents(),
   );
+
+  const listeningEventsRef = useRef(listeningEvents);
+  listeningEventsRef.current = listeningEvents;
+  const listeningEventsCount = listeningEvents.length;
+
+  // Load fresh similar-artist discovery pool (cached 2h locally, 0 Firestore cost)
+  useEffect(() => {
+    let active = true;
+    const topArtistsMap = new Map<string, number>();
+    for (const ev of listeningEventsRef.current.slice(-80)) {
+      const name = ev.artist?.trim();
+      if (!name) continue;
+      topArtistsMap.set(name, (topArtistsMap.get(name) ?? 0) + Math.max(1, ev.listenedSec / 30));
+    }
+    for (const fa of followedArtists.slice(0, 4)) {
+      if (fa.name?.trim()) {
+        topArtistsMap.set(fa.name.trim(), (topArtistsMap.get(fa.name.trim()) ?? 0) + 10);
+      }
+    }
+    const seedNames = Array.from(topArtistsMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([name]) => name);
+    if (seedNames.length === 0) return;
+
+    const cacheKey = `melodix_discovery_pool_v1_${seedNames.map((n) => n.toLowerCase()).join('|')}`;
+    try {
+      const raw = window.localStorage.getItem(cacheKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { tracks?: Track[]; expiresAt?: number };
+        if (parsed && Array.isArray(parsed.tracks) && typeof parsed.expiresAt === 'number' && parsed.expiresAt > Date.now()) {
+          setDiscoveryPool(parsed.tracks);
+          return;
+        }
+      }
+    } catch {
+      // Ignore cache read error
+    }
+
+    const params = new URLSearchParams({
+      artists: seedNames.join(','),
+      limit: '24',
+    });
+    void fetch(`/api/music/radio?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { tracks?: Track[] } | null) => {
+        if (!active || !data || !Array.isArray(data.tracks) || data.tracks.length === 0) return;
+        setDiscoveryPool(data.tracks);
+        try {
+          window.localStorage.setItem(
+            cacheKey,
+            JSON.stringify({ tracks: data.tracks, expiresAt: Date.now() + 2 * 60 * 60 * 1000 }),
+          );
+        } catch {
+          // Ignore storage error
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [followedArtists, listeningEventsCount]);
+
+  // Load latest releases from followed artists (cached 1h locally, 0 Firestore cost)
+  useEffect(() => {
+    let active = true;
+    const names = followedArtists.slice(0, 8).map((a) => a.name.trim()).filter(Boolean);
+    if (names.length === 0) {
+      setFollowedReleases([]);
+      return;
+    }
+
+    const cacheKey = `melodix_followed_rel_v1_${names.map((n) => n.toLowerCase()).sort().join('|')}`;
+    try {
+      const raw = window.localStorage.getItem(cacheKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { releases?: FollowedReleaseItem[]; expiresAt?: number };
+        if (parsed && Array.isArray(parsed.releases) && typeof parsed.expiresAt === 'number' && parsed.expiresAt > Date.now()) {
+          setFollowedReleases(parsed.releases);
+          return;
+        }
+      }
+    } catch {
+      // Ignore cache read error
+    }
+
+    const params = new URLSearchParams({ artists: names.join(',') });
+    void fetch(`/api/music/followed-releases?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { releases?: FollowedReleaseItem[] } | null) => {
+        if (!active || !data || !Array.isArray(data.releases)) return;
+        setFollowedReleases(data.releases);
+        try {
+          window.localStorage.setItem(
+            cacheKey,
+            JSON.stringify({ releases: data.releases, expiresAt: Date.now() + 60 * 60 * 1000 }),
+          );
+        } catch {
+          // Ignore storage error
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [followedArtists]);
   const [incomingInvites, setIncomingInvites] = useState<TogetherInviteRecord[]>([]);
   const [incomingFriendRequests, setIncomingFriendRequests] = useState<FriendRequestRecord[]>([]);
   const [activeSyncedRoomId, setActiveSyncedRoomId] = useState<string | null>(null);
@@ -2438,6 +2626,7 @@ export default function App() {
         const params = new URLSearchParams({
           title: track.title,
           artist: track.artist,
+          quality: getNetworkQualityInfo().effectiveQuality,
         });
         if (track.collaborators && track.collaborators.length > 0) {
           params.set('collab', track.collaborators.join(','));
@@ -2494,16 +2683,18 @@ export default function App() {
       const effectiveTrack: Track = cachedPatch ? { ...track, ...cachedPatch } : track;
       if (effectiveTrack.streamUrl) {
         engineRef.current?.preloadTrack(effectiveTrack);
+        void cacheTempAudioTrack(effectiveTrack);
         return;
       }
       if (!isCapacitorNative() && effectiveTrack.ytVideoId) {
         if (streamLookupTriedRef.current.has(effectiveTrack.id)) return;
         streamLookupTriedRef.current.add(effectiveTrack.id);
-        // Silently resolve direct 320kbps MP4/AAC backup so embed-blocked YouTube tracks start instantly
+        // Silently resolve direct MP4/AAC backup (adaptive bitrate for Wi-Fi vs cellular)
         const params = new URLSearchParams({
           title: effectiveTrack.title,
           artist: effectiveTrack.artist,
           prefer: 'stream',
+          quality: getNetworkQualityInfo().effectiveQuality,
         });
         if (effectiveTrack.durationSec > 45) {
           params.set('duration', String(Math.round(effectiveTrack.durationSec)));
@@ -2577,6 +2768,28 @@ export default function App() {
       const effectiveTrack: Track = cachedPatch ? { ...track, ...cachedPatch } : track;
 
       if (effectiveTrack.sourceType !== 'stream' || effectiveTrack.streamUrl) {
+        if (effectiveTrack.sourceType === 'stream' && effectiveTrack.streamUrl) {
+          const { effectiveQuality } = getNetworkQualityInfo();
+          const adaptedUrl = pickStreamUrlForQuality(effectiveTrack.streamUrl, effectiveQuality);
+          const adaptedTrack: Track =
+            adaptedUrl !== effectiveTrack.streamUrl
+              ? { ...effectiveTrack, streamUrl: adaptedUrl }
+              : effectiveTrack;
+          // Play from temp anti-cut cache instantly when already available (zero buffer / survives tunnels)
+          void getTempCachedAudioUrl(adaptedTrack.id).then((tempUrl) => {
+            if (currentTrackIdRef.current !== track.id) return;
+            if (tempUrl) {
+              engineRef.current?.loadTrack(
+                { ...adaptedTrack, streamUrl: tempUrl, formatLabel: `${adaptedTrack.formatLabel} · Caché` },
+                autoPlay,
+              );
+              return;
+            }
+            engineRef.current?.loadTrack(adaptedTrack, autoPlay);
+            void cacheTempAudioTrack(adaptedTrack);
+          });
+          return;
+        }
         engine.loadTrack(effectiveTrack, autoPlay);
         return;
       }
@@ -3109,11 +3322,85 @@ export default function App() {
     [],
   );
 
+  const extendRadioQueue = useCallback(
+    async (seedTrack: Track, replaceAfterCurrent = false) => {
+      if (radioExtendInFlightRef.current || !seedTrack?.artist) return;
+      radioExtendInFlightRef.current = true;
+      infiniteRadioSeedRef.current = seedTrack;
+      try {
+        const existingQueue = playbackQueueRef.current;
+        const excludeIds = [
+          seedTrack.id,
+          ...existingQueue.slice(-30).map((t) => t.id),
+          ...discoveryFeedbackRef.current.dislikedTrackIds.slice(-30),
+        ];
+        const params = new URLSearchParams({
+          artist: seedTrack.artist,
+          title: seedTrack.title || '',
+          limit: '20',
+          exclude: excludeIds.join(','),
+        });
+        const mood = discoveryFeedbackRef.current.selectedMood;
+        if (mood && mood !== 'auto') params.set('mood', mood);
+
+        const res = await fetch(`/api/music/radio?${params.toString()}`);
+        if (!res.ok) return;
+        const data = (await res.json()) as { tracks?: Track[] };
+        const incoming = Array.isArray(data.tracks) ? data.tracks : [];
+        if (incoming.length === 0) return;
+
+        const favSet = new Set(favoriteIds);
+        const favTracks = allKnownTracks.filter((t) => favSet.has(t.id));
+        const playedIds = new Set(existingQueue.map((t) => t.id));
+        playedIds.add(seedTrack.id);
+        const blended = applyQueueVarietyMode({
+          candidates: incoming,
+          favoriteTracks: favTracks,
+          mode: discoveryFeedbackRef.current.queueVarietyMode,
+          feedback: discoveryFeedbackRef.current,
+          playedIds,
+        });
+        if (blended.length === 0) return;
+
+        const nextQueue = replaceAfterCurrent
+          ? [seedTrack, ...blended]
+          : [...playbackQueueRef.current, ...blended];
+        playbackQueueRef.current = nextQueue;
+        startTransition(() => setStreamSessionTracks(nextQueue));
+      } catch {
+        // Ignore silent radio extend error
+      } finally {
+        radioExtendInFlightRef.current = false;
+      }
+    },
+    [allKnownTracks, favoriteIds],
+  );
+
+  const handleStartRadio = useCallback(
+    (seedTrack: Track) => {
+      if (!seedTrack) return;
+      infiniteRadioSeedRef.current = seedTrack;
+      showDiscoveryToast(`Radio iniciada · similar a ${seedTrack.artist}`);
+      playSpecificTrack(seedTrack, [seedTrack], false);
+      void extendRadioQueue(seedTrack, true);
+    },
+    [extendRadioQueue, playSpecificTrack, showDiscoveryToast],
+  );
+
   const handleStepTrack = useCallback(
     (direction: 'next' | 'prev', autoAdvance = false) => {
       if (activeSyncedRoomRef.current && canControlSyncedRoom(activeSyncedRoomRef.current)) {
         handleSyncedStepTrack(direction, autoAdvance);
         return;
+      }
+
+      // Skip learning: if the user manually skips between 1.2s and 15s, lower that song & artist's score locally
+      if (direction === 'next' && !autoAdvance) {
+        const prevTrack = currentTrackRef.current;
+        const listenedSec = currentTimeSecRef.current;
+        if (prevTrack && listenedSec >= 1.2 && listenedSec < 15) {
+          setDiscoveryFeedback((prev) => recordTrackSkipInState(prev, prevTrack));
+        }
       }
 
       const activeTrackId = currentTrackIdRef.current || currentTrackId;
@@ -3136,6 +3423,14 @@ export default function App() {
               : streamSessionTracks.length > 0
                 ? streamSessionTracks
                 : libraryTracks;
+
+      // Filter out disliked tracks during automatic progression
+      if (discoveryFeedbackRef.current.dislikedTrackIds.length > 0) {
+        const filtered = activeQueue.filter(
+          (t) => t.id === activeTrackId || !isTrackDisliked(t, discoveryFeedbackRef.current),
+        );
+        if (filtered.length > 0) activeQueue = filtered;
+      }
 
       // In shuffle mode, if the active queue only holds 1 track, expand to a random pool so it skips to another song
       if (shuffle && activeQueue.length <= 1) {
@@ -3165,6 +3460,10 @@ export default function App() {
       });
 
       if (nextIndex === null) {
+        const seed = currentTrackRef.current ?? infiniteRadioSeedRef.current;
+        if (autoAdvance && seed) {
+          void extendRadioQueue(seed, false);
+        }
         setIsPlaying(false);
         return;
       }
@@ -3177,6 +3476,12 @@ export default function App() {
       setCurrentTimeSec(0);
       resolveAndLoadTrack(nextTrack, true);
       setIsPlaying(true);
+
+      // Infinite Radio auto-extend: when 2 or fewer songs remain ahead, silently queue similar tracks!
+      const remaining = activeQueue.length - 1 - nextIndex;
+      if (direction === 'next' && remaining <= 2 && nextTrack.sourceType === 'stream') {
+        void extendRadioQueue(nextTrack, false);
+      }
     },
     [
       activeView.type,
@@ -3190,7 +3495,25 @@ export default function App() {
       resolveAndLoadTrack,
       canControlSyncedRoom,
       handleSyncedStepTrack,
+      extendRadioQueue,
     ],
+  );
+
+  const handleDislikeTrack = useCallback(
+    (track: Track) => {
+      if (!track) return;
+      const { next, disliked } = toggleDislikeTrackInState(discoveryFeedbackRef.current, track);
+      setDiscoveryFeedback(next);
+      if (disliked) {
+        showDiscoveryToast(`No te volveremos a recomendar «${track.title}»`, track);
+        if (currentTrackIdRef.current === track.id) {
+          handleStepTrack('next', false);
+        }
+      } else {
+        showDiscoveryToast(`«${track.title}» vuelve a estar permitida`);
+      }
+    },
+    [handleStepTrack, showDiscoveryToast],
   );
 
   useEffect(() => {
@@ -4068,6 +4391,8 @@ export default function App() {
                 errorMsg={feedError}
                 playlists={playlists}
                 allTracks={allKnownTracks}
+                discoveryPool={discoveryPool}
+                followedReleases={followedReleases}
                 currentTrackId={currentTrackId}
                 isPlaying={isPlaying}
                 favoriteIds={favoriteIds}
@@ -4076,14 +4401,30 @@ export default function App() {
                 language={preferences.language}
                 listeningEvents={listeningEvents}
                 followedArtists={followedArtists}
+                feedback={discoveryFeedback}
+                queueVarietyMode={discoveryFeedback.queueVarietyMode}
+                selectedMood={discoveryFeedback.selectedMood}
+                onChangeVarietyMode={handleChangeVarietyMode}
+                onChangeMood={handleChangeMood}
                 onRetry={loadFeed}
                 onPlayTrack={playSpecificTrack}
+                onStartRadio={handleStartRadio}
+                onDislikeTrack={handleDislikeTrack}
                 onPrefetchTrack={prefetchTrack}
                 onToggleFavorite={handleToggleFavoriteTrack}
                 onOpenArtist={openArtist}
-                onSelectView={navigateTo}
+                onOpenAlbum={openAlbum}
+                onSelectView={(v) => {
+                  if (v.type === 'explore') setExploreInitialTab('trending');
+                  navigateTo(v);
+                }}
+                onOpenTop100={() => {
+                  setExploreInitialTab('top100');
+                  navigateTo({ type: 'explore' });
+                }}
                 onOpenWrapped={() => navigateTo({ type: 'wrapped' })}
                 onOpenSpanishCatalog={() => {
+                  setExploreInitialTab('trending');
                   navigateTo({ type: 'explore' });
                 }}
               />
@@ -4092,15 +4433,21 @@ export default function App() {
                 initialFeed={homeFeed}
                 externalSearchRequest={exploreSearchRequest}
                 defaultSource={preferences.preferredSource}
+                initialBrowseTab={exploreInitialTab}
+                selectedTopCountry={discoveryFeedback.selectedTopCountry}
+                onChangeTopCountry={handleChangeTopCountry}
                 currentTrackId={currentTrackId}
                 isPlaying={isPlaying}
                 favoriteIds={favoriteIds}
+                dislikedTrackIds={discoveryFeedback.dislikedTrackIds}
                 followedArtists={followedArtists}
                 onPlayTrack={(track, queue, openLyrics) =>
                   playSpecificTrack(track, queue, openLyrics)
                 }
+                onStartRadio={handleStartRadio}
                 onPrefetchTrack={prefetchTrack}
                 onToggleFavorite={handleToggleFavoriteTrack}
+                onDislikeTrack={handleDislikeTrack}
                 onToggleFollowArtist={handleToggleFollowArtist}
                 onOpenAddToPlaylist={(track) => {
                   rememberStreamTrack(track);
@@ -4893,6 +5240,14 @@ export default function App() {
         }}
         onPrefetchNowPlaying={prefetchLyricsView}
         onOpenArtist={openArtist}
+        queueVarietyMode={discoveryFeedback.queueVarietyMode}
+        onCycleVarietyMode={handleCycleVarietyMode}
+        onStartRadio={() => {
+          if (currentTrack) handleStartRadio(currentTrack);
+        }}
+        onDislikeCurrent={() => {
+          if (currentTrack) handleDislikeTrack(currentTrack);
+        }}
         hideOnMobile={isMobileNowPlayingFullscreen}
         adaptiveColorEnabled={preferences.lyricsAdaptiveColor}
         isGlassTheme={isGlassTheme}
@@ -4954,6 +5309,31 @@ export default function App() {
       </Suspense>
       <QuickWebInstallModal />
       <OfflineIndicator />
+
+      {discoveryToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 sm:bottom-28 left-1/2 -translate-x-1/2 z-[120] flex items-center gap-3 rounded-xl border border-[#4D3682] bg-[#160F2A]/95 backdrop-blur-md px-4 py-2.5 shadow-2xl shadow-black/60 text-xs font-medium text-[#F5F3FF] max-w-[92vw]"
+        >
+          <span className="truncate">{discoveryToast.message}</span>
+          {discoveryToast.undoTrack && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = discoveryToast.undoTrack;
+                setDiscoveryToast(null);
+                if (target) {
+                  setDiscoveryFeedback((prev) => toggleDislikeTrackInState(prev, target).next);
+                }
+              }}
+              className="text-[#C084FC] hover:text-white font-semibold shrink-0 underline underline-offset-2"
+            >
+              Deshacer
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

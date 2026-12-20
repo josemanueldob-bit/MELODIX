@@ -178,6 +178,7 @@ export function parseLrc(
   if (!rawLrc || rawLrc.length === 0) return [];
 
   const parsed: LyricLine[] = [];
+  let lrcOffsetSec = 0;
   const totalLen = rawLrc.length;
   let lineStart = 0;
 
@@ -192,6 +193,15 @@ export function parseLrc(
     if (effectiveEnd > lineStart) {
       const line = rawLrc.slice(lineStart, effectiveEnd);
       if (line.charCodeAt(0) === 91 || line.indexOf('[') !== -1) {
+        const offsetMatch = line.match(/^\[offset:\s*([+-]?\d+)\s*\]$/i);
+        if (offsetMatch) {
+          const parsedMs = Number(offsetMatch[1]);
+          if (Number.isFinite(parsedMs)) {
+            lrcOffsetSec = Math.max(-30, Math.min(30, parsedMs / 1000));
+          }
+          lineStart = lineEnd + 1;
+          continue;
+        }
         TIMESTAMP_REGEX.lastIndex = 0;
         let lastTagEnd = 0;
         const times: number[] = [];
@@ -229,6 +239,19 @@ export function parseLrc(
   }
 
   if (parsed.length === 0) return [];
+  // Per LRC spec, positive [offset:+1000] shifts lyrics earlier by 1.0s
+  if (lrcOffsetSec !== 0) {
+    for (let i = 0; i < parsed.length; i += 1) {
+      const shifted = Math.max(0, parsed[i].timeSec - lrcOffsetSec);
+      parsed[i].timeSec = shifted;
+      if (parsed[i].words) {
+        for (const w of parsed[i].words!) {
+          w.timeSec = Math.max(0, w.timeSec - lrcOffsetSec);
+          w.endSec = Math.max(w.timeSec + 0.08, w.endSec - lrcOffsetSec);
+        }
+      }
+    }
+  }
   parsed.sort((a, b) => a.timeSec - b.timeSec);
 
   // Compute natural line end times & syllable-weighted word timings for smooth letter-by-letter sweep
@@ -421,20 +444,33 @@ export async function fetchLyricsCached(
   title: string,
   artist: string,
   album?: string,
+  durationSec?: number,
 ): Promise<LyricsPayload> {
   const cleanTitle = title.trim();
   const cleanArtist = artist.trim();
   const cleanAlbum = (album ?? '').trim();
+  const validDuration =
+    typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec >= 15
+      ? Math.round(durationSec)
+      : 0;
   const cached = getCachedLyrics(cleanTitle, cleanArtist, cleanAlbum);
-  if (cached) return cached;
+  const cachedDurationMismatch =
+    cached &&
+    validDuration > 0 &&
+    typeof cached.matchedDurationSec === 'number' &&
+    cached.matchedDurationSec > 0 &&
+    Math.abs(cached.matchedDurationSec - validDuration) >= 3;
+  if (cached && !cachedDurationMismatch) return cached;
 
-  const key = buildLyricsCacheKey(cleanTitle, cleanArtist, cleanAlbum);
-  const existing = lyricsInFlight.get(key);
+  const baseKey = buildLyricsCacheKey(cleanTitle, cleanArtist, cleanAlbum);
+  const inFlightKey = validDuration > 0 ? `${baseKey}||${validDuration}` : baseKey;
+  const existing = lyricsInFlight.get(inFlightKey);
   if (existing) return existing;
 
   const params = new URLSearchParams({ track: cleanTitle });
   if (cleanArtist) params.set('artist', cleanArtist);
   if (cleanAlbum) params.set('album', cleanAlbum);
+  if (validDuration > 0) params.set('duration', String(validDuration));
 
   const req = fetch(`/api/music/lyrics?${params.toString()}`)
     .then(async (res) => {
@@ -445,18 +481,29 @@ export async function fetchLyricsCached(
       return data;
     })
     .finally(() => {
-      lyricsInFlight.delete(key);
+      lyricsInFlight.delete(inFlightKey);
     });
 
-  lyricsInFlight.set(key, req);
+  lyricsInFlight.set(inFlightKey, req);
   return req;
 }
 
 export function prefetchLyricsForTrack(
-  track: { title?: string; artist?: string; album?: string } | null | undefined,
+  track: { title?: string; artist?: string; album?: string; durationSec?: number } | null | undefined,
 ): void {
   if (!track?.title?.trim()) return;
-  if (getCachedLyrics(track.title, track.artist, track.album)) return;
-  void fetchLyricsCached(track.title, track.artist ?? '', track.album).catch(() => {});
+  const cached = getCachedLyrics(track.title, track.artist, track.album);
+  const dur =
+    typeof track.durationSec === 'number' && Number.isFinite(track.durationSec) && track.durationSec >= 15
+      ? Math.round(track.durationSec)
+      : 0;
+  const mismatch =
+    cached &&
+    dur > 0 &&
+    typeof cached.matchedDurationSec === 'number' &&
+    cached.matchedDurationSec > 0 &&
+    Math.abs(cached.matchedDurationSec - dur) >= 3;
+  if (cached && !mismatch) return;
+  void fetchLyricsCached(track.title, track.artist ?? '', track.album, dur || undefined).catch(() => {});
 }
 

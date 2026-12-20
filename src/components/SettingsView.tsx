@@ -40,9 +40,21 @@ import {
   Upload,
   Volume2,
   VolumeX,
+  Wifi,
   X,
 } from 'lucide-react';
 import { ACCENT_THEMES } from '../utils/accentTheme';
+import {
+  clearTempAudioCache,
+  getTempCacheStats,
+  subscribeTempAudioCache,
+} from '../services/tempAudioCache';
+import {
+  getNetworkQualityInfo,
+  loadAudioQualityPref,
+  saveAudioQualityPref,
+  type AudioQualityPref,
+} from '../utils/streamHealth';
 import { getCurrentAppVersion } from '../utils/appUpdate';
 import { getTranslations } from '../utils/i18n';
 import {
@@ -1032,6 +1044,9 @@ export function SettingsView({
                   />
                 </div>
 
+                {/* Adaptive Audio Quality (Wi-Fi vs Data) + Temp Anti-Cut Cache */}
+                <AudioStabilitySettingsPanel showToast={showToast} />
+
                 <div className="pt-4 border-t border-white/10 flex items-center justify-between gap-4">
                   <div>
                     <p className="text-sm font-medium text-white">Preajuste de ecualización activo</p>
@@ -1682,3 +1697,111 @@ export function SettingsView({
     </section>
   );
 }
+
+function AudioStabilitySettingsPanel({ showToast }: { showToast: (msg: string) => void }) {
+  const [qualityPref, setQualityPref] = useState<AudioQualityPref>(() => loadAudioQualityPref());
+  const [cacheStats, setCacheStats] = useState(() => getTempCacheStats());
+  const [clearing, setClearing] = useState(false);
+
+  useEffect(() => {
+    setCacheStats(getTempCacheStats());
+    return subscribeTempAudioCache(() => {
+      setCacheStats(getTempCacheStats());
+    });
+  }, []);
+
+  const netInfo = getNetworkQualityInfo(qualityPref);
+  const mbText = (cacheStats.bytes / (1024 * 1024)).toFixed(1).replace('.', ',');
+
+  const handleSelectQuality = (next: AudioQualityPref) => {
+    setQualityPref(next);
+    saveAudioQualityPref(next);
+    const label =
+      next === 'auto'
+        ? 'Calidad adaptativa activada (alta en Wi-Fi, ligera en datos).'
+        : next === 'high'
+          ? 'Calidad fijada en alta (320 kbps).'
+          : 'Modo ahorro de datos activado (160 kbps).';
+    showToast(label);
+  };
+
+  const handleClearTempCache = async () => {
+    setClearing(true);
+    try {
+      await clearTempAudioCache();
+      setCacheStats({ count: 0, bytes: 0 });
+      showToast('Caché temporal anti-cortes vaciada.');
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  return (
+    <div className="pt-4 border-t border-white/10 flex flex-col gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-3 min-w-0">
+          <div className="h-9 w-9 shrink-0 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-[#C084FC]">
+            <Wifi className="h-4 w-4" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-white">Calidad adaptativa (Wi-Fi / datos)</p>
+            <p className="text-xs text-white/60 mt-0.5">{netInfo.label}</p>
+          </div>
+        </div>
+
+        <div className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-black/30 p-0.5 shrink-0">
+          {(
+            [
+              { id: 'auto', label: 'Auto' },
+              { id: 'high', label: 'Alta' },
+              { id: 'data', label: 'Ligera' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => handleSelectQuality(opt.id)}
+              aria-pressed={qualityPref === opt.id}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                qualityPref === opt.id
+                  ? 'bg-[#9333EA] text-white'
+                  : 'text-white/70 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-start gap-3 min-w-0">
+          <div className="h-9 w-9 shrink-0 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-[#C084FC]">
+            <HardDrive className="h-4 w-4" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-white">Caché temporal anti-cortes</p>
+            <p className="text-xs text-white/60 mt-0.5">
+              {cacheStats.count > 0
+                ? `${cacheStats.count} ${cacheStats.count === 1 ? 'canción guardada' : 'canciones guardadas'} · ${mbText} MB (máx. 6 / 45 MB)`
+                : 'Se llena sola al escuchar para evitar cortes en túneles o cambios de red'}
+            </p>
+          </div>
+        </div>
+
+        {cacheStats.count > 0 && (
+          <button
+            type="button"
+            disabled={clearing}
+            onClick={() => void handleClearTempCache()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-white/85 transition-colors disabled:opacity-50 shrink-0"
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Limpiar</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+

@@ -7,19 +7,22 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import {
   ChevronRight,
   Disc3,
+  Globe2,
   Heart,
   ListPlus,
   MicVocal,
   Pause,
   Play,
+  Radio,
   RefreshCw,
   Search,
   Sparkles,
+  ThumbsDown,
   UserCheck,
   UserPlus,
   X,
 } from 'lucide-react';
-import type { ArtistAlbum, ArtistSummary, FollowedArtist, Track } from '../types/music';
+import type { ArtistAlbum, ArtistSummary, FollowedArtist, Top100CountryCode, Track } from '../types/music';
 import { extractAdaptivePalette, type AdaptivePalette } from '../utils/coverColor';
 import { isArtistFollowed } from '../utils/followedArtists';
 import { formatDuration } from '../utils/playerLogic';
@@ -29,6 +32,7 @@ import {
   useSearchSuggestions,
   type SearchSuggestionItem,
 } from './SearchSuggestionsDropdown';
+import { Top100CountrySection } from './Top100CountrySection';
 
 const FALLBACK_ART = '/pwa-512x512.png';
 
@@ -73,13 +77,19 @@ interface ExploreViewProps {
   initialFeed: HomeFeedData | null;
   externalSearchRequest: { query: string; nonce: number } | null;
   defaultSource?: SearchSource;
+  initialBrowseTab?: 'trending' | 'top100';
+  selectedTopCountry?: Top100CountryCode;
+  onChangeTopCountry?: (country: Top100CountryCode) => void;
   currentTrackId: string | null;
   isPlaying: boolean;
   favoriteIds: string[];
+  dislikedTrackIds?: string[];
   followedArtists?: FollowedArtist[];
   onPlayTrack: (track: Track, queue: Track[], openLyrics?: boolean) => void;
+  onStartRadio?: (track: Track) => void;
   onPrefetchTrack?: (track: Track) => void;
   onToggleFavorite: (track: Track) => void;
+  onDislikeTrack?: (track: Track) => void;
   onToggleFollowArtist?: (artist: { name: string; browseId?: string; avatarUrl?: string; subtitle?: string }) => void;
   onOpenAddToPlaylist: (track: Track) => void;
   onOpenArtist: (artistName: string, artistId?: string) => void;
@@ -91,13 +101,19 @@ export function ExploreView({
   initialFeed,
   externalSearchRequest,
   defaultSource = 'all',
+  initialBrowseTab = 'trending',
+  selectedTopCountry = 'es',
+  onChangeTopCountry,
   currentTrackId,
   isPlaying,
   favoriteIds,
+  dislikedTrackIds = [],
   followedArtists = [],
   onPlayTrack,
+  onStartRadio,
   onPrefetchTrack,
   onToggleFavorite,
+  onDislikeTrack,
   onToggleFollowArtist,
   onOpenAddToPlaylist,
   onOpenArtist,
@@ -109,10 +125,25 @@ export function ExploreView({
   const [searchFocused, setSearchFocused] = useState(false);
   const [activeQuery, setActiveQuery] = useState(initialExtQuery);
   const [sourceFilter, setSourceFilter] = useState<SearchSource>(defaultSource);
+  const [browseTab, setBrowseTab] = useState<'trending' | 'top100'>(initialBrowseTab);
+  const [localCountry, setLocalCountry] = useState<Top100CountryCode>(selectedTopCountry);
+
+  useEffect(() => {
+    setLocalCountry(selectedTopCountry);
+  }, [selectedTopCountry]);
+
+  useEffect(() => {
+    if (initialBrowseTab) setBrowseTab(initialBrowseTab);
+  }, [initialBrowseTab]);
 
   useEffect(() => {
     setSourceFilter(defaultSource);
   }, [defaultSource]);
+
+  const handleSelectCountry = (c: Top100CountryCode) => {
+    setLocalCountry(c);
+    onChangeTopCountry?.(c);
+  };
 
   const [matchedArtist, setMatchedArtist] = useState<ArtistSummary | null>(null);
   const [artistPalette, setArtistPalette] = useState<AdaptivePalette>(NEUTRAL_ARTIST_PALETTE);
@@ -486,6 +517,57 @@ export function ExploreView({
         </div>
       </div>
 
+      {/* Browse Tab Switch (when not searching): Tendencias vs Top 100 por país */}
+      {!activeQuery && (
+        <div className="flex items-center gap-2 border-b border-[#261B44] pb-2">
+          <button
+            type="button"
+            onClick={() => setBrowseTab('trending')}
+            aria-pressed={browseTab === 'trending'}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+              browseTab === 'trending'
+                ? 'bg-[#9333EA] text-white'
+                : 'text-[#A79EC4] hover:text-white hover:bg-[#1C1333]'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Tendencias</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setBrowseTab('top100')}
+            aria-pressed={browseTab === 'top100'}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+              browseTab === 'top100'
+                ? 'bg-[#9333EA] text-white'
+                : 'text-[#A79EC4] hover:text-white hover:bg-[#1C1333]'
+            }`}
+          >
+            <Globe2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Top 100 por país</span>
+          </button>
+        </div>
+      )}
+
+      {/* Top 100 by Country */}
+      {!activeQuery && browseTab === 'top100' && (
+        <Top100CountrySection
+          selectedCountry={localCountry}
+          onChangeCountry={handleSelectCountry}
+          currentTrackId={currentTrackId}
+          isPlaying={isPlaying}
+          favoriteIds={favoriteIds}
+          dislikedTrackIds={dislikedTrackIds}
+          onPlayTrack={onPlayTrack}
+          onStartRadio={onStartRadio}
+          onPrefetchTrack={onPrefetchTrack}
+          onToggleFavorite={onToggleFavorite}
+          onDislikeTrack={onDislikeTrack}
+          onOpenAddToPlaylist={onOpenAddToPlaylist}
+          onOpenArtist={onOpenArtist}
+        />
+      )}
+
       {/* Source Filter Bar (only when searching) */}
       {activeQuery && (
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -693,7 +775,7 @@ export function ExploreView({
         );
       })()}
 
-      {loading ? (
+      {(!activeQuery && browseTab === 'top100') ? null : loading ? (
         <div className="rounded-xl border border-[#2C204A] bg-[#140E24] divide-y divide-[#1E1536]">
           {Array.from({ length: 6 }).map((_, idx) => (
             <div key={idx} className="px-4 py-3 flex items-center gap-4 animate-pulse">
@@ -849,7 +931,31 @@ export function ExploreView({
                     {formatDuration(track.durationSec)}
                   </div>
 
-                  <div className="flex items-center justify-end gap-1">
+                  <div className="flex items-center justify-end gap-0.5">
+                    {onStartRadio && (
+                      <button
+                        type="button"
+                        onClick={() => onStartRadio(track)}
+                        title="Radio similar"
+                        aria-label={`Iniciar radio similar a "${track.title}"`}
+                        className="hidden sm:inline-flex p-2 rounded-md text-[#8B7FA8] hover:text-[#C084FC] hover:bg-[#271947] transition-colors"
+                      >
+                        <Radio className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+
+                    {onDislikeTrack && (
+                      <button
+                        type="button"
+                        onClick={() => onDislikeTrack(track)}
+                        title="No me interesa"
+                        aria-label={`No me interesa "${track.title}"`}
+                        className="hidden sm:inline-flex p-2 rounded-md text-[#8B7FA8] hover:text-[#F87171] hover:bg-[#271947] transition-colors"
+                      >
+                        <ThumbsDown className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => onToggleFavorite(track)}

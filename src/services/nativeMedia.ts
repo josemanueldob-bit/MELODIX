@@ -45,6 +45,7 @@ interface CapacitorMediaPlugin {
   stop?: () => Promise<void> | void;
   signInWithGoogle?: (opts: { webClientId: string }) => Promise<{ idToken?: string }> | { idToken?: string };
   signOutGoogle?: () => Promise<void> | void;
+  readClipboardText?: () => Promise<{ text?: string }> | { text?: string };
   addListener?: (
     eventName: string,
     listener: (data: Record<string, unknown>) => void,
@@ -168,6 +169,17 @@ export async function nativeSignInWithGoogle(webClientId: string): Promise<strin
 export function nativeGoogleSignOut(): void {
   const plugin = getNativeMediaPlugin();
   safeInvokePlugin(plugin?.signOutGoogle ? () => plugin.signOutGoogle?.() : undefined);
+}
+
+export async function nativeReadClipboardText(): Promise<string | null> {
+  const plugin = getNativeMediaPlugin();
+  if (typeof plugin?.readClipboardText !== 'function') return null;
+  try {
+    const res = await plugin.readClipboardText();
+    return typeof res?.text === 'string' ? res.text : '';
+  } catch {
+    return null;
+  }
 }
 
 export function nativeAudioPlayStream(opts: {

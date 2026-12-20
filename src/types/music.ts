@@ -39,6 +39,46 @@ export type PreferredSource = 'all' | 'ytmusic' | 'audius';
 export type AccentTheme = 'purple' | 'blue' | 'green' | 'rose' | 'pink' | 'glass';
 export type AppLanguage = 'es' | 'en';
 export type SeasonTheme = 'auto' | 'summer' | 'autumn' | 'winter' | 'off';
+export type QueueVarietyMode = 'favorites' | 'balanced' | 'discover';
+export type DiscoveryMoodId = 'auto' | 'chill' | 'energy' | 'focus' | 'party' | 'night';
+export type Top100CountryCode =
+  | 'es'
+  | 'mx'
+  | 'ar'
+  | 'co'
+  | 'cl'
+  | 'pe'
+  | 'us'
+  | 'br'
+  | 'gb'
+  | 'fr'
+  | 'it'
+  | 'de'
+  | 'pt'
+  | 'jp'
+  | 'kr';
+
+export interface DailyMixCard {
+  id: string;
+  title: string;
+  subtitle: string;
+  badge: string;
+  gradientClass: string;
+  mood: DiscoveryMoodId;
+  tracks: Track[];
+}
+
+export interface FollowedReleaseItem {
+  id: string;
+  browseId: string;
+  artistName: string;
+  artistBrowseId?: string;
+  avatarUrl?: string;
+  title: string;
+  releaseDate: string;
+  typeLabel: string;
+  coverUrl?: string;
+}
 
 export interface AppPreferences {
   autoOpenLyricsOnPlay: boolean;
@@ -283,6 +323,7 @@ export interface LyricsPayload {
   plainLyrics: string | null;
   matchedTrack?: string;
   matchedArtist?: string;
+  matchedDurationSec?: number | null;
   source?: string;
   error?: string;
 }

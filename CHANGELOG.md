@@ -1,39 +1,55 @@
 # Historial de cambios de MeloDix
 
+## v1.9.3
+
+### Descubrimiento y recomendaciones
+- **Fila «Descubrir nuevo» separada de «Volver a escuchar»**: ahora tus favoritas de siempre no tapan la música nueva. En Inicio tienes una fila exclusiva con canciones que todavía no has escuchado, sacadas de artistas parecidos a los que más pones y sigues.
+- **Radio infinita de verdad**: pulsa el icono de radio en cualquier canción o en el reproductor para iniciar una sesión continua. Además, cuando te quedan pocas canciones en la cola, MeloDix añade automáticamente temas parecidos para que la música no se pare.
+- **Aprende de tus saltos y gustos**: si pasas una canción en menos de 15 segundos la recomienda menos, y con el nuevo botón de **No me interesa** (pulgar abajo) deja de salirte, con opción **Deshacer** por si pulsas sin querer.
+- **Mixes diarios según la hora y tu ánimo**: cada día se crean listas automáticas como *Descubrimiento de hoy*, *Estilo [tu artista]*, *Modo mañana / tarde / noche* y *Tus esenciales*, junto con un selector de ánimo en Inicio para elegir lo que te apetece escuchar en ese momento.
+- **Control de variedad de la cola**: elige desde Inicio o desde el reproductor si quieres escuchar solo **Mis favoritos**, un modo **Equilibrado** o **Descubrir** más música nueva parecida.
+- **Novedades de artistas que sigues**: Inicio ahora destaca los lanzamientos recientes de los artistas que sigues con acceso directo para abrirlos y escucharlos al instante.
+- **Top 100 por país**: nueva sección en **Explorar → Top 100 por país** (y acceso rápido desde Inicio) con las 100 canciones más escuchadas de 15 países, buscador interno y reproducción completa.
+
+### Estabilidad y calidad de audio
+- **Recuperación automática al cambiar de red**: si cambias de Wi-Fi a datos o recuperas cobertura en mitad de una canción, la reproducción vuelve justo en el mismo segundo sin empezar de cero.
+- **Caché temporal anti-cortes**: la canción que suena y la siguiente se guardan temporalmente en tu dispositivo (hasta 6 canciones o 45 MB) para que el cambio sea instantáneo y aguante mejor túneles, ascensores o zonas con poca señal.
+- **Salto más rápido a otra fuente si una falla**: si el servidor principal tarda demasiado en responder o se queda pillado, la app prueba automáticamente una alternativa antes y recuerda qué fuente va lenta en ese momento.
+- **Calidad adaptativa (Wi-Fi / datos)**: prioriza **Alta calidad (320 kbps)** con Wi-Fi y **Audio ligero (160 kbps)** cuando vas con datos o señal débil para reducir cortes. Puedes elegir **Auto**, **Alta** o **Ligera** y vaciar la caché temporal en **Ajustes → Audio**.
+
+### Consumo y rendimiento
+- **Sin gastar más datos en la nube**: todas las nuevas preferencias de descubrimiento, listas diarias y memoria temporal de audio se guardan únicamente en tu dispositivo, así que el uso de tu cuenta en la nube no aumenta.
+
 ## v1.9.2
 
-### Correcciones
-- **Portada nítida al deslizar hacia arriba en móvil**: eliminada la semitransparencia del panel deslizante que oscurecía/apagaba la carátula mientras subía, ajustado el rango de escala (`0.96 → 1.00`), añadida decodificación síncrona/prioritaria (`loading="eager"`, `decoding="sync"`, `fetchPriority="high"`) y alineada la escala en reproducción (`1.025`) con el reproductor completo para evitar saltos o sensación de carga rara.
-- **Play/Pausa rápido sin reinicio en Android**: corregida la recarga accidental a `0:00` y el rebote de la barra de progreso al pulsar rápido dos veces Play/Pausa.
-- **Versión global v1.9.2**: actualizada en `package.json`, `vite.config.ts`, `appUpdate.ts`, `AboutView`, `DownloadsPortalView`, `standaloneApi.ts` y `server.ts`.
+### Qué se ha arreglado
+- **La portada ya se ve bien y no parpadea al abrir el reproductor**: antes, al deslizar hacia arriba desde el mini-reproductor, la carátula subía algo oscura y daba un pequeño parpadeo al terminar de abrirse. Ahora se ve nítida desde el primer momento y entra de forma suave.
+- **Ya no se reinicia la canción al pulsar rápido Play/Pausa**: si tocabas dos veces seguidas el botón de Play/Pausa en Android, la canción volvía al segundo `0:00` y la barra de progreso saltaba. Ya está solucionado.
+- **Ya deja pegar texto al importar listas**: en el móvil ahora funciona tanto el botón **Pegar** como mantener pulsado para pegar enlaces o listas de canciones.
+- **Menú lateral más suave en móvil**: el fondo oscuro que sale detrás del menú al deslizar hacia la derecha ahora aparece y desaparece al mismo ritmo que el menú, sin cambios bruscos de tono ni retrasos.
+- **Letras mejor sincronizadas y sin recortes**: la app ahora busca la letra que coincide con la duración real de la canción y evita versiones distintas (en vivo, *remix*, *slowed* o videoclips con intros largas) para que no se desfasen. Además, los versos largos ya no se cortan por el lado derecho.
 
 ## v1.9.1
 
 ### Novedades y mejoras
-- **Reproductor móvil alineado al abrir**: la vista previa que sube al deslizar el mini-reproductor ahora usa el mismo fondo cristal desenfocado, degradado adaptativo, encabezado, botón de guardado (`✓` / `+`), punto de progreso y posición de portada que el reproductor completo (sin flash morado ni salto visual).
-- **Nuevos gestos móviles**: deslizar hacia abajo desde cualquier zona libre minimiza el reproductor con seguimiento fluido; deslizar la portada a izquierda/derecha pasa a la canción siguiente o anterior con vibración ligera.
-- **Letra real y carátulas precargadas**: caché de letras en memoria (30 min, máx. 40 canciones) para mostrar el verso real y `Letra Pro` desde el primer instante al subir el mini-reproductor, y precarga automática de carátulas y colores adaptativos de la canción anterior y las 3 siguientes.
-- **Documentos `dailyPlayLogs` hasta un 73 % más ligeros**: diccionario compacto por día (`events._dict`) para no repetir título, artista, álbum, género ni portada en cada reproducción (**45,10 → 13,89 KiB** en 100 escuchas, **158,47 → 42,81 KiB** en 350 escuchas), compatible con registros antiguos.
-- **Limpieza de `playEvents` antiguos y menos lecturas en segundo plano**: eliminada la escritura heredada en `playEvents`, borrado automático en tandas de duplicados ya migrados, y pausa tras 90 s en segundo plano de las suscripciones visuales de **Together** (el audio y la sincronización de sala siguen sonando igual).
-- **Versión global v1.9.1**: actualizada en `package.json`, `vite.config.ts`, `appUpdate.ts`, `AboutView`, `DownloadsPortalView`, `standaloneApi.ts`, `server.ts` y `firebase-blueprint.json`.
+- **Vista previa del reproductor igual al reproductor completo**: al subir el mini-reproductor en móvil ya se ven el mismo fondo cristal, los mismos colores adaptados a la portada, la misma posición de la imagen y los mismos botones, sin saltos raros.
+- **Más gestos cómodos en móvil**: ahora puedes deslizar hacia abajo para cerrar el reproductor y deslizar la portada a izquierda o derecha para cambiar de canción (con una vibración suave).
+- **Letra y carátulas listas al instante**: la frase real de la canción aparece desde el primer segundo al abrir el reproductor, y las portadas y colores de las próximas canciones se van cargando por adelantado.
+- **Menor consumo de datos en la nube**: el historial de escucha ocupa bastante menos espacio (hasta un 73 % menos) y se limpiaron datos antiguos repetidos. En **Together**, cuando dejas la app oculta más de minuto y medio se pausan las actualizaciones visuales para gastar menos, pero la música sigue sonando normal.
 
 ## v1.9.0
 
 ### Novedades y mejoras
-- **Migración única de `playEvents` → `dailyPlayLogs`**: las escuchas históricas se migran una sola vez al formato diario compacto y dejan de consultarse en cada recarga (hasta 400 lecturas ahorradas por inicio), manteniendo los documentos antiguos como respaldo.
-- **Carga diferida y caché de Firestore**: caché de hidratación inicial de 15 min, carga en arranque solo de los últimos 7 días de `dailyPlayLogs` (sin índice compuesto) y descarga bajo demanda de los 90 días completos al pasar o entrar en **Estadísticas / Wrapped** (caché de 30 min sin peticiones duplicadas).
-- **Menos listeners y escrituras**: eliminado el listener duplicado de solicitudes de amistad entrantes en **Together** y mejorado el guardado de preferencias (debounce de 3 s con filtro por firma para evitar escrituras repetidas).
-- **Estadísticas y Wrapped mucho más rápidos**: optimizado el motor de cálculo (**7,32 ms → 2,37 ms** en `30d` y **5,98 ms → 1,16 ms** en `Todo` con 500 eventos; **7,82 ms → 2,46 ms** con 2.000 eventos), precarga de vistas al pasar el ratón o enfocar en el menú lateral y resolución de géneros diferida 120 ms tras el primer pintado.
-- **Versión global v1.9.0**: actualizada en `package.json`, `vite.config.ts`, `appUpdate.ts`, `AboutView`, `DownloadsPortalView`, `standaloneApi.ts` y `server.ts`.
+- **Inicio mucho más ligero**: las escuchas antiguas se pasaron al nuevo historial diario para que la app no tenga que cargar cientos de registros cada vez que la abres.
+- **Estadísticas y Wrapped mucho más rápidos**: el arranque solo descarga la última semana y el historial completo de 90 días se carga únicamente cuando entras a ver tus estadísticas, guardándose en memoria para no repetir descargas.
+- **Menos uso innecesario de datos**: se eliminó una consulta duplicada en **Together** y los cambios de ajustes se agrupan antes de guardarse.
 
 ## v1.8.0
 
 ### Novedades y mejoras
-- **Play/Pausa instantáneo en móvil**: respuesta táctil inmediata al soltar el botón (`pointerup` sin retardo de clic sintetizado y sin doble disparo), `touch-action: manipulation`, animaciones GPU más ligeras y aislamiento de botones (`data-no-swipe`) para que un pequeño movimiento del dedo no convierta la pulsación en arrastre.
-- **Deslizamiento hacia arriba del mini-reproductor sin parpadeos**: eliminado el redibujado de `border-radius` en cada fotograma, coordenadas subpíxel fluidas con `translate3d`, capa GPU aislada (`backface-visibility` y `contain`), precarga anticipada de la vista de Letras y entrega sincronizada con doble `requestAnimationFrame` + fundido suave para eliminar el pantallazo negro.
-- **Optimización de Firebase y seguridad**: consolidación del envío de escuchas por canción/pausa/cierre de pestaña, eliminación de lecturas redundantes en sincronización y salas **Together**, heartbeat reducido y pausado en segundo plano, reglas `firestore.rules` reforzadas y desplegadas, y limitador anti-bots en metadatos del servidor (sin afectar streams ni portadas).
-- **Catálogo español restaurado**: regenerado `data/spanish-catalog.json` con 68 artistas, 4.622 lanzamientos y 14.067 pistas únicas.
-- **Versión global v1.8.0**: actualizada en `package.json`, `vite.config.ts`, `appUpdate.ts`, `AboutView`, `DownloadsPortalView`, `standaloneApi.ts` y `server.ts`.
+- **Play/Pausa más rápido en móvil**: el botón responde al instante al soltar el dedo, sin retrasos ni toques dobles por accidente.
+- **Apertura del reproductor más fluida**: deslizar hacia arriba el mini-reproductor ya no da parpadeos ni pantallazos en negro.
+- **Más estabilidad y catálogo español completo**: mejoras generales de rendimiento y seguridad, y catálogo de música en español restaurado con más de 14.000 canciones.
 
 ## v1.7.0
 

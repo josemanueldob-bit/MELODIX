@@ -4,11 +4,46 @@
  */
 
 import { useMemo } from 'react';
-import { Compass, Heart, ListMusic, Pause, Play, Radio, RefreshCw, Sparkles, TrendingUp } from 'lucide-react';
-import type { AppLanguage, FollowedArtist, ListeningEvent, NavView, Playlist, Track } from '../types/music';
+import {
+  Bell,
+  Compass,
+  Globe2,
+  Heart,
+  ListMusic,
+  Pause,
+  Play,
+  Radio,
+  RefreshCw,
+  Repeat2,
+  Shuffle,
+  Sparkles,
+  ThumbsDown,
+  TrendingUp,
+} from 'lucide-react';
+import type {
+  AppLanguage,
+  DiscoveryMoodId,
+  FollowedArtist,
+  FollowedReleaseItem,
+  ListeningEvent,
+  NavView,
+  Playlist,
+  QueueVarietyMode,
+  Track,
+} from '../types/music';
+import {
+  DISCOVERY_MOODS,
+  getRelativeReleaseLabel,
+  type DiscoveryFeedbackState,
+} from '../utils/discoveryFeedback';
 import { getDateLocale, getTranslations } from '../utils/i18n';
 import { formatDuration } from '../utils/playerLogic';
-import { buildRecommendedTracks, type RecommendationReason } from '../utils/recommendations';
+import {
+  buildDailyMixes,
+  buildDiscoveryTracks,
+  buildRecommendedTracks,
+  type RecommendationReason,
+} from '../utils/recommendations';
 import { getGreetingByHour } from '../utils/streamMatching';
 import { getActiveWrappedYear, isWrappedSeasonActive } from '../utils/wrappedStats';
 
@@ -29,6 +64,8 @@ interface HomeViewProps {
   errorMsg: string;
   playlists: Playlist[];
   allTracks: Track[];
+  discoveryPool?: Track[];
+  followedReleases?: FollowedReleaseItem[];
   currentTrackId: string | null;
   isPlaying: boolean;
   favoriteIds: string[];
@@ -37,15 +74,36 @@ interface HomeViewProps {
   language?: AppLanguage;
   listeningEvents?: ListeningEvent[];
   followedArtists?: FollowedArtist[];
+  feedback?: DiscoveryFeedbackState | null;
+  queueVarietyMode?: QueueVarietyMode;
+  selectedMood?: DiscoveryMoodId;
+  onChangeVarietyMode?: (mode: QueueVarietyMode) => void;
+  onChangeMood?: (mood: DiscoveryMoodId) => void;
   onRetry: () => void;
   onPlayTrack: (track: Track, queue?: Track[], openLyrics?: boolean) => void;
+  onStartRadio?: (track: Track) => void;
+  onDislikeTrack?: (track: Track) => void;
   onPrefetchTrack?: (track: Track) => void;
   onToggleFavorite: (track: Track) => void;
   onOpenArtist: (artistName: string, artistId?: string) => void;
+  onOpenAlbum?: (album: {
+    browseId: string;
+    title: string;
+    year: string;
+    typeLabel: string;
+    coverUrl?: string;
+  }, artistName: string, artistId?: string) => void;
   onSelectView: (view: NavView) => void;
+  onOpenTop100?: () => void;
   onOpenWrapped?: () => void;
   onOpenSpanishCatalog?: () => void;
 }
+
+const VARIETY_OPTIONS: Array<{ id: QueueVarietyMode; label: string; hint: string }> = [
+  { id: 'favorites', label: 'Mis favoritos', hint: 'Prioriza canciones que ya conoces' },
+  { id: 'balanced', label: 'Equilibrado', hint: 'Mezcla favoritos con temas nuevos' },
+  { id: 'discover', label: 'Descubrir', hint: 'Prioriza música nueva parecida a ti' },
+];
 
 export function HomeView({
   feed,
@@ -53,6 +111,8 @@ export function HomeView({
   errorMsg,
   playlists,
   allTracks,
+  discoveryPool = [],
+  followedReleases = [],
   currentTrackId,
   isPlaying,
   favoriteIds,
@@ -61,12 +121,21 @@ export function HomeView({
   language = 'es',
   listeningEvents = [],
   followedArtists = [],
+  feedback = null,
+  queueVarietyMode = 'balanced',
+  selectedMood = 'auto',
+  onChangeVarietyMode,
+  onChangeMood,
   onRetry,
   onPlayTrack,
+  onStartRadio,
+  onDislikeTrack,
   onPrefetchTrack,
   onToggleFavorite,
   onOpenArtist,
+  onOpenAlbum,
   onSelectView,
+  onOpenTop100,
   onOpenWrapped,
   onOpenSpanishCatalog,
 }: HomeViewProps) {
@@ -84,7 +153,8 @@ export function HomeView({
   const favSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
   const trackMap = useMemo(() => new Map(allTracks.map((tr) => [tr.id, tr])), [allTracks]);
 
-  const { items: recommendedItems, isPersonalized: hasPersonalizedRecs } = useMemo(
+  // 1. "Volver a escuchar" (familiar favorites, top-played, trusted tracks)
+  const { items: replayItems, isPersonalized: hasPersonalizedRecs } = useMemo(
     () =>
       buildRecommendedTracks({
         feed,
@@ -92,13 +162,47 @@ export function HomeView({
         favoriteIds,
         listeningEvents,
         followedArtists,
+        feedback,
         limit: 6,
       }),
-    [feed, allTracks, favoriteIds, listeningEvents, followedArtists],
+    [feed, allTracks, favoriteIds, listeningEvents, followedArtists, feedback],
   );
-  const recommendedQueue = useMemo(
-    () => recommendedItems.map((item) => item.track),
-    [recommendedItems],
+  const replayQueue = useMemo(() => replayItems.map((item) => item.track), [replayItems]);
+
+  // 2. "Descubrir nuevo" (strictly unseen tracks from similar artists + fresh catalog)
+  const discoveryItems = useMemo(
+    () =>
+      buildDiscoveryTracks({
+        feed,
+        allTracks,
+        discoveryPool,
+        favoriteIds,
+        listeningEvents,
+        followedArtists,
+        feedback,
+        selectedMood,
+        limit: 6,
+      }),
+    [feed, allTracks, discoveryPool, favoriteIds, listeningEvents, followedArtists, feedback, selectedMood],
+  );
+  const discoveryQueue = useMemo(() => discoveryItems.map((item) => item.track), [discoveryItems]);
+
+  // 3. Daily rotating mixes (by top artist, hour of day, and selected mood)
+  const dailyMixes = useMemo(
+    () =>
+      buildDailyMixes({
+        feed,
+        allTracks,
+        discoveryPool,
+        replayItems,
+        discoveryItems,
+        favoriteIds,
+        listeningEvents,
+        followedArtists,
+        feedback,
+        selectedMood,
+      }),
+    [feed, allTracks, discoveryPool, replayItems, discoveryItems, favoriteIds, listeningEvents, followedArtists, feedback, selectedMood],
   );
 
   const reasonLabelMap: Record<RecommendationReason, string> = {
@@ -109,17 +213,18 @@ export function HomeView({
     topGenre: t.reasonTopGenre,
     trending: t.reasonTrending,
     mix: t.reasonMix,
+    similar: 'Artista similar',
   };
 
   const heroTrack =
-    hasPersonalizedRecs && recommendedItems[0]
-      ? recommendedItems[0].track
-      : (feed?.featured ?? recommendedItems[0]?.track ?? null);
+    hasPersonalizedRecs && replayItems[0]
+      ? replayItems[0].track
+      : (feed?.featured ?? discoveryItems[0]?.track ?? replayItems[0]?.track ?? null);
   const moreForYou = (feed?.moreForYou ?? []).slice(0, 3);
   const mixes = (feed?.mixes ?? []).slice(0, 9);
   const discoveryRow = (feed?.forgottenFavorites ?? []).slice(0, 8);
 
-  const radioQueue = [heroTrack, ...moreForYou, ...recommendedQueue, ...mixes].filter(
+  const radioQueue = [heroTrack, ...discoveryQueue, ...moreForYou, ...replayQueue, ...mixes].filter(
     (tr, idx, arr): tr is Track => Boolean(tr) && arr.findIndex((x) => x?.id === tr?.id) === idx,
   );
   const isHeroFavorite = heroTrack ? favSet.has(heroTrack.id) : false;
@@ -138,6 +243,17 @@ export function HomeView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onOpenTop100 && (
+            <button
+              type="button"
+              onClick={onOpenTop100}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#3E2C6E] bg-[#17102B] hover:bg-[#231842] text-xs font-semibold text-[#E9D5FF] transition-colors whitespace-nowrap"
+            >
+              <Globe2 className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+              <span>Top 100 países</span>
+            </button>
+          )}
+
           {onOpenWrapped && isWrappedSeasonActive(now, isAdmin) && (
             <button
               type="button"
@@ -161,6 +277,70 @@ export function HomeView({
           )}
         </div>
       </div>
+
+      {/* Mood & Queue Variety Bar */}
+      {(onChangeMood || onChangeVarietyMode) && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 -mt-3">
+          {onChangeMood && (
+            <div
+              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full"
+              role="group"
+              aria-label="Estado de ánimo"
+            >
+              {DISCOVERY_MOODS.map((m) => {
+                const active = selectedMood === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => onChangeMood(m.id)}
+                    aria-pressed={active}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 border ${
+                      active
+                        ? 'bg-[#9333EA]/25 border-[#A855F7]/70 text-white'
+                        : 'bg-[#120C21]/70 border-[#281D45] text-[#A79EC4] hover:text-white hover:bg-[#1C1333]'
+                    }`}
+                  >
+                    {language === 'en' ? m.labelEn : m.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {onChangeVarietyMode && (
+            <div
+              className="inline-flex items-center gap-0.5 rounded-lg border border-[#2C204A] bg-[#110B1F] p-0.5 shrink-0"
+              role="group"
+              aria-label="Variedad de la cola"
+            >
+              <span className="px-2 text-[11px] text-[#8B7FA8] hidden sm:inline-flex items-center gap-1">
+                <Shuffle className="h-3 w-3 text-[#C084FC]" aria-hidden="true" />
+                Cola:
+              </span>
+              {VARIETY_OPTIONS.map((opt) => {
+                const active = queueVarietyMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    title={opt.hint}
+                    onClick={() => onChangeVarietyMode(opt.id)}
+                    aria-pressed={active}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-[#9333EA] text-white'
+                        : 'text-[#A79EC4] hover:text-white hover:bg-[#1D1336]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Hero Spotlight + "Más para ti" */}
       {loading && !feed ? (
@@ -217,9 +397,7 @@ export function HomeView({
             </div>
 
             <div className="min-w-0 flex flex-col gap-1.5">
-              <p className="text-xs font-medium text-[#C084FC]">
-                {t.featuredBadge}
-              </p>
+              <p className="text-xs font-medium text-[#C084FC]">{t.featuredBadge}</p>
               <button
                 type="button"
                 onClick={() => onPlayTrack(heroTrack, radioQueue, true)}
@@ -263,8 +441,12 @@ export function HomeView({
                 <button
                   type="button"
                   onClick={() => {
-                    const startTrack = moreForYou[0] ?? heroTrack;
-                    onPlayTrack(startTrack, radioQueue);
+                    if (onStartRadio) {
+                      onStartRadio(heroTrack);
+                    } else {
+                      const startTrack = moreForYou[0] ?? heroTrack;
+                      onPlayTrack(startTrack, radioQueue);
+                    }
                   }}
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full border border-white/15 bg-white/5 hover:bg-white/10 text-[#F5F3FF] text-xs sm:text-sm font-medium transition-colors whitespace-nowrap"
                 >
@@ -289,9 +471,7 @@ export function HomeView({
 
           {/* Right "Más para ti" 3-item stack */}
           <div className="relative z-10 flex flex-col gap-2 min-w-0 lg:border-l lg:border-white/10 lg:pl-6">
-            <p className="text-xs font-semibold tracking-wide text-[#B6A9D6] px-2">
-              {t.moreForYou}
-            </p>
+            <p className="text-xs font-semibold tracking-wide text-[#B6A9D6] px-2">{t.moreForYou}</p>
             <div className="flex flex-col gap-1">
               {moreForYou.map((track) => {
                 const isCurrent = track.id === currentTrackId;
@@ -340,27 +520,161 @@ export function HomeView({
         </div>
       ) : null}
 
-      {/* Section 2: "Recomendadas y mejores para ti" */}
-      {(recommendedItems.length > 0 || loading) && (
-        <div className="flex flex-col gap-3.5" data-testid="home-recommended-section">
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <div className="min-w-0">
+      {/* Daily Rotating Mixes (Mood + Time of day + Top Artist) */}
+      {dailyMixes.length > 0 && (
+        <div className="flex flex-col gap-3.5" data-testid="home-daily-mixes-section">
+          <div className="flex items-center justify-between gap-2">
+            <div>
               <div className="flex items-center gap-2">
-                <TrendingUp className="h-4 w-4 text-[#C084FC] shrink-0" aria-hidden="true" />
+                <Sparkles className="h-4 w-4 text-[#C084FC] shrink-0" aria-hidden="true" />
                 <h3 className="font-display text-lg font-bold text-[#F5F3FF]">
-                  {t.recommendedTitle}
+                  Tus mixes de hoy
                 </h3>
               </div>
               <p className="text-xs text-[#9687BC] mt-0.5">
-                {hasPersonalizedRecs
-                  ? t.recommendedSubtitlePersonalized
-                  : t.recommendedSubtitleDefault}
+                Cambian cada día según la hora, tu ánimo y lo que escuchas
               </p>
             </div>
-            {recommendedQueue.length > 0 && (
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+            {dailyMixes.map((mix) => {
+              const coverTracks = mix.tracks.filter((tr) => Boolean(tr.coverUrl)).slice(0, 2);
+              return (
+                <button
+                  key={mix.id}
+                  type="button"
+                  onClick={() => onPlayTrack(mix.tracks[0], mix.tracks)}
+                  className={`group relative overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br ${mix.gradientClass} p-4 text-left flex flex-col justify-between min-h-[142px] hover:border-[#C084FC]/60 transition-all shadow-md shadow-black/25`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="inline-block px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-semibold uppercase tracking-wide text-white/95">
+                      {mix.badge}
+                    </span>
+                    <div className="flex -space-x-2 shrink-0">
+                      {coverTracks.map((ct) => (
+                        <img
+                          key={ct.id}
+                          src={ct.coverUrl || FALLBACK_ART}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="h-10 w-10 rounded-lg object-cover border border-white/25 shadow-sm"
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-end justify-between gap-3 pt-3">
+                    <div className="min-w-0">
+                      <p className="font-display text-base font-bold text-white truncate">
+                        {mix.title}
+                      </p>
+                      <p className="text-xs text-white/75 line-clamp-1 mt-0.5">
+                        {mix.subtitle}
+                      </p>
+                    </div>
+                    <span className="h-9 w-9 shrink-0 rounded-full bg-white text-[#140B29] flex items-center justify-center shadow-lg group-hover:scale-105 transition-transform">
+                      <Play className="h-4 w-4 fill-current ml-0.5" />
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* New Releases from Followed Artists */}
+      {followedReleases.length > 0 && (
+        <div className="flex flex-col gap-3.5" data-testid="home-followed-releases-section">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <Bell className="h-4 w-4 text-[#C084FC] shrink-0" aria-hidden="true" />
+                <h3 className="font-display text-lg font-bold text-[#F5F3FF]">
+                  Novedades de artistas que sigues
+                </h3>
+              </div>
+              <p className="text-xs text-[#9687BC] mt-0.5">
+                Últimos lanzamientos de tus artistas favoritos
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-stretch gap-3.5 overflow-x-auto no-scrollbar pb-1">
+            {followedReleases.slice(0, 10).map((rel) => (
+              <button
+                key={rel.id}
+                type="button"
+                onClick={() => {
+                  if (onOpenAlbum) {
+                    onOpenAlbum(
+                      {
+                        browseId: rel.browseId,
+                        title: rel.title,
+                        year: rel.releaseDate.slice(0, 4),
+                        typeLabel: rel.typeLabel,
+                        coverUrl: rel.coverUrl,
+                      },
+                      rel.artistName,
+                      rel.artistBrowseId,
+                    );
+                  } else {
+                    onOpenArtist(rel.artistName, rel.artistBrowseId);
+                  }
+                }}
+                className="group w-36 sm:w-40 shrink-0 flex flex-col gap-2 text-left"
+              >
+                <div className="relative aspect-square w-full rounded-xl overflow-hidden border border-[#2F2252] bg-[#140E24] group-hover:border-[#C084FC] transition-colors">
+                  <img
+                    src={rel.coverUrl || FALLBACK_ART}
+                    alt={`${rel.title} de ${rel.artistName}`}
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
+                        e.currentTarget.src = FALLBACK_ART;
+                      }
+                    }}
+                    className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  />
+                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-[10px] font-semibold text-[#E9D5FF]">
+                    {getRelativeReleaseLabel(rel.releaseDate)}
+                  </span>
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#F5F3FF] truncate group-hover:text-[#C084FC] transition-colors">
+                    {rel.title}
+                  </p>
+                  <p className="text-[11px] text-[#9687BC] truncate">
+                    {rel.artistName} · {rel.typeLabel}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* EXCLUSIVE: "Descubrir nuevo" (0% already-heard songs) */}
+      {(discoveryItems.length > 0 || loading) && (
+        <div className="flex flex-col gap-3.5" data-testid="home-discovery-section">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <Compass className="h-4 w-4 text-[#C084FC] shrink-0" aria-hidden="true" />
+                <h3 className="font-display text-lg font-bold text-[#F5F3FF]">
+                  Descubrir nuevo
+                </h3>
+              </div>
+              <p className="text-xs text-[#9687BC] mt-0.5">
+                Canciones que aún no has escuchado, elegidas por artistas similares a los que te gustan
+              </p>
+            </div>
+            {discoveryQueue.length > 0 && (
               <button
                 type="button"
-                onClick={() => onPlayTrack(recommendedQueue[0], recommendedQueue)}
+                onClick={() => onPlayTrack(discoveryQueue[0], discoveryQueue)}
                 className="text-xs font-semibold text-[#C084FC] hover:text-[#E9D5FF] transition-colors whitespace-nowrap"
               >
                 {t.playAll}
@@ -368,35 +682,26 @@ export function HomeView({
             )}
           </div>
 
-          {recommendedItems.length > 0 ? (
+          {discoveryItems.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-              {recommendedItems.map((item, idx) => {
+              {discoveryItems.map((item) => {
                 const { track, reason } = item;
                 const isCurrent = track.id === currentTrackId;
                 const isFav = favSet.has(track.id);
-                const rankLabel = String(idx + 1).padStart(2, '0');
                 return (
                   <div
                     key={track.id}
                     onPointerDown={() => onPrefetchTrack?.(track)}
                     onMouseEnter={() => onPrefetchTrack?.(track)}
-                    className={`mx-song-row group flex items-center gap-3 rounded-xl border p-2.5 transition-colors ${
+                    className={`group flex items-center gap-3 rounded-xl border p-2.5 transition-colors ${
                       isCurrent
                         ? 'border-[#5B3C9E] bg-[#21153D]'
                         : 'border-[#251A42] bg-[#120C22] hover:border-[#3D2B6E] hover:bg-[#19112E]'
                     }`}
                   >
-                    <span
-                      className={`font-mono text-xs tabular-nums font-semibold w-5 text-center shrink-0 ${
-                        idx === 0 ? 'text-[#C084FC]' : 'text-[#7D709E]'
-                      }`}
-                    >
-                      {rankLabel}
-                    </span>
-
                     <button
                       type="button"
-                      onClick={() => onPlayTrack(track, recommendedQueue)}
+                      onClick={() => onPlayTrack(track, discoveryQueue)}
                       aria-label={
                         isCurrent && isPlaying
                           ? `${t.pause} "${track.title}"`
@@ -431,7 +736,7 @@ export function HomeView({
                     <div className="min-w-0 flex-1">
                       <button
                         type="button"
-                        onClick={() => onPlayTrack(track, recommendedQueue, true)}
+                        onClick={() => onPlayTrack(track, discoveryQueue, true)}
                         className="w-full text-left"
                       >
                         <p
@@ -455,7 +760,29 @@ export function HomeView({
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {onStartRadio && (
+                        <button
+                          type="button"
+                          onClick={() => onStartRadio(track)}
+                          title="Radio similar"
+                          aria-label={`Radio similar a "${track.title}"`}
+                          className="p-1.5 rounded-md text-[#8B7FA8] opacity-75 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#C084FC] transition-all"
+                        >
+                          <Radio className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      {onDislikeTrack && (
+                        <button
+                          type="button"
+                          onClick={() => onDislikeTrack(track)}
+                          title="No me interesa"
+                          aria-label={`No me interesa "${track.title}"`}
+                          className="p-1.5 rounded-md text-[#8B7FA8] opacity-75 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#F87171] transition-all"
+                        >
+                          <ThumbsDown className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => onToggleFavorite(track)}
@@ -468,7 +795,168 @@ export function HomeView({
                       >
                         <Heart className={`h-3.5 w-3.5 ${isFav ? 'fill-current' : ''}`} />
                       </button>
-                      <span className="font-mono text-[11px] tabular-nums text-[#8B7FA8]">
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="h-[68px] rounded-xl bg-[#140E24] border border-[#241A3D] animate-pulse"
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SEPARATED: "Volver a escuchar" (familiar favorites & top-played) */}
+      {(replayItems.length > 0 || loading) && (
+        <div className="flex flex-col gap-3.5" data-testid="home-recommended-section">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                {hasPersonalizedRecs ? (
+                  <Repeat2 className="h-4 w-4 text-[#C084FC] shrink-0" aria-hidden="true" />
+                ) : (
+                  <TrendingUp className="h-4 w-4 text-[#C084FC] shrink-0" aria-hidden="true" />
+                )}
+                <h3 className="font-display text-lg font-bold text-[#F5F3FF]">
+                  {hasPersonalizedRecs ? 'Volver a escuchar' : t.recommendedTitle}
+                </h3>
+              </div>
+              <p className="text-xs text-[#9687BC] mt-0.5">
+                {hasPersonalizedRecs
+                  ? 'Tus favoritas y las que más repites en un solo sitio'
+                  : t.recommendedSubtitleDefault}
+              </p>
+            </div>
+            {replayQueue.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onPlayTrack(replayQueue[0], replayQueue)}
+                className="text-xs font-semibold text-[#C084FC] hover:text-[#E9D5FF] transition-colors whitespace-nowrap"
+              >
+                {t.playAll}
+              </button>
+            )}
+          </div>
+
+          {replayItems.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+              {replayItems.map((item, idx) => {
+                const { track, reason } = item;
+                const isCurrent = track.id === currentTrackId;
+                const isFav = favSet.has(track.id);
+                const rankLabel = String(idx + 1).padStart(2, '0');
+                return (
+                  <div
+                    key={track.id}
+                    onPointerDown={() => onPrefetchTrack?.(track)}
+                    onMouseEnter={() => onPrefetchTrack?.(track)}
+                    className={`mx-song-row group flex items-center gap-3 rounded-xl border p-2.5 transition-colors ${
+                      isCurrent
+                        ? 'border-[#5B3C9E] bg-[#21153D]'
+                        : 'border-[#251A42] bg-[#120C22] hover:border-[#3D2B6E] hover:bg-[#19112E]'
+                    }`}
+                  >
+                    <span
+                      className={`font-mono text-xs tabular-nums font-semibold w-5 text-center shrink-0 ${
+                        idx === 0 ? 'text-[#C084FC]' : 'text-[#7D709E]'
+                      }`}
+                    >
+                      {rankLabel}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() => onPlayTrack(track, replayQueue)}
+                      aria-label={
+                        isCurrent && isPlaying
+                          ? `${t.pause} "${track.title}"`
+                          : `${t.play} "${track.title}"`
+                      }
+                      className="relative h-12 w-12 shrink-0 rounded-lg overflow-hidden bg-[#19112E] border border-[#342659]"
+                    >
+                      <img
+                        src={track.coverUrl || FALLBACK_ART}
+                        alt={track.title}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
+                            e.currentTarget.src = FALLBACK_ART;
+                          }
+                        }}
+                        className="h-full w-full object-cover"
+                      />
+                      <span
+                        className={`absolute inset-0 bg-black/50 flex items-center justify-center transition-opacity ${
+                          isCurrent ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                        }`}
+                      >
+                        {isCurrent && isPlaying ? (
+                          <Pause className="h-4 w-4 text-white fill-current" />
+                        ) : (
+                          <Play className="h-4 w-4 text-white fill-current ml-0.5" />
+                        )}
+                      </span>
+                    </button>
+
+                    <div className="min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => onPlayTrack(track, replayQueue, true)}
+                        className="w-full text-left"
+                      >
+                        <p
+                          className={`text-sm font-semibold truncate ${
+                            isCurrent ? 'text-[#C084FC]' : 'text-[#F5F3FF] hover:text-[#C084FC]'
+                          }`}
+                        >
+                          {track.title}
+                        </p>
+                      </button>
+                      <p className="text-xs text-[#A79EC4] truncate">
+                        <button
+                          type="button"
+                          onClick={() => onOpenArtist(track.artist, track.artistBrowseId)}
+                          className="hover:text-[#F5F3FF] hover:underline transition-colors"
+                        >
+                          {track.artist}
+                        </button>
+                        <span className="text-[#6F6290]"> · </span>
+                        <span className="text-[#C084FC]/90">{reasonLabelMap[reason]}</span>
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {onStartRadio && (
+                        <button
+                          type="button"
+                          onClick={() => onStartRadio(track)}
+                          title="Radio similar"
+                          aria-label={`Radio similar a "${track.title}"`}
+                          className="hidden sm:inline-flex p-1.5 rounded-md text-[#8B7FA8] opacity-0 group-hover:opacity-100 hover:text-[#C084FC] transition-all"
+                        >
+                          <Radio className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onToggleFavorite(track)}
+                        aria-label={isFav ? t.removeFav(track.title) : t.addFav(track.title)}
+                        className={`p-1.5 rounded-md transition-opacity ${
+                          isFav
+                            ? 'text-[#C084FC] opacity-100'
+                            : 'text-[#8B7FA8] opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#F5F3FF]'
+                        }`}
+                      >
+                        <Heart className={`h-3.5 w-3.5 ${isFav ? 'fill-current' : ''}`} />
+                      </button>
+                      <span className="font-mono text-[11px] tabular-nums text-[#8B7FA8] hidden sm:inline">
                         {formatDuration(track.durationSec)}
                       </span>
                     </div>
@@ -489,7 +977,7 @@ export function HomeView({
         </div>
       )}
 
-      {/* Section 2.5: "Artistas que sigues" */}
+      {/* "Artistas que sigues" */}
       {followedArtists.length > 0 && (
         <div className="flex flex-col gap-3" data-testid="home-followed-artists-section">
           <div className="flex flex-wrap items-end justify-between gap-2">
@@ -497,9 +985,7 @@ export function HomeView({
               <h3 className="font-display text-lg font-bold text-[#F5F3FF]">
                 {t.followedArtistsTitle}
               </h3>
-              <p className="text-xs text-[#9687BC] mt-0.5">
-                {t.followedArtistsSubtitle}
-              </p>
+              <p className="text-xs text-[#9687BC] mt-0.5">{t.followedArtistsSubtitle}</p>
             </div>
             <span className="font-mono text-xs tabular-nums text-[#9687BC]">
               {followedArtists.length}
@@ -535,7 +1021,7 @@ export function HomeView({
         </div>
       )}
 
-      {/* Section 3: "De tu biblioteca" (Playlist & Collection Square Cards) */}
+      {/* "De tu biblioteca" */}
       <div className="flex flex-col gap-3.5">
         <div className="flex items-center justify-between">
           <h3 className="font-display text-lg font-bold text-[#F5F3FF]">{t.fromLibrary}</h3>
@@ -637,25 +1123,23 @@ export function HomeView({
 
           <button
             type="button"
-            onClick={() => onSelectView({ type: 'explore' })}
+            onClick={() => (onOpenTop100 ? onOpenTop100() : onSelectView({ type: 'explore' }))}
             className="group flex flex-col gap-2 text-left"
           >
             <div className="aspect-square w-full rounded-xl overflow-hidden border border-[#2C204A] bg-gradient-to-br from-[#311560] via-[#1B1036] to-[#0E091A] flex items-center justify-center group-hover:border-[#9333EA] transition-colors">
-              <Compass className="h-10 w-10 text-[#A855F7]" aria-hidden="true" />
+              <Globe2 className="h-10 w-10 text-[#A855F7]" aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <p className="text-sm font-semibold text-[#F5F3FF] truncate group-hover:text-[#C084FC] transition-colors">
-                {t.exploreHits}
+                Top 100 países
               </p>
-              <p className="text-xs text-[#9687BC] truncate">
-                MeloDix · Streaming HD
-              </p>
+              <p className="text-xs text-[#9687BC] truncate">Éxitos en 15 países</p>
             </div>
           </button>
         </div>
       </div>
 
-      {/* Section 4: "Mixes de canciones" (3-column compact song grid + "Reproducir todo") */}
+      {/* "Mixes de canciones" */}
       <div className="flex flex-col gap-3.5">
         <div className="flex items-center justify-between">
           <h3 className="font-display text-lg font-bold text-[#F5F3FF]">{t.songMixes}</h3>
@@ -744,11 +1228,7 @@ export function HomeView({
                   <button
                     type="button"
                     onClick={() => onToggleFavorite(track)}
-                    aria-label={
-                      isFav
-                        ? t.removeFav(track.title)
-                        : t.addFav(track.title)
-                    }
+                    aria-label={isFav ? t.removeFav(track.title) : t.addFav(track.title)}
                     className={`p-1.5 rounded-md transition-opacity ${
                       isFav
                         ? 'text-[#C084FC] opacity-100'
@@ -772,12 +1252,10 @@ export function HomeView({
         </div>
       </div>
 
-      {/* Section 5: "Tendencias y descubrimientos" */}
+      {/* "Tendencias y descubrimientos" */}
       <div className="flex flex-col gap-3.5">
         <div className="flex items-center justify-between">
-          <h3 className="font-display text-lg font-bold text-[#F5F3FF]">
-            {t.trendingTitle}
-          </h3>
+          <h3 className="font-display text-lg font-bold text-[#F5F3FF]">{t.trendingTitle}</h3>
           <div className="flex items-center gap-4">
             {onOpenSpanishCatalog && (
               <button
@@ -814,43 +1292,43 @@ export function HomeView({
                     onClick={() => onPlayTrack(track, discoveryRow, true)}
                     className="group flex flex-col gap-1.5 text-left"
                   >
-                <div className="relative aspect-square w-full rounded-xl overflow-hidden border border-[#2C204A] bg-[#140E24] group-hover:border-[#9333EA] transition-colors">
-                  <img
-                    src={track.coverUrl || FALLBACK_ART}
-                    alt={`Portada de ${track.title}`}
-                    referrerPolicy="no-referrer"
-                    onError={(e) => {
-                      if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
-                        e.currentTarget.src = FALLBACK_ART;
-                      }
-                    }}
-                    className="h-full w-full object-cover"
-                  />
-                  <span
-                    className={`absolute bottom-2 right-2 h-8 w-8 rounded-full bg-[#9333EA] text-white flex items-center justify-center shadow-md transition-opacity ${
-                      isCurrent ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                    }`}
-                  >
-                    {isCurrent && isPlaying ? (
-                      <Pause className="h-3.5 w-3.5 fill-current" />
-                    ) : (
-                      <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
-                    )}
-                  </span>
-                </div>
-                <p
-                  className={`text-xs font-medium truncate ${
-                    isCurrent ? 'text-[#C084FC]' : 'text-[#F5F3FF]'
-                  }`}
-                >
-                  {track.title}
-                </p>
-                <p className="text-[11px] text-[#9687BC] truncate">
-                  {track.artist} · {formatDuration(track.durationSec)}
-                </p>
-              </button>
-            );
-          })}
+                    <div className="relative aspect-square w-full rounded-xl overflow-hidden border border-[#2C204A] bg-[#140E24] group-hover:border-[#9333EA] transition-colors">
+                      <img
+                        src={track.coverUrl || FALLBACK_ART}
+                        alt={`Portada de ${track.title}`}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
+                            e.currentTarget.src = FALLBACK_ART;
+                          }
+                        }}
+                        className="h-full w-full object-cover"
+                      />
+                      <span
+                        className={`absolute bottom-2 right-2 h-8 w-8 rounded-full bg-[#9333EA] text-white flex items-center justify-center shadow-md transition-opacity ${
+                          isCurrent ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                        }`}
+                      >
+                        {isCurrent && isPlaying ? (
+                          <Pause className="h-3.5 w-3.5 fill-current" />
+                        ) : (
+                          <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                        )}
+                      </span>
+                    </div>
+                    <p
+                      className={`text-xs font-medium truncate ${
+                        isCurrent ? 'text-[#C084FC]' : 'text-[#F5F3FF]'
+                      }`}
+                    >
+                      {track.title}
+                    </p>
+                    <p className="text-[11px] text-[#9687BC] truncate">
+                      {track.artist} · {formatDuration(track.durationSec)}
+                    </p>
+                  </button>
+                );
+              })}
         </div>
       </div>
     </section>

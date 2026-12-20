@@ -14,6 +14,7 @@ import {
   Pause,
   Play,
   Plus,
+  Radio,
   Repeat,
   Repeat1,
   Shuffle,
@@ -21,10 +22,11 @@ import {
   SkipForward,
   SlidersHorizontal,
   Sparkles,
+  ThumbsDown,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { AppLanguage, RepeatMode, Track } from '../types/music';
+import type { AppLanguage, QueueVarietyMode, RepeatMode, Track } from '../types/music';
 import {
   DEFAULT_GLASS_PALETTE,
   extractDominantColor,
@@ -78,6 +80,10 @@ interface TransportBarProps {
   isGlassTheme?: boolean;
   glassPalette?: AdaptivePalette;
   language?: AppLanguage;
+  queueVarietyMode?: QueueVarietyMode;
+  onCycleVarietyMode?: () => void;
+  onStartRadio?: () => void;
+  onDislikeCurrent?: () => void;
 }
 
 export const TransportBar = memo(function TransportBar({
@@ -112,6 +118,10 @@ export const TransportBar = memo(function TransportBar({
   isGlassTheme = false,
   glassPalette = DEFAULT_GLASS_PALETTE,
   language = 'es',
+  queueVarietyMode = 'balanced',
+  onCycleVarietyMode,
+  onStartRadio,
+  onDislikeCurrent,
 }: TransportBarProps) {
   const bundle = getTranslations(language);
   const t = bundle.transport;
@@ -127,7 +137,6 @@ export const TransportBar = memo(function TransportBar({
   const handleRef = useRef<HTMLDivElement | null>(null);
   const sheetContentRef = useRef<HTMLDivElement | null>(null);
   const sheetHeaderRef = useRef<HTMLDivElement | null>(null);
-  const coverRef = useRef<HTMLDivElement | null>(null);
 
   const hasTrackRef = useRef(Boolean(currentTrack));
   const hideOnMobileRef = useRef(hideOnMobile);
@@ -276,7 +285,6 @@ export const TransportBar = memo(function TransportBar({
     const handleEl = handleRef.current;
     const contentEl = sheetContentRef.current;
     const headerEl = sheetHeaderRef.current;
-    const coverEl = coverRef.current;
     const footerEl = footerRef.current;
 
     const safeMax = Math.max(200, maxLiftPx);
@@ -319,12 +327,6 @@ export const TransportBar = memo(function TransportBar({
     if (headerEl) {
       headerEl.style.transition = 'none';
       headerEl.style.opacity = visible ? '1' : '0';
-    }
-
-    if (coverEl) {
-      const scale = 0.96 + progress * 0.04;
-      coverEl.style.transition = transformTransition;
-      coverEl.style.transform = `translate3d(0, 0, 0) scale(${scale.toFixed(4)})`;
     }
 
     if (footerEl) {
@@ -385,28 +387,25 @@ export const TransportBar = memo(function TransportBar({
       g.velocityY = 0;
 
       if (cameFromSwipe && sheetRef.current) {
-        // Keep the sheet fully covering the viewport while LyricsView paints underneath
+        // Keep the sheet fully covering the viewport until LyricsView is mounted and painted,
+        // then remove it cleanly in one frame to avoid double-shadow/double-cover flicker.
         applySheetStyles(g.maxLiftPx, g.maxLiftPx, 0, true);
-        handoverRafRef.current = window.requestAnimationFrame(() => {
-          handoverRafRef.current = window.requestAnimationFrame(() => {
+        const startedAt = performance.now();
+        let readyPaintedFrames = 0;
+        const waitForLyricsPaint = () => {
+          const stageReady = Boolean(document.querySelector('[data-lyrics-stage="true"]'));
+          if (stageReady) {
+            readyPaintedFrames += 1;
+          }
+          if (readyPaintedFrames >= 2 || performance.now() - startedAt > 420) {
             handoverRafRef.current = null;
-            const sheetEl = sheetRef.current;
-            const backdropEl = backdropRef.current;
-            if (sheetEl) {
-              sheetEl.style.transition = 'opacity 140ms ease-out';
-              sheetEl.style.opacity = '0';
-            }
-            if (backdropEl) {
-              backdropEl.style.transition = 'opacity 140ms ease-out';
-              backdropEl.style.opacity = '0';
-            }
-            handoverTimerRef.current = window.setTimeout(() => {
-              handoverTimerRef.current = null;
-              applySheetStyles(0, g.maxLiftPx, 0, false);
-              setSheetHolding(false);
-            }, 150);
-          });
-        });
+            applySheetStyles(0, g.maxLiftPx, 0, false);
+            setSheetHolding(false);
+            return;
+          }
+          handoverRafRef.current = window.requestAnimationFrame(waitForLyricsPaint);
+        };
+        handoverRafRef.current = window.requestAnimationFrame(waitForLyricsPaint);
       } else {
         setSheetHolding(false);
         applySheetStyles(0, g.maxLiftPx, 0, false);
@@ -425,7 +424,7 @@ export const TransportBar = memo(function TransportBar({
         handoverRafRef.current = null;
       }
     };
-  }, [hideOnMobile, currentTrack]);
+  }, [hideOnMobile, currentTrack?.id]);
 
   // Pre-attach non-passive touch listeners so vertical finger tracking is 1:1 with zero scroll hijack or React re-renders
   useEffect(() => {
@@ -728,16 +727,11 @@ export const TransportBar = memo(function TransportBar({
               <div className="flex-1 min-h-0 flex flex-col justify-between pt-2 pb-1">
                 {/* Centered Artwork + Lyric teaser placeholder so artwork Y-position matches LyricsView */}
                 <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-4 w-full max-w-[344px] mx-auto">
-                  <div
-                    ref={coverRef}
-                    className="w-[min(86vw,43dvh)] max-w-[344px] aspect-square rounded-2xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.62)] ring-1 ring-white/10 bg-[#12141C] shrink-0 will-change-transform"
-                    style={{ transform: 'translate3d(0, 0, 0) scale(0.96)' }}
-                  >
+                  <div className="w-[min(86vw,43dvh)] max-w-[344px] aspect-square rounded-2xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.62)] ring-1 ring-white/10 bg-[#12141C] shrink-0">
                     <img
                       src={currentTrack.coverUrl && !sheetArtError ? currentTrack.coverUrl : FALLBACK_ART}
                       alt=""
                       loading="eager"
-                      decoding="sync"
                       fetchPriority="high"
                       draggable={false}
                       referrerPolicy="no-referrer"
@@ -1004,6 +998,29 @@ export const TransportBar = memo(function TransportBar({
               <Shuffle className="h-4 w-4 lg:h-[18px] lg:w-[18px]" />
             </button>
 
+            {onCycleVarietyMode && (
+              <button
+                type="button"
+                data-no-swipe="true"
+                onClick={onCycleVarietyMode}
+                title={
+                  queueVarietyMode === 'discover'
+                    ? 'Cola: Descubrir nuevo (clic para cambiar)'
+                    : queueVarietyMode === 'favorites'
+                      ? 'Cola: Mis favoritos (clic para cambiar)'
+                      : 'Cola: Equilibrado (clic para cambiar)'
+                }
+                aria-label={`Modo de variedad de cola: ${queueVarietyMode}`}
+                className="hidden lg:inline-flex items-center px-2 py-1 rounded-md text-[10px] font-semibold tracking-wide border border-[#322454] bg-[#160F2A] text-[#C4B5FD] hover:text-white hover:border-[#7E22CE] transition-colors whitespace-nowrap"
+              >
+                {queueVarietyMode === 'discover'
+                  ? 'Descubrir'
+                  : queueVarietyMode === 'favorites'
+                    ? 'Favoritos'
+                    : 'Mix'}
+              </button>
+            )}
+
             <button
               type="button"
               data-no-swipe="true"
@@ -1087,8 +1104,32 @@ export const TransportBar = memo(function TransportBar({
           </div>
         </div>
 
-        {/* Right: Lyrics, EQ & Volume (anchored to right edge on desktop) */}
-        <div className="hidden md:flex items-center justify-end gap-1.5 lg:gap-2.5 min-w-0">
+        {/* Right: Radio, Dislike, Lyrics, EQ & Volume (anchored to right edge on desktop) */}
+        <div className="hidden md:flex items-center justify-end gap-1 lg:gap-2 min-w-0">
+          {currentTrack && onStartRadio && (
+            <button
+              type="button"
+              onClick={onStartRadio}
+              title="Iniciar radio similar"
+              aria-label={`Radio similar a "${currentTrack.title}"`}
+              className="hidden lg:inline-flex p-2 rounded-full text-[#B6A9D6] hover:text-[#C084FC] transition-colors"
+            >
+              <Radio className="h-4 w-4 lg:h-[18px] lg:w-[18px]" />
+            </button>
+          )}
+
+          {currentTrack && onDislikeCurrent && (
+            <button
+              type="button"
+              onClick={onDislikeCurrent}
+              title="No me interesa esta canción"
+              aria-label={`No me interesa "${currentTrack.title}"`}
+              className="hidden lg:inline-flex p-2 rounded-full text-[#B6A9D6] hover:text-[#F87171] transition-colors"
+            >
+              <ThumbsDown className="h-4 w-4 lg:h-[18px] lg:w-[18px]" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onToggleLyrics}

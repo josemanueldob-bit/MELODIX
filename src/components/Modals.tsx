@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Playlist, Track } from '../types/music';
+import { nativeReadClipboardText } from '../services/nativeMedia';
 import {
   detectExternalPlaylistUrl,
   extractYouTubePlaylistId,
@@ -286,40 +287,62 @@ export function NewPlaylistModal({ open, onClose, onCreate, onImport }: NewPlayl
   };
 
   const handlePasteFromClipboard = async (target: 'url' | 'text') => {
+    const targetEl = target === 'url' ? urlInputRef.current : textInputRef.current;
     const focusTarget = () => {
+      targetEl?.focus();
+    };
+    const applyPastedText = (rawText: string) => {
+      setImportError('');
       if (target === 'url') {
-        urlInputRef.current?.focus();
+        setUrlInput(rawText.trim());
       } else {
-        textInputRef.current?.focus();
+        setTextInput((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')}\n${rawText}` : rawText));
       }
     };
 
-    try {
-      if (!navigator.clipboard?.readText) {
-        focusTarget();
-        setImportError(
-          'Tu navegador bloquea el botón Pegar aquí. Mantén pulsado el cuadro o usa Ctrl+V para pegar.',
-        );
-        return;
-      }
-      const clipText = await navigator.clipboard.readText();
-      if (!clipText.trim()) {
+    // 1. Native Android ClipboardManager bridge (bypasses WebView permission limits in APK)
+    const nativeText = await nativeReadClipboardText();
+    if (nativeText !== null) {
+      if (!nativeText.trim()) {
         focusTarget();
         setImportError('El portapapeles está vacío.');
         return;
       }
-      setImportError('');
-      if (target === 'url') {
-        setUrlInput(clipText.trim());
-      } else {
-        setTextInput((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')}\n${clipText}` : clipText));
+      applyPastedText(nativeText);
+      return;
+    }
+
+    // 2. Standard Web Clipboard API
+    try {
+      if (navigator.clipboard?.readText) {
+        const clipText = await navigator.clipboard.readText();
+        if (!clipText.trim()) {
+          focusTarget();
+          setImportError('El portapapeles está vacío.');
+          return;
+        }
+        applyPastedText(clipText);
+        return;
       }
     } catch {
-      focusTarget();
-      setImportError(
-        'No se pudo leer el portapapeles automáticamente. Mantén pulsado el cuadro o usa Ctrl+V.',
-      );
+      // Fall through to execCommand fallback below
     }
+
+    // 3. Legacy execCommand('paste') fallback (works in some WebViews / Electron)
+    try {
+      focusTarget();
+      if (typeof document.execCommand === 'function' && document.execCommand('paste')) {
+        setImportError('');
+        return;
+      }
+    } catch {
+      // Fall through to manual hint below
+    }
+
+    focusTarget();
+    setImportError(
+      'No se pudo leer el portapapeles automáticamente. Mantén pulsado el cuadro o usa Ctrl+V.',
+    );
   };
 
   const handleConfirmImport = () => {

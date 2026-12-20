@@ -302,43 +302,56 @@ export function LyricsView({
     return subscribeOfflineCache(sync);
   }, [track?.id]);
 
-  const fetchLyrics = useCallback(async (trackTitle: string, artistName: string, albumName?: string) => {
-    if (!trackTitle.trim()) return;
-    const memHit = getCachedLyrics(trackTitle, artistName, albumName);
-    if (memHit) {
-      setPayload(memHit);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    try {
-      if (
-        track?.id &&
-        trackTitle.trim().toLowerCase() === track.title.trim().toLowerCase() &&
-        artistName.trim().toLowerCase() === track.artist.trim().toLowerCase()
-      ) {
-        const cached = await getOfflineLyrics(track.id);
-        if (cached) {
-          setCachedLyrics(trackTitle, artistName, cached, albumName);
-          setPayload(cached);
-          setLoading(false);
-          return;
-        }
+  const fetchLyrics = useCallback(
+    async (trackTitle: string, artistName: string, albumName?: string, durationSec?: number) => {
+      if (!trackTitle.trim()) return;
+      const validDur =
+        typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec >= 15
+          ? Math.round(durationSec)
+          : 0;
+      const memHit = getCachedLyrics(trackTitle, artistName, albumName);
+      const memMismatch =
+        memHit &&
+        validDur > 0 &&
+        typeof memHit.matchedDurationSec === 'number' &&
+        memHit.matchedDurationSec > 0 &&
+        Math.abs(memHit.matchedDurationSec - validDur) >= 3;
+      if (memHit && !memMismatch) {
+        setPayload(memHit);
+        setLoading(false);
+        return;
       }
-      const data = await fetchLyricsCached(trackTitle, artistName, albumName);
-      setPayload(data);
-    } catch {
-      setPayload({
-        found: false,
-        instrumental: false,
-        syncedLyrics: null,
-        plainLyrics: null,
-        error: 'No se pudo consultar LRCLIB en este momento.',
-      });
-    } finally {
-      setLoading(false);
-    }
-  }, [track?.id]);
+      setLoading(true);
+      try {
+        if (
+          track?.id &&
+          trackTitle.trim().toLowerCase() === track.title.trim().toLowerCase() &&
+          artistName.trim().toLowerCase() === track.artist.trim().toLowerCase()
+        ) {
+          const cached = await getOfflineLyrics(track.id);
+          if (cached) {
+            setCachedLyrics(trackTitle, artistName, cached, albumName);
+            setPayload(cached);
+            setLoading(false);
+            return;
+          }
+        }
+        const data = await fetchLyricsCached(trackTitle, artistName, albumName, validDur || undefined);
+        setPayload(data);
+      } catch {
+        setPayload({
+          found: false,
+          instrumental: false,
+          syncedLyrics: null,
+          plainLyrics: null,
+          error: 'No se pudo consultar LRCLIB en este momento.',
+        });
+      } finally {
+        setLoading(false);
+      }
+    },
+    [track?.id],
+  );
 
   // Mobile swipe-down to dismiss & swipe artwork left/right to skip track (zero re-renders per frame)
   useEffect(() => {
@@ -531,13 +544,26 @@ export function LyricsView({
     };
   }, []);
 
+  const durationRetryKeyRef = useRef<string>('');
   useEffect(() => {
     if (!track) {
       setPayload(null);
       setAdaptiveRgb(DEFAULT_RGB);
+      durationRetryKeyRef.current = '';
       return;
     }
     const cached = getCachedLyrics(track.title, track.artist, track.album);
+    const validDur =
+      typeof track.durationSec === 'number' && Number.isFinite(track.durationSec) && track.durationSec >= 15
+        ? Math.round(track.durationSec)
+        : 0;
+    const durMismatch =
+      cached &&
+      validDur > 0 &&
+      typeof cached.matchedDurationSec === 'number' &&
+      cached.matchedDurationSec > 0 &&
+      Math.abs(cached.matchedDurationSec - validDur) >= 3;
+    const retryKey = `${track.id}::${Math.round(validDur / 2) * 2}`;
     if (cached) {
       setPayload(cached);
     }
@@ -548,8 +574,9 @@ export function LyricsView({
     setTranslationMode('off');
     setTranslatedLines(null);
     setTranslationError('');
-    if (!cached) {
-      void fetchLyrics(track.title, track.artist, track.album);
+    if (!cached || (durMismatch && durationRetryKeyRef.current !== retryKey)) {
+      durationRetryKeyRef.current = retryKey;
+      void fetchLyrics(track.title, track.artist, track.album, validDur || undefined);
     }
   }, [track, fetchLyrics]);
 
@@ -714,7 +741,7 @@ export function LyricsView({
   const handleManualSearch = (e: FormEvent) => {
     e.preventDefault();
     if (!manualTrack.trim()) return;
-    void fetchLyrics(manualTrack, manualArtist);
+    void fetchLyrics(manualTrack, manualArtist, undefined, track?.durationSec);
     setShowManualSearch(false);
   };
 
@@ -899,6 +926,7 @@ export function LyricsView({
   return (
     <section
       ref={stageRef}
+      data-lyrics-stage="true"
       aria-label={`Reproductor y letra de ${track.title}`}
       className={`relative overflow-hidden select-none ${
         isGlassTheme
@@ -1062,7 +1090,6 @@ export function LyricsView({
                 src={artSrc}
                 alt={`Portada de ${track.album || track.title}`}
                 loading="eager"
-                decoding="sync"
                 draggable={false}
                 referrerPolicy="no-referrer"
                 fetchPriority="high"
@@ -1259,13 +1286,13 @@ export function LyricsView({
                               }
                             : undefined
                         }
-                        className={`text-left transition-all duration-300 ${
+                        className={`w-full min-w-0 max-w-full text-left break-words transition-all duration-300 ${
                           isActive
                             ? `${mobileActiveSizeClass} text-white font-bold scale-[1.015] origin-left`
                             : `${mobileIdleSizeClass} text-white font-medium hover:opacity-95`
                         }`}
                       >
-                        <span className="block">
+                        <span className="block min-w-0 max-w-full break-words">
                           {isActive && proLyricsEnabled ? (
                             <KaraokeLyricLine
                               line={line}
@@ -1319,7 +1346,7 @@ export function LyricsView({
                   <div className="flex items-center gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => fetchLyrics(track.title, track.artist, track.album)}
+                      onClick={() => fetchLyrics(track.title, track.artist, track.album, track.durationSec)}
                       className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white/15 text-[11px] font-medium text-white"
                     >
                       <RefreshCw className="h-3 w-3" aria-hidden="true" />
@@ -2021,7 +2048,7 @@ export function LyricsView({
           </form>
         )}
 
-        <div className="flex-1 min-h-0 overflow-y-auto melodix-scroll lyrics-mask pr-1 py-8">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden melodix-scroll lyrics-mask pl-1 pr-5 py-8">
           {loading ? (
             <div className={`flex flex-col gap-6 py-8 animate-pulse ${alignClass}`}>
               {Array.from({ length: 7 }).map((_, i) => (
@@ -2069,7 +2096,7 @@ export function LyricsView({
                           }
                         : undefined
                     }
-                    className={`group ${
+                    className={`group w-full min-w-0 ${
                       isFullscreen ? 'max-w-4xl' : 'max-w-2xl'
                     } transition-all duration-300 flex items-baseline gap-3 ${originClass} ${
                       preferences.lyricsAlign === 'right'
@@ -2092,9 +2119,9 @@ export function LyricsView({
                         {formatDuration(line.timeSec)}
                       </span>
                     )}
-                    <span className="flex flex-col gap-1">
+                    <span className="flex flex-col gap-1 min-w-0 max-w-full">
                       <span
-                        className={`font-display tracking-tight leading-[1.22] transition-all duration-300 ${
+                        className={`font-display tracking-tight leading-[1.22] break-words transition-all duration-300 ${
                           isActive
                             ? `${activeSizeClass} font-bold text-white drop-shadow-[0_4px_22px_rgba(0,0,0,0.45)]`
                             : `${idleSizeClass} font-semibold`
@@ -2171,7 +2198,7 @@ export function LyricsView({
               <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => fetchLyrics(track.title, track.artist, track.album)}
+                  onClick={() => fetchLyrics(track.title, track.artist, track.album, track.durationSec)}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-white/25 bg-black/20 text-xs font-medium text-white hover:bg-white/15"
                 >
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />

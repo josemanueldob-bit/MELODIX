@@ -14,6 +14,13 @@ import {
   nativeAudioSetVolume,
 } from '../services/nativeMedia';
 import type { SynthComposition, Track } from '../types/music';
+import {
+  detectStreamProviderKey,
+  getAdaptiveStreamFailoverMs,
+  getNetworkConnection,
+  recordProviderSlowOrFail,
+  recordProviderSuccess,
+} from '../utils/streamHealth';
 
 function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
@@ -164,6 +171,8 @@ export class SonataAudioEngine {
   private remoteRetryCount = 0;
   private remoteRetryTimer: number | null = null;
   private visibilityHandler: (() => void) | null = null;
+  private networkRecoveryHandler: (() => void) | null = null;
+  private networkRecoveryTimer: number | null = null;
   private synthStepAccumulatorMs = 0;
   private synthStepIndex = 0;
 
@@ -202,6 +211,57 @@ export class SonataAudioEngine {
         }
       };
       document.addEventListener('visibilitychange', this.visibilityHandler);
+    }
+
+    if (typeof window !== 'undefined') {
+      this.networkRecoveryHandler = () => {
+        if (!this.isPlaying || !this.currentTrack) return;
+        if (this.networkRecoveryTimer !== null) {
+          window.clearTimeout(this.networkRecoveryTimer);
+        }
+        const savedPos = Math.max(0, this.currentTimeSec || 0);
+        const expectedTrackId = this.currentTrack.id;
+        // Brief settle delay lets Wi-Fi <-> cellular handover finish cleanly
+        this.networkRecoveryTimer = window.setTimeout(() => {
+          this.networkRecoveryTimer = null;
+          if (!this.isPlaying || !this.currentTrack || this.currentTrack.id !== expectedTrackId) {
+            return;
+          }
+          if (this.activeMode === 'remote' && this.remoteAudioEl) {
+            const el = this.remoteAudioEl;
+            const needsRecovery = el.paused || Boolean(el.error) || el.readyState < 2;
+            if (!needsRecovery) return;
+            const restoreAt = Math.max(savedPos, this.currentTimeSec || 0);
+            try {
+              el.load();
+              if (restoreAt > 0.5) {
+                const onMeta = () => {
+                  try {
+                    el.currentTime = restoreAt;
+                  } catch {
+                    // Ignore seek errors
+                  }
+                };
+                el.addEventListener('loadedmetadata', onMeta, { once: true });
+              }
+              void el.play().catch(() => {
+                this.retryRemotePlayback(this.currentTrack!, el);
+              });
+            } catch {
+              this.retryRemotePlayback(this.currentTrack!, el);
+            }
+          } else if (this.activeMode === 'native') {
+            try {
+              nativeAudioResume();
+            } catch {
+              // Ignore native resume errors
+            }
+          }
+        }, 380);
+      };
+      window.addEventListener('online', this.networkRecoveryHandler);
+      const conn = getNetworkConnection();
+      conn?.addEventListener?.('change', this.networkRecoveryHandler);
     }
   }
 
@@ -438,6 +498,12 @@ export class SonataAudioEngine {
       this.remoteRetryCount = 0;
       this.clearRemoteRetryTimer();
       this.clearRemoteStallTimer();
+      const provider = detectStreamProviderKey(
+        this.currentTrack?.streamUrl,
+        this.currentTrack?.streamProvider,
+      );
+      const latency = this.lastTrackLoadMs > 0 ? Math.max(0, performance.now() - this.lastTrackLoadMs) : undefined;
+      recordProviderSuccess(provider, latency);
       this.notifyPlaybackStarted();
     });
     el.addEventListener('canplay', () => {
@@ -467,6 +533,11 @@ export class SonataAudioEngine {
       if (el !== this.remoteAudioEl) return;
       this.clearRemoteStallTimer();
       if (this.activeMode === 'remote' && this.currentTrack) {
+        const provider = detectStreamProviderKey(
+          this.currentTrack.streamUrl,
+          this.currentTrack.streamProvider,
+        );
+        recordProviderSlowOrFail(provider, true);
         const isHidden = typeof document !== 'undefined' && document.hidden;
         if (this.retryRemotePlayback(this.currentTrack, el)) {
           return;
@@ -1407,9 +1478,11 @@ export class SonataAudioEngine {
       return;
     }
 
-    const isScStream = Boolean(track.streamUrl?.startsWith('/api/music/sc-stream'));
-    const softTimeoutMs = isHidden ? 12000 : isScStream ? 6500 : 4500;
-    const hardTimeoutMs = isHidden ? 20000 : isScStream ? 11000 : 8500;
+    const provider = detectStreamProviderKey(track.streamUrl, track.streamProvider);
+    const { softTimeoutMs, hardTimeoutMs } = getAdaptiveStreamFailoverMs({
+      provider,
+      isHidden,
+    });
 
     // Fast failover if the remote server hasn't delivered even the first frame
     this.remoteSoftStallTimer = window.setTimeout(() => {
@@ -1421,6 +1494,7 @@ export class SonataAudioEngine {
         this.remoteAudioEl &&
         this.remoteAudioEl.readyState < 2
       ) {
+        recordProviderSlowOrFail(provider, false);
         if (typeof document !== 'undefined' && document.hidden) {
           this.retryRemotePlayback(track, this.remoteAudioEl);
           return;
@@ -1440,6 +1514,7 @@ export class SonataAudioEngine {
         this.remoteAudioEl &&
         this.remoteAudioEl.readyState < 3
       ) {
+        recordProviderSlowOrFail(provider, true);
         if (typeof document !== 'undefined' && document.hidden) {
           this.retryRemotePlayback(track, this.remoteAudioEl);
           return;
@@ -1626,6 +1701,16 @@ export class SonataAudioEngine {
     if (this.visibilityHandler && typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.visibilityHandler);
       this.visibilityHandler = null;
+    }
+    if (this.networkRecoveryTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.networkRecoveryTimer);
+      this.networkRecoveryTimer = null;
+    }
+    if (this.networkRecoveryHandler && typeof window !== 'undefined') {
+      window.removeEventListener('online', this.networkRecoveryHandler);
+      const conn = getNetworkConnection();
+      conn?.removeEventListener?.('change', this.networkRecoveryHandler);
+      this.networkRecoveryHandler = null;
     }
     if (this.audioEl) {
       this.audioEl.pause();
