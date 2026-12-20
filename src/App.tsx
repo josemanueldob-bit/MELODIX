@@ -4128,6 +4128,98 @@ export default function App() {
     [navigateTo],
   );
 
+  const handleTvAddToQueue = useCallback((track: Track) => {
+    setSavedStreamTracks((prev) =>
+      prev.some((t) => t.id === track.id) || track.sourceType !== 'stream' ? prev : [track, ...prev],
+    );
+    const base = playbackQueueRef.current.length > 0
+      ? playbackQueueRef.current
+      : currentTrackRef.current
+        ? [currentTrackRef.current]
+        : [];
+    const nextQueue = [...base.filter((t) => t.id !== track.id), track];
+    playbackQueueRef.current = nextQueue;
+    setStreamSessionTracks(nextQueue);
+  }, []);
+
+  const handleTvPlayNext = useCallback((track: Track) => {
+    setSavedStreamTracks((prev) =>
+      prev.some((t) => t.id === track.id) || track.sourceType !== 'stream' ? prev : [track, ...prev],
+    );
+    const curId = currentTrackIdRef.current;
+    const base = playbackQueueRef.current.filter((t) => t.id !== track.id);
+    const curIdx = curId ? base.findIndex((t) => t.id === curId) : -1;
+    const nextQueue =
+      curIdx >= 0
+        ? [...base.slice(0, curIdx + 1), track, ...base.slice(curIdx + 1)]
+        : currentTrackRef.current
+          ? [currentTrackRef.current, track, ...base.filter((t) => t.id !== currentTrackRef.current?.id)]
+          : [track, ...base];
+    playbackQueueRef.current = nextQueue;
+    setStreamSessionTracks(nextQueue);
+  }, []);
+
+  const handleTvRemoveFromQueue = useCallback((trackId: string) => {
+    const nextQueue = playbackQueueRef.current.filter((t) => t.id !== trackId);
+    playbackQueueRef.current = nextQueue;
+    setStreamSessionTracks(nextQueue);
+  }, []);
+
+  const handleTvClearQueue = useCallback(() => {
+    const keep = currentTrackRef.current ? [currentTrackRef.current] : [];
+    playbackQueueRef.current = keep;
+    setStreamSessionTracks(keep);
+  }, []);
+
+  const handleTvSaveQueueAsPlaylist = useCallback(
+    (tracks: Track[]) => {
+      if (tracks.length === 0) return;
+      const nowLabel = new Date().toLocaleDateString(
+        preferences.language === 'en' ? 'en-US' : 'es-ES',
+        { day: '2-digit', month: 'short' },
+      );
+      const name =
+        preferences.language === 'en' ? `TV Session · ${nowLabel}` : `Sesión TV · ${nowLabel}`;
+      const desc =
+        preferences.language === 'en'
+          ? 'Saved from MeloDix TV queue'
+          : 'Guardada desde la cola de MeloDix TV';
+      const base = createPlaylistRecord(name, desc);
+      if (!base) return;
+      const uniqueIds = Array.from(new Set(tracks.map((t) => t.id)));
+      const created: Playlist = { ...base, trackIds: uniqueIds };
+
+      setSavedStreamTracks((prev) => {
+        const existingIds = new Set(prev.map((t) => t.id));
+        const additions = tracks.filter(
+          (t) => t.sourceType === 'stream' && !existingIds.has(t.id),
+        );
+        return additions.length > 0 ? [...additions, ...prev] : prev;
+      });
+      setTrackAddedAtMap(recordTrackAddedTimestamps(uniqueIds));
+      setPlaylists((prev) => [...prev, created]);
+
+      const uid = currentUserRef.current?.uid;
+      if (uid) {
+        const favSet = new Set(favoriteIdsRef.current);
+        void Promise.all([
+          syncPlaylistUpsert(uid, created, true),
+          ...tracks.map((t) => syncSavedTrack(uid, t, favSet.has(t.id))),
+        ]).catch((err) => {
+          console.error('Error guardando sesión TV en Firestore:', err);
+        });
+      }
+    },
+    [preferences.language],
+  );
+
+  const handleTvExtendRadio = useCallback(
+    (seedTrack: Track) => {
+      void extendRadioQueue(seedTrack, false);
+    },
+    [extendRadioQueue],
+  );
+
   const handleCreateWrappedPlaylist = useCallback(
     (year: number, tracks: Track[]) => {
       if (tracks.length === 0) return;
@@ -6536,6 +6628,7 @@ export default function App() {
             feed={homeFeed}
             feedLoading={feedLoading}
             allTracks={allKnownTracks}
+            queue={streamSessionTracks}
             playlists={playlists}
             favoriteIds={favoriteIds}
             currentTrack={currentTrack}
@@ -6579,6 +6672,12 @@ export default function App() {
               navigateTo({ type: 'home' });
             }}
             onRetryFeed={loadFeed}
+            onAddToQueue={handleTvAddToQueue}
+            onPlayNext={handleTvPlayNext}
+            onRemoveFromQueue={handleTvRemoveFromQueue}
+            onClearQueue={handleTvClearQueue}
+            onSaveQueueAsPlaylist={handleTvSaveQueueAsPlaylist}
+            onStartRadio={handleTvExtendRadio}
           />
         </Suspense>
       )}

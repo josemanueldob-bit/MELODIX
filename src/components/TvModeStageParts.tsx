@@ -4,9 +4,9 @@
  */
 
 import { memo, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { Loader2 } from 'lucide-react';
+import { ArrowUpToLine, ListMusic, ListPlus, Loader2, Music, Radio, Trash2, UserRound, X } from 'lucide-react';
 import { KaraokeLyricLine } from './KaraokeLyricLine';
-import type { AppPreferences, LyricLine, LyricsPayload } from '../types/music';
+import type { AppPreferences, LyricLine, LyricsPayload, Track } from '../types/music';
 import type { AdaptiveRgb } from '../utils/coverColor';
 import { getActiveLyricIndex } from '../utils/lyrics';
 import { getPlaybackTimeSec, usePlaybackTimeSec } from '../utils/playbackClock';
@@ -387,20 +387,75 @@ export const TvNowPlayingLyricsStage = memo(function TvNowPlayingLyricsStage({
   );
 });
 
+export type SleepTimerMinutes = 0 | 15 | 30 | 45 | 60;
+
+export const SLEEP_TIMER_OPTIONS: SleepTimerMinutes[] = [0, 15, 30, 45, 60];
+
+export function formatSleepTimerRemaining(remainingMs: number): string {
+  const totalSec = Math.max(0, Math.ceil(remainingMs / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  if (mins >= 60) {
+    const hrs = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    return `${hrs}h ${remMins}m`;
+  }
+  return mins > 0 ? `${mins}:${String(secs).padStart(2, '0')}` : `0:${String(secs).padStart(2, '0')}`;
+}
+
+/** Lightweight GPU-composited 3-bar equalizer indicator for active tracks on TV. */
+export const TvEqualizerBars = memo(function TvEqualizerBars({
+  playing,
+  reducedMotion = false,
+  className = '',
+}: {
+  playing: boolean;
+  reducedMotion?: boolean;
+  className?: string;
+}) {
+  const animate = playing && !reducedMotion;
+  return (
+    <span
+      aria-hidden="true"
+      className={`inline-flex items-end justify-center gap-[3px] h-4 w-4 ${className}`}
+    >
+      <span
+        className={`w-[3px] rounded-full bg-current origin-bottom ${
+          animate ? 'h-full tv-eq-bar-1' : playing ? 'h-3' : 'h-1.5 opacity-60'
+        }`}
+      />
+      <span
+        className={`w-[3px] rounded-full bg-current origin-bottom ${
+          animate ? 'h-full tv-eq-bar-2' : playing ? 'h-4' : 'h-2.5 opacity-60'
+        }`}
+      />
+      <span
+        className={`w-[3px] rounded-full bg-current origin-bottom ${
+          animate ? 'h-full tv-eq-bar-3' : playing ? 'h-2' : 'h-1.5 opacity-60'
+        }`}
+      />
+    </span>
+  );
+});
+
 /** Crisp 10-foot transient HUD feedback pill for remote control actions. */
 export const TvRemoteOsd = memo(function TvRemoteOsd({
   message,
   icon,
+  lowPower = false,
 }: {
   message: string | null;
   icon?: ReactNode;
+  lowPower?: boolean;
 }) {
   if (!message) return null;
   return (
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none fixed top-24 left-1/2 -translate-x-1/2 z-[190] flex items-center gap-3 rounded-2xl bg-[#0D0A14]/92 border border-white/20 px-6 py-3.5 text-white shadow-[0_16px_48px_rgba(0,0,0,0.65)] backdrop-blur-md"
+      className={`pointer-events-none fixed top-24 left-1/2 -translate-x-1/2 z-[190] flex items-center gap-3 rounded-2xl border border-white/20 px-6 py-3.5 text-white shadow-[0_16px_48px_rgba(0,0,0,0.65)] ${
+        lowPower ? 'bg-[#0D0A14]/96' : 'bg-[#0D0A14]/92 backdrop-blur-md'
+      }`}
     >
       {icon}
       <span className="font-display text-lg lg:text-xl font-semibold tracking-tight whitespace-nowrap">
@@ -409,3 +464,275 @@ export const TvRemoteOsd = memo(function TvRemoteOsd({
     </div>
   );
 });
+
+/** Slide-over Up Next Queue drawer for TV Now Playing (D-pad focus trapped, full queue management). */
+export const TvQueueDrawer = memo(function TvQueueDrawer({
+  open,
+  drawerRef,
+  currentTrack,
+  upcomingTracks,
+  fullQueue,
+  isPlaying,
+  reducedMotion,
+  lowPower,
+  infiniteRadio,
+  title,
+  nowPlayingLabel,
+  upNextLabel,
+  emptyLabel,
+  closeLabel,
+  playNextLabel,
+  removeLabel,
+  clearLabel,
+  savePlaylistLabel,
+  radioLabel,
+  artistLabel,
+  onClose,
+  onSelectTrack,
+  onMoveToNext,
+  onRemoveTrack,
+  onClearQueue,
+  onSaveAsPlaylist,
+  onToggleInfiniteRadio,
+  onOpenArtist,
+}: {
+  open: boolean;
+  drawerRef: React.RefObject<HTMLDivElement | null>;
+  currentTrack: Track | null;
+  upcomingTracks: Track[];
+  fullQueue: Track[];
+  isPlaying: boolean;
+  reducedMotion: boolean;
+  lowPower: boolean;
+  infiniteRadio: boolean;
+  title: string;
+  nowPlayingLabel: string;
+  upNextLabel: string;
+  emptyLabel: string;
+  closeLabel: string;
+  playNextLabel: string;
+  removeLabel: string;
+  clearLabel: string;
+  savePlaylistLabel: string;
+  radioLabel: string;
+  artistLabel?: string;
+  onClose: () => void;
+  onSelectTrack: (track: Track, queue: Track[]) => void;
+  onMoveToNext: (track: Track) => void;
+  onRemoveTrack: (trackId: string) => void;
+  onClearQueue: () => void;
+  onSaveAsPlaylist: () => void;
+  onToggleInfiniteRadio: () => void;
+  onOpenArtist?: (artistName: string, artistId?: string) => void;
+}) {
+  if (!open) return null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      onClick={onClose}
+      className={`fixed inset-0 z-[165] flex justify-end ${
+        lowPower ? 'bg-black/75' : 'bg-black/60 backdrop-blur-sm'
+      }`}
+    >
+      <div
+        ref={drawerRef}
+        onClick={(e) => e.stopPropagation()}
+        className={`h-full w-full max-w-md lg:max-w-xl border-l border-white/15 shadow-2xl shadow-black/80 flex flex-col ${
+          lowPower ? 'bg-[#0E0A16]' : 'bg-[#0E0A16]/96 backdrop-blur-xl'
+        }`}
+      >
+        <div className="shrink-0 flex flex-col gap-3 px-6 py-5 border-b border-white/10">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <ListMusic className="h-6 w-6 text-white/85 shrink-0" aria-hidden="true" />
+              <h2 className="font-display text-2xl font-bold text-white truncate">{title}</h2>
+            </div>
+            <button
+              type="button"
+              data-tv-focusable="true"
+              onClick={onClose}
+              aria-label={closeLabel}
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-white shrink-0 transition-colors"
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-tv-focusable="true"
+              onClick={onToggleInfiniteRadio}
+              aria-pressed={infiniteRadio}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                infiniteRadio
+                  ? 'bg-white text-[#090611]'
+                  : 'bg-white/10 text-white/80 hover:bg-white/20'
+              }`}
+            >
+              <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{radioLabel}</span>
+            </button>
+            {fullQueue.length > 0 && (
+              <button
+                type="button"
+                data-tv-focusable="true"
+                onClick={onSaveAsPlaylist}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-white transition-colors"
+              >
+                <ListPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{savePlaylistLabel}</span>
+              </button>
+            )}
+            {upcomingTracks.length > 0 && (
+              <button
+                type="button"
+                data-tv-focusable="true"
+                onClick={onClearQueue}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-white/80 hover:text-white transition-colors"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{clearLabel}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto tv-no-scrollbar px-5 py-5 flex flex-col gap-6">
+          {currentTrack && (
+            <section className="flex flex-col gap-2.5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-white/55 px-1">
+                {nowPlayingLabel}
+              </p>
+              <div className="flex items-center gap-3.5 rounded-2xl bg-white/[0.12] border border-white/20 p-3">
+                <div className="relative h-14 w-14 rounded-xl overflow-hidden bg-[#130E1F] shrink-0">
+                  {currentTrack.coverUrl ? (
+                    <img
+                      src={currentTrack.coverUrl}
+                      alt={currentTrack.title}
+                      loading="eager"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-white/40">
+                      <Music className="h-6 w-6" aria-hidden="true" />
+                    </div>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-base font-semibold text-white">{currentTrack.title}</p>
+                  {onOpenArtist ? (
+                    <button
+                      type="button"
+                      data-tv-focusable="true"
+                      onClick={() => {
+                        onOpenArtist(currentTrack.artist, currentTrack.artistBrowseId);
+                        onClose();
+                      }}
+                      className="truncate max-w-full text-left text-sm text-white/70 hover:text-white underline-offset-2 hover:underline rounded"
+                    >
+                      {currentTrack.artist}
+                    </button>
+                  ) : (
+                    <p className="truncate text-sm text-white/65">{currentTrack.artist}</p>
+                  )}
+                </div>
+                <TvEqualizerBars playing={isPlaying} reducedMotion={reducedMotion} className="text-white mr-1 shrink-0" />
+              </div>
+            </section>
+          )}
+
+          <section className="flex flex-col gap-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-white/55 px-1">
+              {upNextLabel}
+            </p>
+            {upcomingTracks.length === 0 ? (
+              <p className="py-8 px-2 text-base text-white/55">{emptyLabel}</p>
+            ) : (
+              <div className="flex flex-col gap-1.5">
+                {upcomingTracks.map((track, idx) => (
+                  <div
+                    key={`${track.id}-${idx}`}
+                    className="tv-cv-row flex items-center gap-2 rounded-2xl bg-white/[0.045] hover:bg-white/[0.1] p-2 transition-colors"
+                  >
+                    <button
+                      type="button"
+                      data-tv-focusable="true"
+                      onClick={() => onSelectTrack(track, fullQueue)}
+                      className="flex flex-1 min-w-0 items-center gap-3 text-left p-1 rounded-xl"
+                    >
+                      <span className="w-5 text-center font-mono text-xs tabular-nums text-white/45 shrink-0">
+                        {idx + 1}
+                      </span>
+                      <div className="h-11 w-11 rounded-xl overflow-hidden bg-[#130E1F] shrink-0">
+                        {track.coverUrl ? (
+                          <img
+                            src={track.coverUrl}
+                            alt={track.title}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-white/40">
+                            <Music className="h-4 w-4" aria-hidden="true" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-white">{track.title}</p>
+                        <p className="truncate text-xs text-white/60">
+                          {track.artist} · {formatDuration(track.durationSec)}
+                        </p>
+                      </div>
+                    </button>
+                    {onOpenArtist && (
+                      <button
+                        type="button"
+                        data-tv-focusable="true"
+                        onClick={() => {
+                          onOpenArtist(track.artist, track.artistBrowseId);
+                          onClose();
+                        }}
+                        aria-label={artistLabel || track.artist}
+                        className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 hover:bg-white/22 text-white/75 hover:text-white shrink-0"
+                      >
+                        <UserRound className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    )}
+                    {idx > 0 && (
+                      <button
+                        type="button"
+                        data-tv-focusable="true"
+                        onClick={() => onMoveToNext(track)}
+                        aria-label={playNextLabel}
+                        className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 hover:bg-white/22 text-white shrink-0"
+                      >
+                        <ArrowUpToLine className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-tv-focusable="true"
+                      onClick={() => onRemoveTrack(track.id)}
+                      aria-label={removeLabel}
+                      className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 hover:bg-white/22 text-white/75 hover:text-white shrink-0"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+});
+

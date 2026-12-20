@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, memo, type FormEvent
 import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
+  ArrowUpToLine,
   Compass,
   Delete,
   Disc3,
@@ -15,16 +16,21 @@ import {
   Home,
   Image as ImageIcon,
   ListMusic,
+  ListPlus,
   Loader2,
   LogOut,
   Maximize2,
+  Mic,
+  MicOff,
   MicVocal,
   Minimize2,
   Monitor,
+  Moon,
   Music,
   Pause,
   Play,
   QrCode,
+  Radio,
   Repeat,
   Repeat1,
   RotateCcw,
@@ -34,18 +40,25 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Sparkles,
+  UserRound,
   Volume2,
   VolumeX,
   WifiOff,
   X,
+  Zap,
 } from 'lucide-react';
 import type { SonataAudioEngine } from '../audio/engine';
 import type { HomeFeedData } from './HomeView';
 import {
+  SLEEP_TIMER_OPTIONS,
+  TvEqualizerBars,
   TvMiniProgressBar,
   TvNowPlayingLyricsStage,
   TvNowPlayingProgressRow,
+  TvQueueDrawer,
   TvRemoteOsd,
+  formatSleepTimerRemaining,
   getCurrentSeekTarget,
   isTvBackKey,
   isTvFastForwardKey,
@@ -56,8 +69,12 @@ import {
   isTvPrevKey,
   isTvRewindKey,
   registerTizenRemoteKeys,
+  type SleepTimerMinutes,
 } from './TvModeStageParts';
 import { TvQrLoginScreen } from './TvQrLoginScreen';
+import { TvScreensaverOverlay } from './TvScreensaverOverlay';
+import { TvAlbumView, TvArtistView } from './TvEntityViews';
+import { getPlaybackTimeSec } from '../utils/playbackClock';
 import {
   formatBytes,
   getOfflineTracksList,
@@ -69,6 +86,7 @@ import {
 } from '../services/lyricOffsets';
 import type {
   AppPreferences,
+  ArtistAlbum,
   ArtistSummary,
   LyricsPayload,
   Playlist,
@@ -93,28 +111,100 @@ import {
 } from '../utils/playlistCovers';
 
 const TV_PREFS_STORAGE_KEY = 'melodix_tv_prefs_v1';
+const TV_RESUME_STORAGE_KEY = 'melodix_tv_resume_v1';
+
+type TvPerformanceMode = 'balanced' | 'performance';
+type ScreensaverMinutes = 0 | 2 | 5 | 10;
+const SCREENSAVER_OPTIONS: ScreensaverMinutes[] = [0, 2, 5, 10];
 
 interface TvLocalPrefs {
   videoClipsEnabled: boolean;
+  performanceMode: TvPerformanceMode;
+  infiniteRadio: boolean;
+  screensaverMinutes: ScreensaverMinutes;
   recentSearches: string[];
+}
+
+interface TvResumeSnapshot {
+  track: Track;
+  positionSec: number;
+  savedAtMs: number;
+  queue?: Track[];
+  collectionTitle?: string;
+}
+
+function loadTvResumeSnapshot(): TvResumeSnapshot | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(TV_RESUME_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<TvResumeSnapshot>;
+    if (!parsed.track || typeof parsed.track.id !== 'string' || typeof parsed.track.title !== 'string') {
+      return null;
+    }
+    return {
+      track: parsed.track,
+      positionSec: Math.max(0, Number(parsed.positionSec) || 0),
+      savedAtMs: Number(parsed.savedAtMs) || Date.now(),
+      queue: Array.isArray(parsed.queue) ? parsed.queue.slice(0, 40) : undefined,
+      collectionTitle: typeof parsed.collectionTitle === 'string' ? parsed.collectionTitle : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveTvResumeSnapshot(snapshot: TvResumeSnapshot): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(TV_RESUME_STORAGE_KEY, JSON.stringify(snapshot));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 function loadTvLocalPrefs(): TvLocalPrefs {
   if (typeof window === 'undefined') {
-    return { videoClipsEnabled: true, recentSearches: [] };
+    return {
+      videoClipsEnabled: true,
+      performanceMode: 'balanced',
+      infiniteRadio: true,
+      screensaverMinutes: 5,
+      recentSearches: [],
+    };
   }
   try {
     const raw = window.localStorage.getItem(TV_PREFS_STORAGE_KEY);
-    if (!raw) return { videoClipsEnabled: true, recentSearches: [] };
+    if (!raw) {
+      return {
+        videoClipsEnabled: true,
+        performanceMode: 'balanced',
+        infiniteRadio: true,
+        screensaverMinutes: 5,
+        recentSearches: [],
+      };
+    }
     const parsed = JSON.parse(raw) as Partial<TvLocalPrefs>;
+    const ss = parsed.screensaverMinutes;
+    const screensaverMinutes: ScreensaverMinutes =
+      ss === 0 || ss === 2 || ss === 5 || ss === 10 ? ss : 5;
     return {
       videoClipsEnabled: parsed.videoClipsEnabled !== false,
+      performanceMode: parsed.performanceMode === 'performance' ? 'performance' : 'balanced',
+      infiniteRadio: parsed.infiniteRadio !== false,
+      screensaverMinutes,
       recentSearches: Array.isArray(parsed.recentSearches)
         ? parsed.recentSearches.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 6)
         : [],
     };
   } catch {
-    return { videoClipsEnabled: true, recentSearches: [] };
+    return {
+      videoClipsEnabled: true,
+      performanceMode: 'balanced',
+      infiniteRadio: true,
+      screensaverMinutes: 5,
+      recentSearches: [],
+    };
   }
 }
 
@@ -143,6 +233,7 @@ interface TvModeViewProps {
   feed: HomeFeedData | null;
   feedLoading: boolean;
   allTracks: Track[];
+  queue?: Track[];
   playlists: Playlist[];
   favoriteIds: string[];
   currentTrack: Track | null;
@@ -172,6 +263,12 @@ interface TvModeViewProps {
   onExitTvMode: () => void;
   onRetryFeed: () => void;
   canExitTvMode?: boolean;
+  onAddToQueue?: (track: Track) => void;
+  onPlayNext?: (track: Track) => void;
+  onRemoveFromQueue?: (trackId: string) => void;
+  onClearQueue?: () => void;
+  onSaveQueueAsPlaylist?: (tracks: Track[]) => void;
+  onStartRadio?: (seedTrack: Track) => void;
 }
 
 function getTvCopy(lang: 'es' | 'en') {
@@ -236,6 +333,42 @@ function getTvCopy(lang: 'es' | 'en') {
       allSettings: 'Open full settings',
       videoClips: 'Background music videos',
       recentSearches: 'Recent searches',
+      queue: 'Queue',
+      queueTitle: 'Up next',
+      queueEmpty: 'No upcoming songs in the queue.',
+      nextLabel: 'Next',
+      sleepTimer: 'Sleep timer',
+      sleepExpired: 'Sleep timer ended · Playback paused',
+      sleepSet: 'Sleep timer set',
+      performanceMode: 'TV performance mode',
+      perfBalanced: 'Balanced',
+      perfHigh: 'High speed',
+      favAdded: 'Added to Liked songs',
+      favRemoved: 'Removed from Liked songs',
+      clipsOn: 'Music videos enabled',
+      clipsOff: 'HD cover art mode',
+      greetingMorning: 'Good morning',
+      greetingAfternoon: 'Good afternoon',
+      greetingEvening: 'Good evening',
+      screensaver: 'OLED screensaver',
+      infiniteRadio: 'Infinite radio',
+      playNext: 'Play next',
+      addToQueue: 'Add to queue',
+      removeFromQueue: 'Remove',
+      clearQueue: 'Clear',
+      saveAsPlaylist: 'Save as playlist',
+      savedPlaylist: 'Session saved as playlist',
+      addedQueue: 'Added to queue',
+      queuedNext: 'Playing next',
+      clearedQueue: 'Queue cleared',
+      radioOn: 'Infinite radio on',
+      radioOff: 'Infinite radio off',
+      voiceSearch: 'Voice search',
+      voiceListening: 'Listening...',
+      voiceUnsupported: 'Voice search unavailable on this TV',
+      suggestions: 'Suggestions',
+      resumeSession: 'Continue listening',
+      viewArtist: 'Open artist',
       on: 'On',
       off: 'Off',
     };
@@ -300,6 +433,42 @@ function getTvCopy(lang: 'es' | 'en') {
     allSettings: 'Abrir ajustes completos',
     videoClips: 'Videoclips de fondo',
     recentSearches: 'Búsquedas recientes',
+    queue: 'Cola',
+    queueTitle: 'A continuación',
+    queueEmpty: 'No hay más canciones en la cola.',
+    nextLabel: 'Siguiente',
+    sleepTimer: 'Temporizador de sueño',
+    sleepExpired: 'Temporizador finalizado · Música en pausa',
+    sleepSet: 'Temporizador activado',
+    performanceMode: 'Rendimiento de TV',
+    perfBalanced: 'Equilibrado',
+    perfHigh: 'Máxima fluidez',
+    favAdded: 'Añadido a Favoritos',
+    favRemoved: 'Quitado de Favoritos',
+    clipsOn: 'Videoclips activados',
+    clipsOff: 'Modo portada HD',
+    greetingMorning: 'Buenos días',
+    greetingAfternoon: 'Buenas tardes',
+    greetingEvening: 'Buenas noches',
+    screensaver: 'Protector OLED',
+    infiniteRadio: 'Radio infinita',
+    playNext: 'Poner siguiente',
+    addToQueue: 'Añadir a la cola',
+    removeFromQueue: 'Quitar',
+    clearQueue: 'Vaciar',
+    saveAsPlaylist: 'Guardar playlist',
+    savedPlaylist: 'Sesión guardada como playlist',
+    addedQueue: 'Añadida a la cola',
+    queuedNext: 'Sonará a continuación',
+    clearedQueue: 'Cola vaciada',
+    radioOn: 'Radio infinita activada',
+    radioOff: 'Radio infinita desactivada',
+    voiceSearch: 'Buscar por voz',
+    voiceListening: 'Escuchando...',
+    voiceUnsupported: 'Búsqueda por voz no disponible en este TV',
+    suggestions: 'Sugerencias',
+    resumeSession: 'Continuar donde lo dejaste',
+    viewArtist: 'Ver artista',
     on: 'Sí',
     off: 'No',
   };
@@ -342,12 +511,14 @@ const TvCoverArt = memo(function TvCoverArt({
   className = '',
   hd = false,
   eager = false,
+  priority = false,
 }: {
   src?: string;
   alt: string;
   className?: string;
   hd?: boolean;
   eager?: boolean;
+  priority?: boolean;
 }) {
   const hdSrc = useMemo(() => (hd ? upgradeTvCoverUrl(src) : src), [hd, src]);
   const [useFallbackSrc, setUseFallbackSrc] = useState(false);
@@ -377,6 +548,7 @@ const TvCoverArt = memo(function TvCoverArt({
       alt={alt}
       loading={eager ? 'eager' : 'lazy'}
       decoding="async"
+      fetchPriority={priority ? 'high' : undefined}
       referrerPolicy="no-referrer"
       onError={() => {
         if (!useFallbackSrc && hdSrc !== src && src) {
@@ -394,12 +566,14 @@ const TvTrackCard = memo(function TvTrackCard({
   track,
   isActive,
   isPlaying,
+  reducedMotion = false,
   onSelect,
   fluid = false,
 }: {
   track: Track;
   isActive: boolean;
   isPlaying: boolean;
+  reducedMotion?: boolean;
   onSelect: () => void;
   fluid?: boolean;
 }) {
@@ -425,7 +599,7 @@ const TvTrackCard = memo(function TvTrackCard({
         >
           <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-[#090611] shadow-xl shadow-black/50">
             {isActive && isPlaying ? (
-              <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
+              <TvEqualizerBars playing reducedMotion={reducedMotion} className="text-[#090611]" />
             ) : (
               <Play className="h-5 w-5 fill-current ml-0.5" aria-hidden="true" />
             )}
@@ -470,18 +644,12 @@ const TvPlaylistMosaic = memo(function TvPlaylistMosaic({
   );
 });
 
-/** Spatial D-Pad navigation helper: finds the best next focusable element in a direction. */
-function findNextSpatialElement(
-  container: HTMLElement,
+/** Spatial D-Pad navigation helper: prefers staying inside horizontal carousels on Left/Right for crisp TV feel. */
+function pickBestSpatialCandidate(
+  candidates: HTMLElement[],
   current: HTMLElement,
   direction: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight',
 ): HTMLElement | null {
-  const candidates = Array.from(
-    container.querySelectorAll<HTMLElement>('[data-tv-focusable="true"]:not([disabled])'),
-  ).filter((el) => el !== current && el.offsetParent !== null);
-
-  if (candidates.length === 0) return null;
-
   const from = current.getBoundingClientRect();
   const fromCx = from.left + from.width / 2;
   const fromCy = from.top + from.height / 2;
@@ -535,10 +703,40 @@ function findNextSpatialElement(
   return best;
 }
 
+function findNextSpatialElement(
+  container: HTMLElement,
+  current: HTMLElement,
+  direction: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight',
+): HTMLElement | null {
+  // Fast row-locked horizontal navigation inside carousels / quick-access rows
+  if (direction === 'ArrowLeft' || direction === 'ArrowRight') {
+    const row = current.closest<HTMLElement>('[data-tv-row="true"]');
+    if (row && container.contains(row)) {
+      const rowCandidates = Array.from(
+        row.querySelectorAll<HTMLElement>('[data-tv-focusable="true"]:not([disabled])'),
+      ).filter((el) => el !== current && el.offsetParent !== null);
+      if (rowCandidates.length > 0) {
+        const rowHit = pickBestSpatialCandidate(rowCandidates, current, direction);
+        if (rowHit) return rowHit;
+        // Stop cleanly at horizontal carousel edges instead of jumping diagonally to another section
+        return null;
+      }
+    }
+  }
+
+  const candidates = Array.from(
+    container.querySelectorAll<HTMLElement>('[data-tv-focusable="true"]:not([disabled])'),
+  ).filter((el) => el !== current && el.offsetParent !== null);
+
+  if (candidates.length === 0) return null;
+  return pickBestSpatialCandidate(candidates, current, direction);
+}
+
 export function TvModeView({
   feed,
   feedLoading,
   allTracks,
+  queue = [],
   playlists,
   favoriteIds,
   currentTrack,
@@ -568,15 +766,27 @@ export function TvModeView({
   onExitTvMode,
   onRetryFeed,
   canExitTvMode = true,
+  onAddToQueue,
+  onPlayNext,
+  onRemoveFromQueue,
+  onClearQueue,
+  onSaveQueueAsPlaylist,
+  onStartRadio,
 }: TvModeViewProps) {
   const copy = getTvCopy(preferences.language);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const settingsDialogRef = useRef<HTMLDivElement | null>(null);
   const settingsButtonRef = useRef<HTMLButtonElement | null>(null);
+  const queueDrawerRef = useRef<HTMLDivElement | null>(null);
+  const queueButtonRef = useRef<HTMLButtonElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const idleTimerRef = useRef<number | null>(null);
+  const screensaverTimerRef = useRef<number | null>(null);
   const osdTimerRef = useRef<number | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
+  const suggestAbortRef = useRef<AbortController | null>(null);
+  const radioAutoSeedRef = useRef<string | null>(null);
+  const speechRecRef = useRef<{ stop?: () => void } | null>(null);
   const lastFocusedCollectionIdRef = useRef<string | null>(null);
   const lastTabBeforeStageRef = useRef<Exclude<TvTab, 'nowplaying'>>('home');
   const lastFocusByTabRef = useRef<Partial<Record<TvTab, HTMLElement | null>>>({});
@@ -585,18 +795,43 @@ export function TvModeView({
   const [tab, setTab] = useState<TvTab>('home');
   // null = big cards grid ("Tu biblioteca"), string = open collection detail
   const [openCollectionId, setOpenCollectionId] = useState<string | null>(null);
+  const [entityStack, setEntityStack] = useState<
+    Array<
+      | { kind: 'artist'; artistName: string; artistId?: string }
+      | { kind: 'album'; albumId: string; albumTitle: string; artistName: string; coverUrl?: string }
+    >
+  >([]);
+  const activeEntity = entityStack[entityStack.length - 1] ?? null;
   const [isFullscreen, setIsFullscreen] = useState(
     () => typeof document !== 'undefined' && Boolean(document.fullscreenElement),
   );
   // Controls auto-hide on Now Playing after inactivity so it settles into pure full-bleed stage
   const [controlsVisible, setControlsVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const [screensaverActive, setScreensaverActive] = useState(false);
+  const [performanceMode, setPerformanceMode] = useState<TvPerformanceMode>(
+    initialTvLocalPrefs.performanceMode,
+  );
+  const [infiniteRadio, setInfiniteRadio] = useState<boolean>(initialTvLocalPrefs.infiniteRadio);
+  const [screensaverMinutes, setScreensaverMinutes] = useState<ScreensaverMinutes>(
+    initialTvLocalPrefs.screensaverMinutes,
+  );
+  const [resumeSnapshot, setResumeSnapshot] = useState<TvResumeSnapshot | null>(() =>
+    loadTvResumeSnapshot(),
+  );
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [searchSuggestions, setSearchSuggestions] = useState<string[]>([]);
+  const [sleepMinutes, setSleepMinutes] = useState<SleepTimerMinutes>(0);
+  const [sleepEndMs, setSleepEndMs] = useState<number | null>(null);
+  const [sleepRemainingMs, setSleepRemainingMs] = useState<number>(0);
   const [qrDismissed, setQrDismissed] = useState(false);
   const [forceQrOpen, setForceQrOpen] = useState(false);
   const [showLyricsOnStage, setShowLyricsOnStage] = useState(false);
   const [osd, setOsd] = useState<{ message: string; icon?: ReactNode } | null>(null);
   const [burnInOffset, setBurnInOffset] = useState({ x: 0, y: 0 });
   const [recentSearches, setRecentSearches] = useState<string[]>(initialTvLocalPrefs.recentSearches);
+  const isLowPower = performanceMode === 'performance';
 
   const showOsd = useCallback((message: string, icon?: ReactNode) => {
     setOsd({ message, icon });
@@ -640,14 +875,26 @@ export function TvModeView({
   useEffect(() => {
     saveTvLocalPrefs({
       videoClipsEnabled: videoClipEnabled,
+      performanceMode,
+      infiniteRadio,
+      screensaverMinutes,
       recentSearches,
     });
-  }, [videoClipEnabled, recentSearches]);
+  }, [videoClipEnabled, performanceMode, infiniteRadio, screensaverMinutes, recentSearches]);
+
+  useEffect(() => {
+    return () => {
+      suggestAbortRef.current?.abort();
+      if (screensaverTimerRef.current !== null) window.clearTimeout(screensaverTimerRef.current);
+      speechRecRef.current?.stop?.();
+    };
+  }, []);
 
   const shouldShowClip = Boolean(
     tab === 'nowplaying' &&
       videoClipId &&
       videoClipEnabled &&
+      !isLowPower &&
       isPlaying,
   );
   const isClipActiveOnStage = Boolean(shouldShowClip && clipFrameVisible);
@@ -947,7 +1194,48 @@ export function TvModeView({
     };
   }, [currentTrack?.coverUrl]);
 
-  // Fetch synced lyrics for active song
+  // Sleep timer countdown & automatic pause when expired
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
+  const onTogglePlayRef = useRef(onTogglePlay);
+  onTogglePlayRef.current = onTogglePlay;
+
+  const setSleepTimer = useCallback(
+    (mins: SleepTimerMinutes) => {
+      setSleepMinutes(mins);
+      if (mins === 0) {
+        setSleepEndMs(null);
+        setSleepRemainingMs(0);
+        return;
+      }
+      const end = Date.now() + mins * 60_000;
+      setSleepEndMs(end);
+      setSleepRemainingMs(mins * 60_000);
+      showOsd(`${copy.sleepSet} · ${mins} min`, <Moon className="h-5 w-5" aria-hidden="true" />);
+    },
+    [copy.sleepSet, showOsd],
+  );
+
+  useEffect(() => {
+    if (!sleepEndMs) return;
+    const tick = () => {
+      const rem = sleepEndMs - Date.now();
+      if (rem <= 0) {
+        setSleepEndMs(null);
+        setSleepMinutes(0);
+        setSleepRemainingMs(0);
+        if (isPlayingRef.current) onTogglePlayRef.current();
+        showOsd(copy.sleepExpired, <Moon className="h-5 w-5" aria-hidden="true" />);
+        return;
+      }
+      setSleepRemainingMs(rem);
+    };
+    tick();
+    const id = window.setInterval(tick, 10_000);
+    return () => window.clearInterval(id);
+  }, [sleepEndMs, copy.sleepExpired, showOsd]);
+
+  // Fetch synced lyrics lazily: read cache immediately, only hit network when lyrics stage is visible
   useEffect(() => {
     if (!currentTrack) {
       setLyricsPayload(null);
@@ -958,11 +1246,14 @@ export function TvModeView({
     if (cached) {
       setLyricsPayload(cached);
       setLyricsLoading(false);
-    } else {
-      setLyricsPayload(null);
-      setLyricsLoading(true);
+      return;
     }
-
+    setLyricsPayload(null);
+    if (tab !== 'nowplaying' || !showLyricsOnStage) {
+      setLyricsLoading(false);
+      return;
+    }
+    setLyricsLoading(true);
     let cancelled = false;
     void fetchLyricsCached(
       currentTrack.title,
@@ -983,7 +1274,15 @@ export function TvModeView({
     return () => {
       cancelled = true;
     };
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.album, currentTrack?.durationSec]);
+  }, [
+    tab,
+    showLyricsOnStage,
+    currentTrack?.id,
+    currentTrack?.title,
+    currentTrack?.artist,
+    currentTrack?.album,
+    currentTrack?.durationSec,
+  ]);
 
   const parsedLines = useMemo(() => {
     if (!lyricsPayload?.syncedLyrics) return [];
@@ -1009,6 +1308,7 @@ export function TvModeView({
     }
     const cached = getCachedGlobalLyricOffset(currentTrack.title, currentTrack.artist);
     setGlobalLyricOffsetSec(cached ?? 0);
+    if (tab !== 'nowplaying' || !showLyricsOnStage) return;
     let cancelled = false;
     void fetchGlobalLyricOffset(currentTrack.title, currentTrack.artist).then((val) => {
       if (!cancelled) setGlobalLyricOffsetSec(val);
@@ -1016,7 +1316,7 @@ export function TvModeView({
     return () => {
       cancelled = true;
     };
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist]);
+  }, [tab, showLyricsOnStage, currentTrack?.id, currentTrack?.title, currentTrack?.artist]);
 
   const saveRecentSearch = useCallback((term: string) => {
     const clean = term.trim();
@@ -1094,15 +1394,15 @@ export function TvModeView({
       window.clearTimeout(idleTimerRef.current);
       idleTimerRef.current = null;
     }
-    if (tab === 'nowplaying' && currentTrack && isPlaying && !settingsOpen) {
+    if (tab === 'nowplaying' && currentTrack && isPlaying && !settingsOpen && !queueOpen) {
       idleTimerRef.current = window.setTimeout(() => {
         setControlsVisible(false);
       }, 4500);
     }
-  }, [tab, currentTrack, isPlaying, settingsOpen]);
+  }, [tab, currentTrack, isPlaying, settingsOpen, queueOpen]);
 
   useEffect(() => {
-    if (tab !== 'nowplaying' || !currentTrack || !isPlaying || settingsOpen) {
+    if (tab !== 'nowplaying' || !currentTrack || !isPlaying || settingsOpen || queueOpen) {
       setControlsVisible(true);
       if (idleTimerRef.current !== null) {
         window.clearTimeout(idleTimerRef.current);
@@ -1117,7 +1417,7 @@ export function TvModeView({
         idleTimerRef.current = null;
       }
     };
-  }, [tab, currentTrack, isPlaying, settingsOpen, wakeControls]);
+  }, [tab, currentTrack, isPlaying, settingsOpen, queueOpen, wakeControls]);
 
   // Library collections
   const trackMap = useMemo(() => new Map(allTracks.map((t) => [t.id, t])), [allTracks]);
@@ -1213,6 +1513,90 @@ export function TvModeView({
 
   const heroTrack = currentTrack ?? feed?.featured ?? feed?.moreForYou?.[0] ?? allTracks[0] ?? null;
 
+  // Live queue derivations for Spotify-style Up Next drawer & peek chip
+  const effectiveQueue = useMemo(() => {
+    if (queue.length > 0) return queue;
+    if (feed?.moreForYou && feed.moreForYou.length > 0) return feed.moreForYou;
+    return allTracks;
+  }, [queue, feed?.moreForYou, allTracks]);
+
+  const upcomingQueueTracks = useMemo(() => {
+    if (effectiveQueue.length === 0) return [];
+    if (!currentTrack) return effectiveQueue.slice(0, 40);
+    const idx = effectiveQueue.findIndex((t) => t.id === currentTrack.id);
+    if (idx >= 0) {
+      return effectiveQueue.slice(idx + 1, idx + 41);
+    }
+    return effectiveQueue.filter((t) => t.id !== currentTrack.id).slice(0, 40);
+  }, [effectiveQueue, currentTrack]);
+
+  const nextUpTrack = upcomingQueueTracks[0] ?? null;
+
+  const greetingText = useMemo(() => {
+    const h = new Date().getHours();
+    if (h >= 5 && h < 12) return copy.greetingMorning;
+    if (h >= 12 && h < 20) return copy.greetingAfternoon;
+    return copy.greetingEvening;
+  }, [clockText, copy.greetingMorning, copy.greetingAfternoon, copy.greetingEvening]);
+
+  const quickAccessItems = useMemo(() => {
+    const items: Array<{
+      id: string;
+      title: string;
+      subtitle: string;
+      kind: 'favorites' | 'offline' | 'recent' | 'playlist';
+      coverUrl?: string;
+      mosaic?: string[];
+      isActive?: boolean;
+    }> = [
+      {
+        id: 'favorites',
+        title: copy.favorites,
+        subtitle: `${favoriteTracks.length} ${copy.songs}`,
+        kind: 'favorites',
+      },
+      {
+        id: 'offline',
+        title: copy.offline,
+        subtitle: `${offlineTrackItems.length} ${copy.songs}`,
+        kind: 'offline',
+      },
+      {
+        id: 'recent',
+        title: copy.recent,
+        subtitle: `${Math.min(40, allTracks.length)} ${copy.songs}`,
+        kind: 'recent',
+      },
+    ];
+    for (const pl of playlists.slice(0, 3)) {
+      const plTracks = pl.trackIds
+        .map((id) => trackMap.get(id))
+        .filter((t): t is Track => Boolean(t));
+      const { mosaic } = getPlaylistMosaicCovers(pl, plTracks, localCovers);
+      items.push({
+        id: pl.id,
+        title: pl.name,
+        subtitle: `${plTracks.length} ${copy.songs}`,
+        kind: 'playlist',
+        mosaic,
+        isActive: Boolean(currentTrack && pl.trackIds.includes(currentTrack.id)),
+      });
+    }
+    return items;
+  }, [
+    copy.favorites,
+    copy.offline,
+    copy.recent,
+    copy.songs,
+    favoriteTracks.length,
+    offlineTrackItems.length,
+    allTracks.length,
+    playlists,
+    trackMap,
+    localCovers,
+    currentTrack,
+  ]);
+
   const openNowPlayingStage = useCallback(() => {
     if (tab !== 'nowplaying') {
       lastTabBeforeStageRef.current = tab;
@@ -1231,6 +1615,7 @@ export function TvModeView({
         lastFocusByTabRef.current[tab] = (document.activeElement as HTMLElement | null) ?? null;
       }
       if (nextTab === 'library') setOpenCollectionId(null);
+      setEntityStack([]);
       setTab(nextTab);
     },
     [tab],
@@ -1238,7 +1623,7 @@ export function TvModeView({
 
   // Subtle OLED burn-in protection: gently shift idle corner badge every 45s (GPU transform only)
   const isStageIdle =
-    tab === 'nowplaying' && Boolean(currentTrack) && !controlsVisible && !settingsOpen;
+    tab === 'nowplaying' && Boolean(currentTrack) && !controlsVisible && !settingsOpen && !queueOpen;
 
   useEffect(() => {
     if (!isStageIdle || preferences.reducedMotion) {
@@ -1260,6 +1645,213 @@ export function TvModeView({
     return () => window.clearInterval(id);
   }, [isStageIdle, preferences.reducedMotion]);
 
+  // Persist "Continue where you left off" snapshot (track + active queue/playlist) on change & every 15s while playing
+  useEffect(() => {
+    if (!currentTrack) return;
+    const persist = () => {
+      const snap: TvResumeSnapshot = {
+        track: currentTrack,
+        positionSec: Math.floor(getPlaybackTimeSec()),
+        savedAtMs: Date.now(),
+        queue: effectiveQueue.slice(0, 40),
+        collectionTitle: activeCollection?.title,
+      };
+      saveTvResumeSnapshot(snap);
+      setResumeSnapshot(snap);
+    };
+    persist();
+    if (!isPlaying) return;
+    const id = window.setInterval(persist, 15_000);
+    return () => window.clearInterval(id);
+  }, [currentTrack?.id, isPlaying, effectiveQueue, activeCollection?.title]);
+
+  // Infinite Radio auto-extend when 2 or fewer upcoming tracks remain (resets when queue grows back)
+  useEffect(() => {
+    if (upcomingQueueTracks.length > 3) {
+      radioAutoSeedRef.current = null;
+      return;
+    }
+    if (!infiniteRadio || !currentTrack || currentTrack.sourceType !== 'stream' || !onStartRadio) return;
+    if (upcomingQueueTracks.length <= 2 && radioAutoSeedRef.current !== currentTrack.id) {
+      radioAutoSeedRef.current = currentTrack.id;
+      onStartRadio(currentTrack);
+    }
+  }, [infiniteRadio, currentTrack?.id, upcomingQueueTracks.length, onStartRadio]);
+
+  // Live smart search suggestions (debounced /api/music/suggest)
+  useEffect(() => {
+    if (tab !== 'search') return;
+    const q = searchQuery.trim();
+    suggestAbortRef.current?.abort();
+    if (q.length < 2) {
+      setSearchSuggestions([]);
+      return;
+    }
+    const ctrl = new AbortController();
+    suggestAbortRef.current = ctrl;
+    const timer = window.setTimeout(() => {
+      fetch(`/api/music/suggest?q=${encodeURIComponent(q)}`, { signal: ctrl.signal })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { queries?: string[] } | null) => {
+          if (!ctrl.signal.aborted && Array.isArray(data?.queries)) {
+            setSearchSuggestions(data.queries.slice(0, 5));
+          }
+        })
+        .catch(() => {
+          // ignore abort/offline
+        });
+    }, 220);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [searchQuery, tab]);
+
+  const startVoiceSearch = useCallback(() => {
+    if (voiceListening) {
+      speechRecRef.current?.stop?.();
+      setVoiceListening(false);
+      return;
+    }
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        maxAlternatives: number;
+        onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal?: boolean }> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        maxAlternatives: number;
+        onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal?: boolean }> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const Rec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!Rec) {
+      showOsd(copy.voiceUnsupported, <MicOff className="h-5 w-5" aria-hidden="true" />);
+      return;
+    }
+    try {
+      const rec = new Rec();
+      rec.lang = preferences.language === 'en' ? 'en-US' : 'es-ES';
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+      speechRecRef.current = rec;
+      setVoiceListening(true);
+      showOsd(copy.voiceListening, <Mic className="h-5 w-5" aria-hidden="true" />);
+      rec.onresult = (ev) => {
+        const lastIdx = (ev.results?.length ?? 1) - 1;
+        const resultItem = ev.results?.[lastIdx];
+        const raw = resultItem?.[0]?.transcript?.trim() || '';
+        if (!raw) return;
+        const playMatch = /^(?:pon|reproduce|play|escucha)\s+(.+)$/i.exec(raw);
+        const query = playMatch ? playMatch[1].trim() : raw;
+        setSearchQuery(query);
+        if (resultItem?.isFinal === false) return;
+        void runSearch(query, true).then(() => {
+          if (playMatch) {
+            fetch(`/api/music/search?q=${encodeURIComponent(query)}&source=all`)
+              .then((r) => (r.ok ? r.json() : null))
+              .then((data: { tracks?: Track[] } | null) => {
+                if (data?.tracks && data.tracks.length > 0) {
+                  handlePlayFromTv(data.tracks[0], data.tracks, false);
+                }
+              })
+              .catch(() => {});
+          }
+        });
+      };
+      rec.onerror = () => setVoiceListening(false);
+      rec.onend = () => setVoiceListening(false);
+      rec.start();
+    } catch {
+      setVoiceListening(false);
+      showOsd(copy.voiceUnsupported, <MicOff className="h-5 w-5" aria-hidden="true" />);
+    }
+  }, [voiceListening, preferences.language, copy.voiceUnsupported, copy.voiceListening, showOsd, runSearch]);
+
+  const handleOpenArtistView = useCallback((artistName: string, artistId?: string) => {
+    setEntityStack((prev) => [...prev, { kind: 'artist', artistName, artistId }]);
+    setTab('home');
+  }, []);
+
+  const handleOpenAlbumView = useCallback((album: ArtistAlbum, artistName: string) => {
+    setEntityStack((prev) => [
+      ...prev,
+      {
+        kind: 'album',
+        albumId: album.browseId,
+        albumTitle: album.title,
+        artistName,
+        coverUrl: album.coverUrl,
+      },
+    ]);
+  }, []);
+
+  const handleAddQueueWithOsd = useCallback(
+    (track: Track) => {
+      onAddToQueue?.(track);
+      showOsd(copy.addedQueue, <ListPlus className="h-5 w-5" aria-hidden="true" />);
+    },
+    [onAddToQueue, copy.addedQueue, showOsd],
+  );
+
+  const handlePlayNextWithOsd = useCallback(
+    (track: Track) => {
+      onPlayNext?.(track);
+      showOsd(copy.queuedNext, <ArrowUpToLine className="h-5 w-5" aria-hidden="true" />);
+    },
+    [onPlayNext, copy.queuedNext, showOsd],
+  );
+
+  // OLED Ambient Screensaver auto-activation timer (triggers when paused or idle in background, not mid-clip)
+  const resetScreensaverTimer = useCallback(() => {
+    if (screensaverTimerRef.current !== null) {
+      window.clearTimeout(screensaverTimerRef.current);
+      screensaverTimerRef.current = null;
+    }
+    const activelyWatchingStage = tab === 'nowplaying' && isPlaying && (shouldShowClip || showLyricsOnStage);
+    if (
+      screensaverMinutes <= 0 ||
+      activelyWatchingStage ||
+      settingsOpen ||
+      queueOpen ||
+      showQrGate ||
+      screensaverActive
+    ) {
+      return;
+    }
+    screensaverTimerRef.current = window.setTimeout(() => {
+      setScreensaverActive(true);
+    }, screensaverMinutes * 60_000);
+  }, [
+    screensaverMinutes,
+    tab,
+    isPlaying,
+    shouldShowClip,
+    showLyricsOnStage,
+    settingsOpen,
+    queueOpen,
+    showQrGate,
+    screensaverActive,
+  ]);
+
+  useEffect(() => {
+    resetScreensaverTimer();
+    return () => {
+      if (screensaverTimerRef.current !== null) window.clearTimeout(screensaverTimerRef.current);
+    };
+  }, [resetScreensaverTimer]);
+
   // Modal focus trap: focus first control when opening TV Settings and restore focus when closing
   useEffect(() => {
     if (settingsOpen) {
@@ -1268,7 +1860,7 @@ export function TvModeView({
       }, 40);
       return () => window.clearTimeout(timer);
     }
-    if (!showQrGate) {
+    if (!showQrGate && !queueOpen) {
       const prevBtn = settingsButtonRef.current;
       if (prevBtn && prevBtn.offsetParent !== null) {
         const active = document.activeElement as HTMLElement | null;
@@ -1277,12 +1869,31 @@ export function TvModeView({
         }
       }
     }
-  }, [settingsOpen, showQrGate]);
+  }, [settingsOpen, showQrGate, queueOpen]);
+
+  // Focus trap for Up Next queue drawer
+  useEffect(() => {
+    if (queueOpen) {
+      const timer = window.setTimeout(() => {
+        queueDrawerRef.current?.querySelector<HTMLElement>('[data-tv-focusable="true"]')?.focus();
+      }, 40);
+      return () => window.clearTimeout(timer);
+    }
+    if (tab === 'nowplaying' && !settingsOpen && !showQrGate) {
+      const qBtn = queueButtonRef.current;
+      if (qBtn && qBtn.offsetParent !== null) {
+        const active = document.activeElement as HTMLElement | null;
+        if (!active || !rootRef.current?.contains(active)) {
+          qBtn.focus();
+        }
+      }
+    }
+  }, [queueOpen, tab, settingsOpen, showQrGate]);
 
   // Focus memory & cold-start focus when switching tabs / returning from playlists / feed loaded
   useEffect(() => {
     const root = rootRef.current;
-    if (!root || showQrGate || settingsOpen || (tab === 'nowplaying' && !controlsVisible)) return;
+    if (!root || showQrGate || settingsOpen || queueOpen || (tab === 'nowplaying' && !controlsVisible)) return;
     const timer = window.setTimeout(() => {
       if (tab === 'library' && !openCollectionId && lastFocusedCollectionIdRef.current) {
         const savedCard = root.querySelector<HTMLElement>(
@@ -1316,7 +1927,19 @@ export function TvModeView({
   // Global D-pad & Smart TV remote handler (Web, Android TV, Samsung Tizen, LG webOS)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const activeScope = settingsOpen && settingsDialogRef.current ? settingsDialogRef.current : rootRef.current;
+      const activeScope =
+        settingsOpen && settingsDialogRef.current
+          ? settingsDialogRef.current
+          : queueOpen && queueDrawerRef.current
+            ? queueDrawerRef.current
+            : rootRef.current;
+
+      if (screensaverActive) {
+        e.preventDefault();
+        setScreensaverActive(false);
+        resetScreensaverTimer();
+        return;
+      }
 
       if (showQrGate) {
         if (
@@ -1410,10 +2033,16 @@ export function TvModeView({
       }
 
       // On quiet Now Playing stage, any directional/confirm key gently wakes controls first
-      if (tab === 'nowplaying' && !controlsVisible && currentTrack && !settingsOpen) {
+      if (tab === 'nowplaying' && !controlsVisible && currentTrack && !settingsOpen && !queueOpen) {
         if (e.key.toLowerCase() === 'l') {
           e.preventDefault();
           setShowLyricsOnStage((prev) => !prev);
+          wakeControls();
+          return;
+        }
+        if (e.key.toLowerCase() === 'q') {
+          e.preventDefault();
+          setQueueOpen(true);
           wakeControls();
           return;
         }
@@ -1434,6 +2063,11 @@ export function TvModeView({
         setShowLyricsOnStage((prev) => !prev);
         return;
       }
+      if (!isTextInput && e.key.toLowerCase() === 'q' && tab === 'nowplaying' && currentTrack && !settingsOpen) {
+        e.preventDefault();
+        setQueueOpen((prev) => !prev);
+        return;
+      }
       if (!isTextInput && e.key.toLowerCase() === 'm') {
         e.preventDefault();
         onToggleMute();
@@ -1448,6 +2082,10 @@ export function TvModeView({
         e.preventDefault();
         if (settingsOpen) {
           setSettingsOpen(false);
+        } else if (queueOpen) {
+          setQueueOpen(false);
+        } else if (entityStack.length > 0 && tab !== 'nowplaying') {
+          setEntityStack((prev) => prev.slice(0, -1));
         } else if (tab === 'nowplaying' && showLyricsOnStage) {
           setShowLyricsOnStage(false);
         } else if (tab === 'nowplaying') {
@@ -1461,6 +2099,8 @@ export function TvModeView({
         }
         return;
       }
+
+      resetScreensaverTimer();
 
       if (
         e.key === 'ArrowUp' ||
@@ -1483,10 +2123,11 @@ export function TvModeView({
         if (next) {
           e.preventDefault();
           next.focus();
+          const inRow = Boolean(next.closest('[data-tv-row="true"]'));
           next.scrollIntoView({
-            behavior: preferences.reducedMotion ? 'auto' : 'smooth',
+            behavior: e.repeat || preferences.reducedMotion || isLowPower ? 'auto' : 'smooth',
             block: 'nearest',
-            inline: 'nearest',
+            inline: inRow ? 'center' : 'nearest',
           });
         }
       }
@@ -1498,6 +2139,10 @@ export function TvModeView({
     tab,
     controlsVisible,
     settingsOpen,
+    queueOpen,
+    screensaverActive,
+    entityStack.length,
+    isLowPower,
     showQrGate,
     showLyricsOnStage,
     currentTrack,
@@ -1514,6 +2159,7 @@ export function TvModeView({
     canExitTvMode,
     toggleFullscreen,
     wakeControls,
+    resetScreensaverTimer,
     showOsd,
     leaveNowPlayingStage,
     switchTvTab,
@@ -1557,8 +2203,14 @@ export function TvModeView({
     <div
       ref={rootRef}
       style={ambientBgStyle}
-      onPointerMove={wakeControls}
-      onPointerDown={wakeControls}
+      onPointerMove={() => {
+        wakeControls();
+        resetScreensaverTimer();
+      }}
+      onPointerDown={() => {
+        wakeControls();
+        resetScreensaverTimer();
+      }}
       className={`fixed inset-0 z-[150] flex flex-col text-white overflow-hidden select-none ${
         isStageIdle ? 'cursor-none' : ''
       }`}
@@ -1593,12 +2245,27 @@ export function TvModeView({
           -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 18%, black 80%, transparent 100%);
           mask-image: linear-gradient(to bottom, transparent 0%, black 18%, black 80%, transparent 100%);
         }
+        .tv-cv-section {
+          content-visibility: auto;
+          contain-intrinsic-size: auto 340px;
+        }
+        .tv-cv-row {
+          content-visibility: auto;
+          contain-intrinsic-size: auto 76px;
+        }
+        @keyframes tvEqPulse {
+          0%, 100% { transform: scaleY(0.28); }
+          50% { transform: scaleY(1); }
+        }
+        .tv-eq-bar-1 { animation: tvEqPulse 0.72s ease-in-out infinite; }
+        .tv-eq-bar-2 { animation: tvEqPulse 0.56s ease-in-out 0.16s infinite; }
+        .tv-eq-bar-3 { animation: tvEqPulse 0.68s ease-in-out 0.32s infinite; }
       `}</style>
 
       {/* Cinematic Now Playing backdrop: silky HD ambient glow + muted official video clip OR crisp unstretched HD artwork */}
       {tab === 'nowplaying' && currentTrack && (
         <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#060409]">
-          {/* Layer 1: ultra-smooth ambient blur wash (never pixelated) */}
+          {/* Layer 1: ultra-smooth ambient blur wash (simplified in High-Speed TV mode to save GPU) */}
           {stageHdCoverUrl && !backdropError && (
             <img
               key={`ambient-${stageHdCoverUrl}`}
@@ -1612,8 +2279,12 @@ export function TvModeView({
                   setBackdropError(true);
                 }
               }}
-              className={`h-full w-full object-cover object-center scale-125 brightness-[0.38] saturate-[1.3] will-change-transform transform-gpu transition-opacity duration-700 ${
-                preferences.reducedMotion ? 'blur-[28px]' : 'blur-[48px]'
+              className={`h-full w-full object-cover object-center scale-125 will-change-transform transform-gpu transition-opacity duration-700 ${
+                isLowPower
+                  ? 'brightness-[0.22] saturate-[1.15]'
+                  : preferences.reducedMotion
+                    ? 'brightness-[0.36] saturate-[1.25] blur-[22px]'
+                    : 'brightness-[0.38] saturate-[1.3] blur-[40px]'
               }`}
             />
           )}
@@ -1668,6 +2339,8 @@ export function TvModeView({
                   key={`hero-hd-${stageHdCoverUrl}`}
                   src={stageHdCoverUrl}
                   alt=""
+                  fetchPriority="high"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="h-full w-full object-cover"
                 />
@@ -1749,6 +2422,18 @@ export function TvModeView({
         </nav>
 
         <div className="flex items-center gap-2.5 shrink-0">
+          {sleepEndMs && (
+            <button
+              type="button"
+              data-tv-focusable="true"
+              onClick={() => setSettingsOpen(true)}
+              aria-label={copy.sleepTimer}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/12 hover:bg-white/22 text-xs lg:text-sm font-mono tabular-nums text-white/90 shrink-0 transition-colors"
+            >
+              <Moon className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{formatSleepTimerRemaining(sleepRemainingMs)}</span>
+            </button>
+          )}
           <span className="hidden xl:inline font-mono text-base tabular-nums text-white/75 pr-2">
             {clockText}
           </span>
@@ -1765,6 +2450,16 @@ export function TvModeView({
             </button>
           ) : (
             <>
+              <button
+                type="button"
+                data-tv-focusable="true"
+                onClick={() => setScreensaverActive(true)}
+                title={copy.screensaver}
+                aria-label={copy.screensaver}
+                className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors shrink-0"
+              >
+                <Sparkles className="h-4 w-4 lg:h-5 lg:w-5" aria-hidden="true" />
+              </button>
               <button
                 ref={settingsButtonRef}
                 type="button"
@@ -1808,7 +2503,7 @@ export function TvModeView({
       </header>
 
       {/* Transient 10-foot OSD toast for remote key actions */}
-      <TvRemoteOsd message={osd?.message ?? null} icon={osd?.icon} />
+      <TvRemoteOsd message={osd?.message ?? null} icon={osd?.icon} lowPower={isLowPower} />
 
       {/* Main TV Viewport */}
       <main
@@ -1820,13 +2515,175 @@ export function TvModeView({
             : `${tvPadX} pb-28 overflow-y-auto tv-no-scrollbar`
         }`}
       >
-        {/* HOME TAB */}
-        {tab === 'home' && (
-          <div className="flex flex-col gap-10 max-w-[1800px] mx-auto pt-2">
+        {/* HOME TAB (also hosts nested Artist & Album detail views) */}
+        {tab === 'home' && activeEntity?.kind === 'artist' && (
+          <TvArtistView
+            artistId={activeEntity.artistId}
+            artistName={activeEntity.artistName}
+            currentTrackId={currentTrack?.id ?? null}
+            isPlaying={isPlaying}
+            reducedMotion={preferences.reducedMotion || isLowPower}
+            language={preferences.language}
+            onBack={() => setEntityStack((prev) => prev.slice(0, -1))}
+            onPlayTrack={(track, queue) => handlePlayFromTv(track, queue, false)}
+            onPlayShuffle={(tracks) => {
+              if (!tracks.length) return;
+              const pick = tracks[Math.floor(Math.random() * tracks.length)];
+              if (!shuffle) onToggleShuffle();
+              handlePlayFromTv(pick, tracks, false);
+            }}
+            onAddToQueue={handleAddQueueWithOsd}
+            onPlayNext={handlePlayNextWithOsd}
+            onStartRadio={(seed) => {
+              setInfiniteRadio(true);
+              onStartRadio?.(seed);
+              showOsd(copy.radioOn, <Radio className="h-5 w-5" aria-hidden="true" />);
+            }}
+            onOpenAlbum={(album, name) => handleOpenAlbumView(album, name)}
+            onOpenArtist={(name, id) => handleOpenArtistView(name, id)}
+          />
+        )}
+
+        {tab === 'home' && activeEntity?.kind === 'album' && (
+          <TvAlbumView
+            albumId={activeEntity.albumId}
+            albumTitle={activeEntity.albumTitle}
+            artistName={activeEntity.artistName}
+            coverUrl={activeEntity.coverUrl}
+            currentTrackId={currentTrack?.id ?? null}
+            isPlaying={isPlaying}
+            reducedMotion={preferences.reducedMotion || isLowPower}
+            language={preferences.language}
+            onBack={() => setEntityStack((prev) => prev.slice(0, -1))}
+            onPlayTrack={(track, queue) => handlePlayFromTv(track, queue, false)}
+            onPlayShuffle={(tracks) => {
+              if (!tracks.length) return;
+              const pick = tracks[Math.floor(Math.random() * tracks.length)];
+              if (!shuffle) onToggleShuffle();
+              handlePlayFromTv(pick, tracks, false);
+            }}
+            onAddToQueue={handleAddQueueWithOsd}
+            onPlayNext={handlePlayNextWithOsd}
+            onOpenArtist={(name) => handleOpenArtistView(name)}
+          />
+        )}
+
+        {tab === 'home' && !activeEntity && (
+          <div className="flex flex-col gap-9 max-w-[1800px] mx-auto pt-2">
+            {/* Continue where you left off banner when nothing is actively playing */}
+            {!currentTrack && resumeSnapshot && (
+              <section className="flex flex-col gap-3">
+                <button
+                  type="button"
+                  data-tv-focusable="true"
+                  onClick={() => {
+                    const resumeQueue =
+                      resumeSnapshot.queue && resumeSnapshot.queue.length > 0
+                        ? resumeSnapshot.queue
+                        : [resumeSnapshot.track];
+                    onPlayTrack(resumeSnapshot.track, resumeQueue, false);
+                    if (resumeSnapshot.positionSec > 5) {
+                      window.setTimeout(() => onSeek(resumeSnapshot.positionSec), 850);
+                    }
+                    openNowPlayingStage();
+                  }}
+                  className="tv-focus group flex flex-col sm:flex-row items-start sm:items-center gap-5 rounded-3xl bg-white/[0.08] hover:bg-white/[0.13] border border-white/15 p-4 pr-7 text-left transition-[transform,background-color] duration-150 will-change-transform"
+                >
+                  <TvCoverArt
+                    src={resumeSnapshot.track.coverUrl}
+                    alt={resumeSnapshot.track.title}
+                    className="h-24 w-24 sm:h-28 sm:w-28 rounded-2xl shrink-0 shadow-xl"
+                    hd
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs lg:text-sm font-semibold uppercase tracking-[0.14em] text-emerald-300/90">
+                      {copy.resumeSession}
+                      {resumeSnapshot.collectionTitle ? ` · ${resumeSnapshot.collectionTitle}` : ''}
+                    </p>
+                    <h3 className="mt-1 font-display text-2xl lg:text-3xl font-bold text-white truncate">
+                      {resumeSnapshot.track.title}
+                    </h3>
+                    <p className="text-base text-white/65 truncate">
+                      {resumeSnapshot.track.artist}
+                      {resumeSnapshot.positionSec > 0
+                        ? ` · ${formatDuration(resumeSnapshot.positionSec)}`
+                        : ''}
+                      {resumeSnapshot.queue && resumeSnapshot.queue.length > 1
+                        ? ` · ${resumeSnapshot.queue.length} ${copy.songs}`
+                        : ''}
+                    </p>
+                  </div>
+                  <span className="flex items-center gap-2 rounded-full bg-white px-6 py-3 text-base font-bold text-[#090611] shrink-0">
+                    <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                    <span>{copy.resume}</span>
+                  </span>
+                </button>
+              </section>
+            )}
+
+            {/* Spotify-TV style greeting + 6-tile quick access grid */}
+            <section className="flex flex-col gap-4">
+              <div className="flex items-baseline justify-between gap-4">
+                <h2 className="font-display text-2xl lg:text-3xl font-bold tracking-tight text-white">
+                  {greetingText}
+                  {currentUser?.displayName ? `, ${currentUser.displayName.split(' ')[0]}` : ''}
+                </h2>
+              </div>
+              <div
+                data-tv-row="true"
+                className="grid grid-cols-2 lg:grid-cols-3 gap-3.5"
+              >
+                {quickAccessItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-tv-focusable="true"
+                    onClick={() => {
+                      lastFocusedCollectionIdRef.current = item.id;
+                      setOpenCollectionId(item.id);
+                      setTab('library');
+                    }}
+                    className="tv-focus group flex items-center gap-4 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 overflow-hidden pr-4 text-left transition-[transform,background-color] duration-150 will-change-transform min-h-[72px]"
+                  >
+                    <div className="h-[72px] w-[72px] shrink-0 overflow-hidden bg-[#151023] flex items-center justify-center">
+                      {item.kind === 'favorites' ? (
+                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#3B2666] to-[#1A122E]">
+                          <Heart className="h-7 w-7 text-[#FB7185] fill-current" aria-hidden="true" />
+                        </div>
+                      ) : item.kind === 'offline' ? (
+                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#123A35] to-[#0B1D1D]">
+                          <WifiOff className="h-7 w-7 text-[#34D399]" aria-hidden="true" />
+                        </div>
+                      ) : item.kind === 'recent' ? (
+                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#2B2752] to-[#131126]">
+                          <Disc3 className="h-7 w-7 text-[#C4B5FD]" aria-hidden="true" />
+                        </div>
+                      ) : (
+                        <TvPlaylistMosaic mosaic={item.mosaic ?? []} alt={item.title} />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 py-2">
+                      <p className="truncate text-base lg:text-lg font-semibold text-white">{item.title}</p>
+                      <p className="truncate text-xs lg:text-sm text-white/55 font-mono tabular-nums">
+                        {item.subtitle}
+                      </p>
+                    </div>
+                    {item.isActive && isPlaying ? (
+                      <TvEqualizerBars playing reducedMotion={preferences.reducedMotion || isLowPower} className="text-white shrink-0" />
+                    ) : (
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#090611] opacity-0 group-hover:opacity-100 group-focus:opacity-100 transition-opacity shrink-0">
+                        <Play className="h-4 w-4 fill-current ml-0.5" aria-hidden="true" />
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </section>
+
             {heroTrack && (
               <section className="relative overflow-hidden rounded-3xl bg-white/[0.05] border border-white/10 p-6 lg:p-10 flex flex-col md:flex-row items-center gap-8 lg:gap-12">
                 <div className="w-[180px] h-[180px] lg:w-[232px] lg:h-[232px] shrink-0 overflow-hidden rounded-2xl shadow-2xl shadow-black/60">
-                  <TvCoverArt src={heroTrack.coverUrl} alt={heroTrack.title} className="h-full w-full" eager />
+                  <TvCoverArt src={heroTrack.coverUrl} alt={heroTrack.title} className="h-full w-full" eager priority />
                 </div>
                 <div className="min-w-0 flex-1 text-center md:text-left">
                   <p className="text-sm font-medium text-white/65">
@@ -1907,17 +2764,21 @@ export function TvModeView({
             )}
 
             {feed?.moreForYou && feed.moreForYou.length > 0 && (
-              <section className="space-y-4">
+              <section className="space-y-4 tv-cv-section">
                 <h2 className="font-display text-2xl lg:text-3xl font-semibold text-white">
                   {copy.recommended}
                 </h2>
-                <div className="flex gap-5 overflow-x-auto pb-4 pt-1 -mx-2 px-2 tv-no-scrollbar">
+                <div
+                  data-tv-row="true"
+                  className="flex gap-5 overflow-x-auto pb-4 pt-1 -mx-2 px-2 tv-no-scrollbar"
+                >
                   {feed.moreForYou.slice(0, 14).map((track) => (
                     <TvTrackCard
                       key={track.id}
                       track={track}
                       isActive={currentTrack?.id === track.id}
                       isPlaying={isPlaying}
+                      reducedMotion={preferences.reducedMotion || isLowPower}
                       onSelect={() => handlePlayFromTv(track, feed.moreForYou)}
                     />
                   ))}
@@ -1926,17 +2787,21 @@ export function TvModeView({
             )}
 
             {feed?.mixes && feed.mixes.length > 0 && (
-              <section className="space-y-4">
+              <section className="space-y-4 tv-cv-section">
                 <h2 className="font-display text-2xl lg:text-3xl font-semibold text-white">
                   {copy.mixes}
                 </h2>
-                <div className="flex gap-5 overflow-x-auto pb-4 pt-1 -mx-2 px-2 tv-no-scrollbar">
+                <div
+                  data-tv-row="true"
+                  className="flex gap-5 overflow-x-auto pb-4 pt-1 -mx-2 px-2 tv-no-scrollbar"
+                >
                   {feed.mixes.slice(0, 14).map((track) => (
                     <TvTrackCard
                       key={track.id}
                       track={track}
                       isActive={currentTrack?.id === track.id}
                       isPlaying={isPlaying}
+                      reducedMotion={preferences.reducedMotion || isLowPower}
                       onSelect={() => handlePlayFromTv(track, feed.mixes)}
                     />
                   ))}
@@ -1945,17 +2810,21 @@ export function TvModeView({
             )}
 
             {feed?.charts && feed.charts.length > 0 && (
-              <section className="space-y-4">
+              <section className="space-y-4 tv-cv-section">
                 <h2 className="font-display text-2xl lg:text-3xl font-semibold text-white">
                   {copy.trending}
                 </h2>
-                <div className="flex gap-5 overflow-x-auto pb-4 pt-1 -mx-2 px-2 tv-no-scrollbar">
+                <div
+                  data-tv-row="true"
+                  className="flex gap-5 overflow-x-auto pb-4 pt-1 -mx-2 px-2 tv-no-scrollbar"
+                >
                   {feed.charts.slice(0, 14).map((track) => (
                     <TvTrackCard
                       key={track.id}
                       track={track}
                       isActive={currentTrack?.id === track.id}
                       isPlaying={isPlaying}
+                      reducedMotion={preferences.reducedMotion || isLowPower}
                       onSelect={() => handlePlayFromTv(track, feed.charts)}
                     />
                   ))}
@@ -1968,33 +2837,73 @@ export function TvModeView({
         {/* SEARCH TAB — Balanced, spacious Smart TV search with live discovery grid */}
         {tab === 'search' && (
           <div className="max-w-[1800px] mx-auto pt-3 flex flex-col gap-7">
-            <form onSubmit={handleSearchSubmit} className="relative max-w-3xl">
-              <Search
-                className="h-6 w-6 text-white/55 absolute left-5 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                ref={searchInputRef}
-                data-tv-focusable="true"
-                data-tv-initial="search"
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={copy.searchPlaceholder}
-                className="w-full rounded-2xl bg-white/[0.08] border border-white/15 pl-14 pr-14 py-4 text-xl lg:text-2xl text-white placeholder:text-white/45 transition-colors"
-              />
-              {searchQuery && (
+            <div className="flex flex-col gap-3 max-w-4xl">
+              <form onSubmit={handleSearchSubmit} className="flex items-center gap-3">
+                <div className="relative flex-1 min-w-0">
+                  <Search
+                    className="h-6 w-6 text-white/55 absolute left-5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    ref={searchInputRef}
+                    data-tv-focusable="true"
+                    data-tv-initial="search"
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={voiceListening ? copy.voiceListening : copy.searchPlaceholder}
+                    className="w-full rounded-2xl bg-white/[0.08] border border-white/15 pl-14 pr-14 py-4 text-xl lg:text-2xl text-white placeholder:text-white/45 transition-colors"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      data-tv-focusable="true"
+                      onClick={() => setSearchQuery('')}
+                      aria-label={copy.clear}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 p-2.5 rounded-xl text-white/65 hover:text-white hover:bg-white/10"
+                    >
+                      <X className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
                 <button
                   type="button"
                   data-tv-focusable="true"
-                  onClick={() => setSearchQuery('')}
-                  aria-label={copy.clear}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 p-2.5 rounded-xl text-white/65 hover:text-white hover:bg-white/10"
+                  onClick={startVoiceSearch}
+                  title={copy.voiceSearch}
+                  aria-label={copy.voiceSearch}
+                  aria-pressed={voiceListening}
+                  className={`flex h-[62px] w-[62px] shrink-0 items-center justify-center rounded-2xl border transition-colors ${
+                    voiceListening
+                      ? 'bg-rose-500 border-rose-300 text-white animate-pulse'
+                      : 'bg-white/[0.08] hover:bg-white/[0.16] border-white/15 text-white'
+                  }`}
                 >
-                  <X className="h-5 w-5" aria-hidden="true" />
+                  <Mic className="h-6 w-6" aria-hidden="true" />
                 </button>
+              </form>
+
+              {searchSuggestions.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 pl-1">
+                  <span className="text-xs font-medium text-white/45 pr-1">{copy.suggestions}:</span>
+                  {searchSuggestions.map((s) => (
+                    <button
+                      key={`sug-${s}`}
+                      type="button"
+                      data-tv-focusable="true"
+                      onClick={() => {
+                        setSearchQuery(s);
+                        setSearchSuggestions([]);
+                        void runSearch(s, true);
+                      }}
+                      className="px-3.5 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.18] text-sm font-medium text-white/90 transition-colors"
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
               )}
-            </form>
+            </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-[430px_1fr] gap-8 lg:gap-12 items-start">
               {/* Left: Clean uniform on-screen TV remote keyboard */}
@@ -2119,20 +3028,30 @@ export function TvModeView({
                 )}
 
                 {!searchLoading && searchArtist && (
-                  <div className="flex items-center gap-5 rounded-2xl bg-white/[0.06] border border-white/10 p-5">
-                    <TvCoverArt
-                      src={searchArtist.avatarUrl}
-                      alt={searchArtist.name}
-                      className="h-20 w-20 rounded-full shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium text-white/55">{copy.topArtist}</p>
-                      <h2 className="font-display text-2xl font-bold text-white truncate">
-                        {searchArtist.name}
-                      </h2>
-                      <p className="text-sm text-white/60 truncate">{searchArtist.subtitle}</p>
+                  <button
+                    type="button"
+                    data-tv-focusable="true"
+                    onClick={() => handleOpenArtistView(searchArtist.name, searchArtist.browseId)}
+                    className="tv-focus flex items-center justify-between gap-5 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 p-5 text-left transition-[transform,background-color] duration-150 will-change-transform"
+                  >
+                    <div className="flex items-center gap-5 min-w-0">
+                      <TvCoverArt
+                        src={searchArtist.avatarUrl}
+                        alt={searchArtist.name}
+                        className="h-20 w-20 rounded-full shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-white/55">{copy.topArtist}</p>
+                        <h2 className="font-display text-2xl font-bold text-white truncate">
+                          {searchArtist.name}
+                        </h2>
+                        <p className="text-sm text-white/60 truncate">{searchArtist.subtitle}</p>
+                      </div>
                     </div>
-                  </div>
+                    <span className="hidden sm:inline-flex px-4 py-2 rounded-xl bg-white/10 text-sm font-medium text-white shrink-0">
+                      {copy.viewArtist}
+                    </span>
+                  </button>
                 )}
 
                 {!searchLoading && searchResults.length > 0 && (
@@ -2140,33 +3059,69 @@ export function TvModeView({
                     {searchResults.slice(0, 16).map((track) => {
                       const active = currentTrack?.id === track.id;
                       return (
-                        <button
+                        <div
                           key={track.id}
-                          type="button"
-                          data-tv-focusable="true"
-                          onClick={() => handlePlayFromTv(track, searchResults, false)}
-                          className={`flex items-center gap-4 rounded-2xl p-3 text-left transition-colors ${
+                          className={`flex items-center gap-2 rounded-2xl p-2 transition-colors ${
                             active
                               ? 'bg-white/[0.14] ring-1 ring-white/40'
-                              : 'bg-white/[0.045] hover:bg-white/[0.1]'
+                              : 'bg-white/[0.045] hover:bg-white/[0.09]'
                           }`}
                         >
-                          <TvCoverArt
-                            src={track.coverUrl}
-                            alt={track.title}
-                            className="h-16 w-16 rounded-xl shrink-0"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-lg font-semibold text-white">{track.title}</p>
-                            <p className="truncate text-sm text-white/60">
-                              {track.artist}
-                              {track.album ? ` · ${track.album}` : ''}
-                            </p>
+                          <button
+                            type="button"
+                            data-tv-focusable="true"
+                            onClick={() => handlePlayFromTv(track, searchResults, false)}
+                            className="flex flex-1 min-w-0 items-center gap-4 rounded-xl p-1.5 text-left"
+                          >
+                            <TvCoverArt
+                              src={track.coverUrl}
+                              alt={track.title}
+                              className="h-16 w-16 rounded-xl shrink-0"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-lg font-semibold text-white">{track.title}</p>
+                              <p className="truncate text-sm text-white/60">
+                                {track.artist}
+                                {track.album ? ` · ${track.album}` : ''}
+                              </p>
+                            </div>
+                            <span className="font-mono text-sm tabular-nums text-white/50 shrink-0 pr-1">
+                              {formatDuration(track.durationSec)}
+                            </span>
+                          </button>
+                          <div className="flex items-center gap-1 shrink-0 pr-1">
+                            <button
+                              type="button"
+                              data-tv-focusable="true"
+                              onClick={() => handleOpenArtistView(track.artist, track.artistBrowseId)}
+                              title={copy.viewArtist}
+                              aria-label={copy.viewArtist}
+                              className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.18] text-white/80 hover:text-white transition-colors"
+                            >
+                              <UserRound className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              data-tv-focusable="true"
+                              onClick={() => handlePlayNextWithOsd(track)}
+                              title={copy.playNext}
+                              aria-label={copy.playNext}
+                              className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.18] text-white/80 hover:text-white transition-colors"
+                            >
+                              <ArrowUpToLine className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              data-tv-focusable="true"
+                              onClick={() => handleAddQueueWithOsd(track)}
+                              title={copy.addToQueue}
+                              aria-label={copy.addToQueue}
+                              className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.18] text-white/80 hover:text-white transition-colors"
+                            >
+                              <ListPlus className="h-4 w-4" aria-hidden="true" />
+                            </button>
                           </div>
-                          <span className="font-mono text-sm tabular-nums text-white/50 shrink-0 pr-2">
-                            {formatDuration(track.durationSec)}
-                          </span>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -2384,38 +3339,78 @@ export function TvModeView({
                     {activeCollection.tracks.map((track, idx) => {
                       const active = currentTrack?.id === track.id;
                       return (
-                        <button
+                        <div
                           key={`${activeCollection.id}-${track.id}-${idx}`}
-                          type="button"
-                          data-tv-focusable="true"
-                          onClick={() =>
-                            handlePlayFromTv(track, activeCollection.tracks, false)
-                          }
-                          className={`flex items-center gap-5 rounded-2xl px-4 py-3 text-left transition-colors min-h-[76px] ${
+                          className={`tv-cv-row flex items-center gap-2 rounded-2xl px-3 py-2 transition-colors min-h-[76px] ${
                             active
                               ? 'bg-white/[0.14] ring-1 ring-white/40'
                               : 'bg-white/[0.04] hover:bg-white/[0.09]'
                           }`}
                         >
-                          <span className="w-8 text-center font-mono text-base tabular-nums text-white/50 shrink-0">
-                            {active && isPlaying ? '▶' : idx + 1}
-                          </span>
-                          <TvCoverArt
-                            src={track.coverUrl}
-                            alt={track.title}
-                            className="h-14 w-14 rounded-xl shrink-0"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-lg font-semibold text-white">{track.title}</p>
-                            <p className="truncate text-sm text-white/60">
-                              {track.artist}
-                              {track.album ? ` · ${track.album}` : ''}
-                            </p>
+                          <button
+                            type="button"
+                            data-tv-focusable="true"
+                            onClick={() =>
+                              handlePlayFromTv(track, activeCollection.tracks, false)
+                            }
+                            className="flex flex-1 min-w-0 items-center gap-5 rounded-xl px-2 py-1 text-left"
+                          >
+                            <span className="w-8 flex items-center justify-center font-mono text-base tabular-nums text-white/50 shrink-0">
+                              {active && isPlaying ? (
+                                <TvEqualizerBars playing reducedMotion={preferences.reducedMotion || isLowPower} className="text-white" />
+                              ) : (
+                                idx + 1
+                              )}
+                            </span>
+                            <TvCoverArt
+                              src={track.coverUrl}
+                              alt={track.title}
+                              className="h-14 w-14 rounded-xl shrink-0"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-lg font-semibold text-white">{track.title}</p>
+                              <p className="truncate text-sm text-white/60">
+                                {track.artist}
+                                {track.album ? ` · ${track.album}` : ''}
+                              </p>
+                            </div>
+                            <span className="font-mono text-base tabular-nums text-white/55 shrink-0 pr-1">
+                              {formatDuration(track.durationSec)}
+                            </span>
+                          </button>
+                          <div className="flex items-center gap-1 shrink-0 pr-1">
+                            <button
+                              type="button"
+                              data-tv-focusable="true"
+                              onClick={() => handleOpenArtistView(track.artist, track.artistBrowseId)}
+                              title={copy.viewArtist}
+                              aria-label={copy.viewArtist}
+                              className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.18] text-white/80 hover:text-white transition-colors"
+                            >
+                              <UserRound className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              data-tv-focusable="true"
+                              onClick={() => handlePlayNextWithOsd(track)}
+                              title={copy.playNext}
+                              aria-label={copy.playNext}
+                              className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.18] text-white/80 hover:text-white transition-colors"
+                            >
+                              <ArrowUpToLine className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              data-tv-focusable="true"
+                              onClick={() => handleAddQueueWithOsd(track)}
+                              title={copy.addToQueue}
+                              aria-label={copy.addToQueue}
+                              className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.18] text-white/80 hover:text-white transition-colors"
+                            >
+                              <ListPlus className="h-4 w-4" aria-hidden="true" />
+                            </button>
                           </div>
-                          <span className="font-mono text-base tabular-nums text-white/55 shrink-0 pr-2">
-                            {formatDuration(track.durationSec)}
-                          </span>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -2504,15 +3499,20 @@ export function TvModeView({
                       >
                         {currentTrack.title}
                       </h1>
-                      <p
-                        className={`font-medium text-white/75 drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)] truncate transition-[font-size,margin] duration-500 ${
+                      <button
+                        type="button"
+                        data-tv-focusable="true"
+                        onClick={() =>
+                          handleOpenArtistView(currentTrack.artist, currentTrack.artistBrowseId)
+                        }
+                        className={`block max-w-full text-left font-medium text-white/75 hover:text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)] truncate rounded-lg px-1 -ml-1 transition-[font-size,margin,color] duration-500 ${
                           isStageIdle
                             ? 'mt-0.5 text-sm lg:text-base'
                             : 'mt-1.5 text-lg sm:text-xl lg:text-2xl'
                         }`}
                       >
                         {currentTrack.artist}
-                      </p>
+                      </button>
                     </div>
                   </div>
 
@@ -2602,7 +3602,14 @@ export function TvModeView({
                         <button
                           type="button"
                           data-tv-focusable="true"
-                          onClick={() => onToggleFavorite(currentTrack)}
+                          onClick={() => {
+                            const wasFav = isFavorite;
+                            onToggleFavorite(currentTrack);
+                            showOsd(
+                              wasFav ? copy.favRemoved : copy.favAdded,
+                              <Heart className={`h-5 w-5 ${wasFav ? '' : 'fill-current text-rose-300'}`} aria-hidden="true" />,
+                            );
+                          }}
                           aria-label="Favorito"
                           aria-pressed={isFavorite}
                           className={`h-11 w-11 rounded-full flex items-center justify-center transition-colors ${
@@ -2616,11 +3623,20 @@ export function TvModeView({
                             aria-hidden="true"
                           />
                         </button>
-                        {videoClipId && (
+                        {videoClipId && !isLowPower && (
                           <button
                             type="button"
                             data-tv-focusable="true"
-                            onClick={() => setVideoClipEnabled((prev) => !prev)}
+                            onClick={() => {
+                              setVideoClipEnabled((prev) => {
+                                const next = !prev;
+                                showOsd(
+                                  next ? copy.clipsOn : copy.clipsOff,
+                                  next ? <Film className="h-5 w-5" aria-hidden="true" /> : <ImageIcon className="h-5 w-5" aria-hidden="true" />,
+                                );
+                                return next;
+                              });
+                            }}
                             aria-pressed={videoClipEnabled}
                             className={`px-4 h-11 rounded-full text-sm font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
                               videoClipEnabled
@@ -2635,15 +3651,38 @@ export function TvModeView({
                             )}
                             <span>
                               {videoClipEnabled
-                                ? preferences.language === 'en'
-                                  ? 'Clip'
-                                  : 'Clip'
+                                ? 'Clip'
                                 : preferences.language === 'en'
                                   ? 'Cover'
                                   : 'Portada'}
                             </span>
                           </button>
                         )}
+                        <button
+                          ref={queueButtonRef}
+                          type="button"
+                          data-tv-focusable="true"
+                          onClick={() => setQueueOpen(true)}
+                          aria-expanded={queueOpen}
+                          className={`px-4 h-11 rounded-full text-sm font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
+                            queueOpen
+                              ? 'bg-white text-[#090611]'
+                              : 'bg-white/12 text-white hover:bg-white/22'
+                          }`}
+                        >
+                          <ListMusic className="h-4 w-4" aria-hidden="true" />
+                          <span>{copy.queue}</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-tv-focusable="true"
+                          onClick={() => setScreensaverActive(true)}
+                          title={copy.screensaver}
+                          aria-label={copy.screensaver}
+                          className="h-11 w-11 rounded-full bg-white/12 hover:bg-white/22 text-white flex items-center justify-center transition-colors"
+                        >
+                          <Sparkles className="h-4 w-4" aria-hidden="true" />
+                        </button>
                         <button
                           type="button"
                           data-tv-focusable="true"
@@ -2684,6 +3723,14 @@ export function TvModeView({
                         />
                       </div>
                     </div>
+                    {nextUpTrack && (
+                      <div className="flex items-center justify-end">
+                        <p className="truncate text-xs lg:text-sm text-white/55 max-w-md">
+                          <span className="font-semibold text-white/75">{copy.nextLabel}:</span>{' '}
+                          {nextUpTrack.title} · {nextUpTrack.artist}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
               </>
@@ -2694,7 +3741,9 @@ export function TvModeView({
 
       {/* Bottom Mini Transport Strip (only outside Now Playing) */}
       {tab !== 'nowplaying' && currentTrack && (
-        <footer className={`fixed bottom-0 inset-x-0 z-30 bg-[#08060D]/92 backdrop-blur-xl border-t border-white/10 ${tvPadX} py-3.5`}>
+        <footer className={`fixed bottom-0 inset-x-0 z-30 border-t border-white/10 ${tvPadX} py-3.5 ${
+          isLowPower ? 'bg-[#08060D]/97' : 'bg-[#08060D]/92 backdrop-blur-xl'
+        }`}>
           <TvMiniProgressBar durationSec={durationSec} />
           <div className="max-w-[1800px] mx-auto flex items-center justify-between gap-6">
             <button
@@ -2769,13 +3818,15 @@ export function TvModeView({
           role="dialog"
           aria-modal="true"
           aria-label={copy.tvSettingsTitle}
-          className="fixed inset-0 z-[170] flex items-center justify-center bg-black/70 backdrop-blur-md p-6"
+          className={`fixed inset-0 z-[170] flex items-center justify-center p-6 ${
+            isLowPower ? 'bg-black/82' : 'bg-black/70 backdrop-blur-md'
+          }`}
           onClick={() => setSettingsOpen(false)}
         >
           <div
             ref={settingsDialogRef}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl rounded-3xl bg-[#110D1B]/95 border border-white/15 shadow-2xl shadow-black/70 p-7 flex flex-col gap-6"
+            className="w-full max-w-xl max-h-[90vh] overflow-y-auto tv-no-scrollbar rounded-3xl bg-[#110D1B]/97 border border-white/15 shadow-2xl shadow-black/70 p-7 flex flex-col gap-5"
           >
             <div className="flex items-center justify-between gap-4">
               <div className="flex items-center gap-3">
@@ -2953,6 +4004,124 @@ export function TvModeView({
                 </span>
               </button>
 
+              {/* Sleep Timer */}
+              <div className="flex flex-col gap-3 rounded-2xl bg-white/[0.05] px-5 py-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 text-base font-medium text-white">
+                    <Moon className="h-4 w-4 text-white/75" aria-hidden="true" />
+                    <span>{copy.sleepTimer}</span>
+                  </span>
+                  {sleepEndMs && (
+                    <span className="font-mono text-xs tabular-nums text-white/70">
+                      {formatSleepTimerRemaining(sleepRemainingMs)}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {SLEEP_TIMER_OPTIONS.map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      data-tv-focusable="true"
+                      onClick={() => setSleepTimer(mins)}
+                      className={`px-3.5 py-2 rounded-xl text-sm font-semibold transition-colors ${
+                        sleepMinutes === mins
+                          ? 'bg-white text-[#090611]'
+                          : 'bg-white/10 text-white/80 hover:bg-white/20'
+                      }`}
+                    >
+                      {mins === 0 ? copy.off : `${mins} min`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* TV Performance Mode (for low-RAM Smart TVs / Fire TV sticks) */}
+              <div className="flex items-center justify-between gap-4 rounded-2xl bg-white/[0.05] px-5 py-4">
+                <span className="flex items-center gap-2 text-base font-medium text-white">
+                  <Zap className="h-4 w-4 text-white/75" aria-hidden="true" />
+                  <span>{copy.performanceMode}</span>
+                </span>
+                <div className="flex items-center gap-2">
+                  {(
+                    [
+                      { id: 'balanced', label: copy.perfBalanced },
+                      { id: 'performance', label: copy.perfHigh },
+                    ] as const
+                  ).map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      data-tv-focusable="true"
+                      onClick={() => setPerformanceMode(mode.id)}
+                      className={`px-3.5 py-2 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap ${
+                        performanceMode === mode.id
+                          ? 'bg-white text-[#090611]'
+                          : 'bg-white/10 text-white/80 hover:bg-white/20'
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Infinite Radio */}
+              <button
+                type="button"
+                data-tv-focusable="true"
+                onClick={() => {
+                  setInfiniteRadio((prev) => {
+                    const next = !prev;
+                    showOsd(
+                      next ? copy.radioOn : copy.radioOff,
+                      <Radio className="h-5 w-5" aria-hidden="true" />,
+                    );
+                    return next;
+                  });
+                }}
+                className="flex items-center justify-between gap-4 rounded-2xl bg-white/[0.05] hover:bg-white/[0.09] px-5 py-4 text-left transition-colors"
+              >
+                <span className="flex items-center gap-3 text-base font-medium text-white">
+                  <Radio className="h-4 w-4 text-white/75" aria-hidden="true" />
+                  <span>{copy.infiniteRadio}</span>
+                </span>
+                <span
+                  className={`px-3.5 py-1.5 rounded-xl text-sm font-semibold ${
+                    infiniteRadio
+                      ? 'bg-white text-[#090611]'
+                      : 'bg-white/10 text-white/70'
+                  }`}
+                >
+                  {infiniteRadio ? copy.on : copy.off}
+                </span>
+              </button>
+
+              {/* OLED Screensaver Timer */}
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-white/[0.05] px-5 py-4">
+                <span className="flex items-center gap-3 text-base font-medium text-white">
+                  <Sparkles className="h-4 w-4 text-white/75" aria-hidden="true" />
+                  <span>{copy.screensaver}</span>
+                </span>
+                <div className="flex items-center gap-2">
+                  {SCREENSAVER_OPTIONS.map((mins) => (
+                    <button
+                      key={`ss-${mins}`}
+                      type="button"
+                      data-tv-focusable="true"
+                      onClick={() => setScreensaverMinutes(mins)}
+                      className={`px-3.5 py-2 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap ${
+                        screensaverMinutes === mins
+                          ? 'bg-white text-[#090611]'
+                          : 'bg-white/10 text-white/80 hover:bg-white/20'
+                      }`}
+                    >
+                      {mins === 0 ? copy.off : `${mins}m`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Reduced Motion */}
               <button
                 type="button"
@@ -2999,6 +4168,70 @@ export function TvModeView({
           </div>
         </div>
       )}
+
+      {/* Spotify-TV Up Next Queue Drawer */}
+      <TvQueueDrawer
+        open={queueOpen && tab === 'nowplaying'}
+        drawerRef={queueDrawerRef}
+        currentTrack={currentTrack}
+        upcomingTracks={upcomingQueueTracks}
+        fullQueue={effectiveQueue}
+        isPlaying={isPlaying}
+        reducedMotion={preferences.reducedMotion || isLowPower}
+        lowPower={isLowPower}
+        infiniteRadio={infiniteRadio}
+        title={copy.queueTitle}
+        nowPlayingLabel={copy.upNext}
+        upNextLabel={copy.queue}
+        emptyLabel={copy.queueEmpty}
+        closeLabel={copy.close}
+        playNextLabel={copy.playNext}
+        removeLabel={copy.removeFromQueue}
+        clearLabel={copy.clearQueue}
+        savePlaylistLabel={copy.saveAsPlaylist}
+        radioLabel={copy.infiniteRadio}
+        artistLabel={copy.viewArtist}
+        onClose={() => setQueueOpen(false)}
+        onSelectTrack={(track, q) => {
+          handlePlayFromTv(track, q, true);
+          setQueueOpen(false);
+        }}
+        onMoveToNext={handlePlayNextWithOsd}
+        onRemoveTrack={(trackId) => onRemoveFromQueue?.(trackId)}
+        onClearQueue={() => {
+          onClearQueue?.();
+          showOsd(copy.clearedQueue, <ListMusic className="h-5 w-5" aria-hidden="true" />);
+        }}
+        onSaveAsPlaylist={() => {
+          if (effectiveQueue.length > 0) {
+            onSaveQueueAsPlaylist?.(effectiveQueue);
+            showOsd(copy.savedPlaylist, <ListPlus className="h-5 w-5" aria-hidden="true" />);
+          }
+        }}
+        onToggleInfiniteRadio={() => {
+          setInfiniteRadio((prev) => {
+            const next = !prev;
+            showOsd(next ? copy.radioOn : copy.radioOff, <Radio className="h-5 w-5" aria-hidden="true" />);
+            return next;
+          });
+        }}
+        onOpenArtist={handleOpenArtistView}
+      />
+
+      {/* Pure OLED Ambient Screensaver Overlay */}
+      <TvScreensaverOverlay
+        active={screensaverActive}
+        track={currentTrack}
+        isPlaying={isPlaying}
+        parsedLines={parsedLines}
+        globalLyricOffsetSec={globalLyricOffsetSec}
+        language={preferences.language}
+        reducedMotion={preferences.reducedMotion || isLowPower}
+        onDismiss={() => {
+          setScreensaverActive(false);
+          resetScreensaverTimer();
+        }}
+      />
 
       {/* Spotify-style QR Sign-In Screen when opening MeloDix TV signed out */}
       {showQrGate && (
