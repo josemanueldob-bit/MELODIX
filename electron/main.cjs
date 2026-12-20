@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { DiscordRpcClient } = require('./discordRpc.cjs');
 
 const appRoot = path.resolve(__dirname, '..');
 const DESKTOP_HOST = 'localhost';
@@ -40,6 +41,14 @@ async function resolveDesktopPort() {
 
 let mainWindow = null;
 let localServer = null;
+const discordRpc = new DiscordRpcClient({
+  defaultClientId: process.env.MELODIX_DISCORD_CLIENT_ID || '1583979997272473722',
+  onStatusChange: (status) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('melodix:discord-status-change', status);
+    }
+  },
+});
 
 async function createAppWindow() {
   const serverEntry = path.join(appRoot, 'dist-electron', 'server.mjs');
@@ -170,6 +179,18 @@ if (!gotLock) {
     ipcMain.handle('melodix:quit', () => {
       app.quit();
     });
+    ipcMain.handle('melodix:discord-config', (_event, config) => {
+      return discordRpc.setConfig(config || {});
+    });
+    ipcMain.handle('melodix:discord-presence', (_event, payload) => {
+      discordRpc.updatePresence(payload || null);
+    });
+    ipcMain.handle('melodix:discord-clear', () => {
+      discordRpc.clear();
+    });
+    ipcMain.handle('melodix:discord-status', () => {
+      return discordRpc.getStatus();
+    });
     createAppWindow().catch(handleStartupError);
 
     app.on('activate', () => {
@@ -186,6 +207,7 @@ if (!gotLock) {
   });
 
   app.on('will-quit', () => {
+    discordRpc.destroy();
     if (localServer) {
       try {
         if (typeof localServer.closeAllConnections === 'function') {

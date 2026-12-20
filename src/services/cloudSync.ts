@@ -37,7 +37,8 @@ import { normalizeMusicGenre, sanitizeFormatLabel } from '../utils/genre';
 import { isValidLanguage } from '../utils/i18n';
 import { sanitizeCachedStreamTrack } from '../utils/playerLogic';
 import { isValidSeasonTheme } from '../utils/season';
-import { OperationType, db, handleFirestoreError } from './firebase';
+import { OperationType, handleFirestoreError } from './firebase';
+import { db } from './firestoreDb';
 
 function safeId(raw: string, fallback = 'item'): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);

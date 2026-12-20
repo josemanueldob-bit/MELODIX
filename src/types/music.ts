@@ -10,6 +10,7 @@ export type NavView =
   | { type: 'explore' }
   | { type: 'library' }
   | { type: 'favorites' }
+  | { type: 'downloads' }
   | { type: 'lyrics' }
   | { type: 'stats' }
   | { type: 'wrapped' }
@@ -261,9 +262,18 @@ export interface PersistedLibraryState {
   followedArtists?: FollowedArtist[];
 }
 
+export interface LyricWord {
+  timeSec: number;
+  endSec: number;
+  text: string;
+}
+
 export interface LyricLine {
   timeSec: number;
+  endSec?: number;
   text: string;
+  words?: LyricWord[];
+  hasWordTiming?: boolean;
 }
 
 export interface LyricsPayload {

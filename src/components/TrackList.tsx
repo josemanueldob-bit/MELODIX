@@ -3,8 +3,26 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { Heart, ListPlus, Music2, Pause, Play, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  Check,
+  Download,
+  Heart,
+  ListPlus,
+  Loader2,
+  Music2,
+  Pause,
+  Play,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import type { NavView, Track } from '../types/music';
+import {
+  downloadTrackOffline,
+  getOfflineTrackIds,
+  removeOfflineTrack,
+  subscribeOfflineCache,
+} from '../services/offlineCache';
 import { formatDuration } from '../utils/playerLogic';
 
 const FALLBACK_ART = '/pwa-512x512.png';
@@ -43,6 +61,41 @@ export function TrackList({
   onOpenArtist,
 }: TrackListProps) {
   const favSet = new Set(favoriteIds);
+  const [offlineIds, setOfflineIds] = useState<Set<string>>(() => new Set(getOfflineTrackIds()));
+  const [downloadingIds, setDownloadingIds] = useState<Set<string>>(() => new Set());
+  const [offlineMsg, setOfflineMsg] = useState('');
+
+  useEffect(() => {
+    const sync = () => setOfflineIds(new Set(getOfflineTrackIds()));
+    sync();
+    return subscribeOfflineCache(sync);
+  }, []);
+
+  const showOfflineMsg = (msg: string) => {
+    setOfflineMsg(msg);
+    window.setTimeout(() => setOfflineMsg((c) => (c === msg ? '' : c)), 3000);
+  };
+
+  const handleToggleOffline = async (track: Track) => {
+    if (offlineIds.has(track.id)) {
+      await removeOfflineTrack(track.id);
+      showOfflineMsg(`"${track.title}" eliminada de descargas offline.`);
+      return;
+    }
+    setDownloadingIds((prev) => new Set(prev).add(track.id));
+    try {
+      await downloadTrackOffline(track);
+      showOfflineMsg(`"${track.title}" descargada offline (+ .lrc).`);
+    } catch (err) {
+      showOfflineMsg(err instanceof Error ? err.message : 'No se pudo descargar esta canción.');
+    } finally {
+      setDownloadingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(track.id);
+        return next;
+      });
+    }
+  };
 
   if (tracks.length === 0) {
     let title = 'No hay pistas guardadas en esta vista';
@@ -87,7 +140,12 @@ export function TrackList({
 
   return (
     <div className="rounded-xl border border-[#282142] bg-[#130F21] overflow-hidden">
-      <div className="hidden md:grid grid-cols-[44px_minmax(220px,2fr)_minmax(140px,1.2fr)_120px_80px_84px] items-center gap-4 px-4 py-3 border-b border-[#282142] text-xs font-medium text-[#A79EC4]">
+      {offlineMsg && (
+        <div className="px-4 py-2 border-b border-[#282142] bg-[#1B1330] text-xs font-medium text-[#E9D5FF]">
+          {offlineMsg}
+        </div>
+      )}
+      <div className="hidden md:grid grid-cols-[44px_minmax(220px,2fr)_minmax(140px,1.2fr)_120px_80px_118px] items-center gap-4 px-4 py-3 border-b border-[#282142] text-xs font-medium text-[#A79EC4]">
         <span className="text-center">#</span>
         <span>Título</span>
         <span>Álbum</span>
@@ -107,7 +165,7 @@ export function TrackList({
               data-track-id={track.id}
               onPointerDown={() => onPrefetchTrack?.(track)}
               onMouseEnter={() => onPrefetchTrack?.(track)}
-              className={`grid grid-cols-[40px_1fr_auto] md:grid-cols-[44px_minmax(220px,2fr)_minmax(140px,1.2fr)_120px_80px_84px] items-center gap-3 md:gap-4 px-3 md:px-4 py-2.5 transition-colors ${
+              className={`grid grid-cols-[40px_1fr_auto] md:grid-cols-[44px_minmax(220px,2fr)_minmax(140px,1.2fr)_120px_80px_118px] items-center gap-3 md:gap-4 px-3 md:px-4 py-2.5 transition-colors ${
                 isCurrent ? 'bg-[#1D1733]' : 'hover:bg-[#18132B]'
               }`}
             >
@@ -198,6 +256,35 @@ export function TrackList({
                   }`}
                 >
                   <Heart className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleToggleOffline(track)}
+                  disabled={downloadingIds.has(track.id)}
+                  title={
+                    offlineIds.has(track.id)
+                      ? 'Guardada offline (pulsa para eliminar)'
+                      : 'Descargar offline (audio + .lrc)'
+                  }
+                  aria-label={
+                    offlineIds.has(track.id)
+                      ? `Eliminar "${track.title}" de descargas offline`
+                      : `Descargar "${track.title}" offline`
+                  }
+                  className={`p-2 rounded-md transition-colors ${
+                    offlineIds.has(track.id)
+                      ? 'text-emerald-300 hover:bg-[#241C3F]'
+                      : 'text-[#8B7FA8] hover:text-[#F5F3FF] hover:bg-[#241C3F]'
+                  }`}
+                >
+                  {downloadingIds.has(track.id) ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-[#C084FC]" aria-hidden="true" />
+                  ) : offlineIds.has(track.id) ? (
+                    <Check className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                  )}
                 </button>
 
                 {activeView.type === 'playlist' && onRemoveFromPlaylist ? (

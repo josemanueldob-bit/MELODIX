@@ -3,19 +3,31 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Check,
   Disc3,
+  Download,
   Heart,
   ListPlus,
+  Loader2,
   Pause,
   Play,
   Radio,
   RefreshCw,
   Shuffle,
+  X,
 } from 'lucide-react';
 import type { Track } from '../types/music';
+import {
+  downloadAlbumOffline,
+  downloadTrackOffline,
+  getOfflineTrackIds,
+  removeOfflineTrack,
+  subscribeOfflineCache,
+  type OfflineAlbumProgress,
+} from '../services/offlineCache';
 import { extractAdaptivePalette, type AdaptivePalette } from '../utils/coverColor';
 import { formatDuration } from '../utils/playerLogic';
 
@@ -151,10 +163,13 @@ interface AlbumTrackRowProps {
   isCurrent: boolean;
   isPlaying: boolean;
   isFav: boolean;
+  isOffline: boolean;
+  isDownloading: boolean;
   palette: AdaptivePalette;
   onPlayRow: (track: Track, openLyrics: boolean) => void;
   onToggleFavorite: (track: Track) => void;
   onOpenAddToPlaylist: (track: Track) => void;
+  onToggleOffline: (track: Track) => void;
   onOpenArtist: (artistName: string, artistId?: string) => void;
 }
 
@@ -171,10 +186,13 @@ const AlbumTrackRow = memo(function AlbumTrackRow({
   isCurrent,
   isPlaying,
   isFav,
+  isOffline,
+  isDownloading,
   palette,
   onPlayRow,
   onToggleFavorite,
   onOpenAddToPlaylist,
+  onToggleOffline,
   onOpenArtist,
 }: AlbumTrackRowProps) {
   const { r: pr, g: pg, b: pb } = palette.primary;
@@ -194,7 +212,7 @@ const AlbumTrackRow = memo(function AlbumTrackRow({
             }
           : ROW_CONTENT_VISIBILITY
       }
-      className={`group grid grid-cols-[26px_minmax(0,1fr)_auto] md:grid-cols-[34px_minmax(240px,2.2fr)_minmax(140px,1fr)_68px_88px] items-center gap-3 md:gap-4 px-2.5 sm:px-3.5 py-2 rounded-xl transition-colors duration-150 ${
+      className={`group grid grid-cols-[26px_minmax(0,1fr)_auto] md:grid-cols-[34px_minmax(240px,2.2fr)_minmax(140px,1fr)_68px_124px] items-center gap-3 md:gap-4 px-2.5 sm:px-3.5 py-2 rounded-xl transition-colors duration-150 ${
         isCurrent ? '' : 'hover:bg-white/[0.06]'
       }`}
     >
@@ -338,6 +356,34 @@ const AlbumTrackRow = memo(function AlbumTrackRow({
           }`}
         >
           <Heart className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
+        </button>
+        <button
+          type="button"
+          onClick={() => onToggleOffline(track)}
+          disabled={isDownloading}
+          title={
+            isOffline
+              ? 'Guardada offline (pulsa para eliminar)'
+              : 'Descargar pista offline (audio + .lrc)'
+          }
+          aria-label={
+            isOffline
+              ? `Eliminar "${track.title}" de descargas offline`
+              : `Descargar "${track.title}" offline`
+          }
+          className={`h-9 w-9 rounded-lg flex items-center justify-center transition-colors ${
+            isOffline
+              ? 'text-emerald-300 hover:bg-white/10'
+              : 'text-white/50 hover:text-white hover:bg-white/10'
+          }`}
+        >
+          {isDownloading ? (
+            <Loader2 className="h-4 w-4 animate-spin text-[#C084FC]" aria-hidden="true" />
+          ) : isOffline ? (
+            <Check className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <Download className="h-4 w-4" aria-hidden="true" />
+          )}
         </button>
         <button
           type="button"
@@ -521,6 +567,95 @@ export function AlbumView({
     [onPlayTrack, tracks],
   );
 
+  const [offlineIds, setOfflineIds] = useState<Set<string>>(() => new Set(getOfflineTrackIds()));
+  const [downloadingIds, setDownloadingIds] = useState<Set<string>>(() => new Set());
+  const [albumProgress, setAlbumProgress] = useState<OfflineAlbumProgress | null>(null);
+  const [offlineToast, setOfflineToast] = useState('');
+  const albumAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const sync = () => setOfflineIds(new Set(getOfflineTrackIds()));
+    sync();
+    return subscribeOfflineCache(sync);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      albumAbortRef.current?.abort();
+    };
+  }, []);
+
+  const showOfflineToast = useCallback((msg: string) => {
+    setOfflineToast(msg);
+    window.setTimeout(() => {
+      setOfflineToast((curr) => (curr === msg ? '' : curr));
+    }, 3400);
+  }, []);
+
+  const handleToggleOfflineTrack = useCallback(
+    async (track: Track) => {
+      if (offlineIds.has(track.id)) {
+        await removeOfflineTrack(track.id);
+        showOfflineToast(`Eliminada "${track.title}" de descargas offline.`);
+        return;
+      }
+      setDownloadingIds((prev) => new Set(prev).add(track.id));
+      try {
+        await downloadTrackOffline(track);
+        showOfflineToast(`"${track.title}" guardada offline con portada y letra.`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'No se pudo descargar la canción.';
+        showOfflineToast(msg);
+      } finally {
+        setDownloadingIds((prev) => {
+          const next = new Set(prev);
+          next.delete(track.id);
+          return next;
+        });
+      }
+    },
+    [offlineIds, showOfflineToast],
+  );
+
+  const allTracksOffline =
+    tracks.length > 0 && tracks.every((t) => offlineIds.has(t.id));
+
+  const handleDownloadWholeAlbum = useCallback(async () => {
+    if (tracks.length === 0) return;
+    if (albumProgress?.active) {
+      albumAbortRef.current?.abort();
+      return;
+    }
+    const ctrl = new AbortController();
+    albumAbortRef.current = ctrl;
+    setAlbumProgress({
+      active: true,
+      done: 0,
+      total: tracks.length,
+      currentTitle: tracks[0].title,
+      currentPercent: 0,
+      succeeded: 0,
+      failed: 0,
+    });
+
+    const result = await downloadAlbumOffline(tracks, {
+      signal: ctrl.signal,
+      onProgress: (p) => setAlbumProgress(p),
+    });
+    albumAbortRef.current = null;
+    setAlbumProgress(null);
+
+    if (result.aborted) {
+      showOfflineToast('Descarga del álbum cancelada.');
+    } else if (result.failed > 0) {
+      showOfflineToast(
+        `Álbum offline parcial: ${result.succeeded} guardadas, ${result.failed} no disponibles.`,
+      );
+    } else {
+      showOfflineToast(`Álbum completo guardado offline (${result.succeeded} pistas).`);
+    }
+  }, [tracks, albumProgress, showOfflineToast]);
+
   const { r: pr, g: pg, b: pb } = palette.primary;
   const { r: sr, g: sg, b: sb } = palette.secondary;
   const { r: ar, g: ag, b: ab } = palette.accent;
@@ -668,6 +803,61 @@ export function AlbumView({
                   <Radio className="h-4 w-4" style={{ color: `rgb(${ar}, ${ag}, ${ab})` }} aria-hidden="true" />
                   <span>Portada y letra</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadWholeAlbum()}
+                  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-full border text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
+                    albumProgress?.active
+                      ? 'border-rose-400/45 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30'
+                      : allTracksOffline
+                        ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100 hover:bg-emerald-500/25'
+                        : 'border-white/15 bg-white/[0.06] hover:bg-white/[0.12] text-white/90'
+                  }`}
+                >
+                  {albumProgress?.active ? (
+                    <>
+                      <X className="h-4 w-4" aria-hidden="true" />
+                      <span>
+                        Cancelar ({albumProgress.done}/{albumProgress.total} · {albumProgress.currentPercent}%)
+                      </span>
+                    </>
+                  ) : allTracksOffline ? (
+                    <>
+                      <Check className="h-4 w-4" aria-hidden="true" />
+                      <span>Disponible offline</span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="h-4 w-4" style={{ color: `rgb(${ar}, ${ag}, ${ab})` }} aria-hidden="true" />
+                      <span>Descargar álbum</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+            {(albumProgress?.active || offlineToast) && (
+              <div className="w-full max-w-md pt-1 flex flex-col gap-1.5">
+                {albumProgress?.active && (
+                  <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-200"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            ((albumProgress.done + albumProgress.currentPercent / 100) /
+                              Math.max(1, albumProgress.total)) *
+                              100,
+                          ),
+                        )}%`,
+                        backgroundColor: `rgb(${ar}, ${ag}, ${ab})`,
+                      }}
+                    />
+                  </div>
+                )}
+                {offlineToast && (
+                  <p className="text-xs font-medium text-emerald-200">{offlineToast}</p>
+                )}
               </div>
             )}
           </div>
@@ -703,7 +893,7 @@ export function AlbumView({
               borderColor: `rgba(${ar}, ${ag}, ${ab}, 0.14)`,
             }}
           >
-            <div className="hidden md:grid grid-cols-[34px_minmax(240px,2.2fr)_minmax(140px,1fr)_68px_88px] items-center gap-4 px-3.5 py-2 text-[11px] font-semibold uppercase tracking-wider text-white/45 border-b border-white/[0.08] mb-1">
+            <div className="hidden md:grid grid-cols-[34px_minmax(240px,2.2fr)_minmax(140px,1fr)_68px_124px] items-center gap-4 px-3.5 py-2 text-[11px] font-semibold uppercase tracking-wider text-white/45 border-b border-white/[0.08] mb-1">
               <span className="text-center">#</span>
               <span>Canción</span>
               <span>Artista</span>
@@ -721,10 +911,13 @@ export function AlbumView({
                 isCurrent={track.id === currentTrackId}
                 isPlaying={track.id === currentTrackId && isPlaying}
                 isFav={favSet.has(track.id)}
+                isOffline={offlineIds.has(track.id)}
+                isDownloading={downloadingIds.has(track.id)}
                 palette={palette}
                 onPlayRow={handlePlayRow}
                 onToggleFavorite={onToggleFavorite}
                 onOpenAddToPlaylist={onOpenAddToPlaylist}
+                onToggleOffline={handleToggleOfflineTrack}
                 onOpenArtist={onOpenArtist}
               />
             ))}

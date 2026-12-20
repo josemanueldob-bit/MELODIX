@@ -21,8 +21,12 @@ import {
   Check,
   ChevronDown,
   Compass,
+  Download,
+  FileText,
   Heart,
+  Languages,
   ListPlus,
+  Loader2,
   Maximize2,
   MicVocal,
   Minimize2,
@@ -40,6 +44,8 @@ import {
   SkipBack,
   SkipForward,
   SlidersHorizontal,
+  Sparkles,
+  Type,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -60,17 +66,69 @@ import {
   type AdaptiveRgb,
 } from '../utils/coverColor';
 import { formatHumanTimeSpan } from '../utils/listeningStats';
-import { getActiveLyricIndex, parseLrc } from '../utils/lyrics';
+import {
+  getActiveLyricIndex,
+  loadProLyricsPref,
+  parseLrc,
+  saveProLyricsPref,
+} from '../utils/lyrics';
 import { formatDuration } from '../utils/playerLogic';
+import {
+  downloadTrackOffline,
+  exportOfflineLrcFile,
+  getOfflineLyrics,
+  hasOfflineTrack,
+  removeOfflineTrack,
+  subscribeOfflineCache,
+} from '../services/offlineCache';
+import { CanvasBackdrop } from './CanvasBackdrop';
+import { KaraokeLyricLine } from './KaraokeLyricLine';
 import { StatsView } from './StatsView';
 
 const FALLBACK_ART = '/pwa-512x512.png';
 const DEFAULT_RGB: AdaptiveRgb = { r: 78, g: 28, b: 146 };
+const lyricsTransformCache = new Map<string, string[]>();
+const LYRIC_OFFSETS_KEY = 'melodix_lyric_offsets_v1';
+
+function loadLyricOffset(trackId?: string): number {
+  if (!trackId || typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(LYRIC_OFFSETS_KEY);
+    if (!raw) return 0;
+    const map = JSON.parse(raw) as Record<string, number>;
+    const v = Number(map?.[trackId]);
+    return Number.isFinite(v) ? Math.max(-15, Math.min(15, Math.round(v * 2) / 2)) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveLyricOffset(trackId: string, offsetSec: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.localStorage.getItem(LYRIC_OFFSETS_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    const clamped = Math.max(-15, Math.min(15, Math.round(offsetSec * 2) / 2));
+    if (clamped === 0) {
+      delete map[trackId];
+    } else {
+      map[trackId] = clamped;
+      const keys = Object.keys(map);
+      if (keys.length > 200) {
+        delete map[keys[0]];
+      }
+    }
+    window.localStorage.setItem(LYRIC_OFFSETS_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 interface LyricsViewProps {
   track: Track | null;
   currentTimeSec: number;
   isPlaying: boolean;
+  playbackRate?: number;
   isFavorite: boolean;
   isInPlaylist?: boolean;
   shuffle: boolean;
@@ -93,12 +151,16 @@ interface LyricsViewProps {
   onGoToExplore: () => void;
   onMinimize?: () => void;
   onOpenEqualizer?: () => void;
+  canvasBackground?: boolean;
+  onToggleCanvasBackground?: () => void;
+  getAudioEnergy?: () => number;
 }
 
 export function LyricsView({
   track,
   currentTimeSec,
   isPlaying,
+  playbackRate = 1,
   isFavorite,
   isInPlaylist = false,
   shuffle,
@@ -121,6 +183,9 @@ export function LyricsView({
   onGoToExplore,
   onMinimize,
   onOpenEqualizer,
+  canvasBackground = true,
+  onToggleCanvasBackground,
+  getAudioEnergy,
 }: LyricsViewProps) {
   const [stageTab, setStageTab] = useState<'lyrics' | 'stats'>('lyrics');
   const [payload, setPayload] = useState<LyricsPayload | null>(null);
@@ -134,6 +199,39 @@ export function LyricsView({
   const [adaptiveRgb, setAdaptiveRgb] = useState<AdaptiveRgb>(DEFAULT_RGB);
   const [adaptivePalette, setAdaptivePalette] = useState<AdaptivePalette>(DEFAULT_GLASS_PALETTE);
   const [fullscreenArtError, setFullscreenArtError] = useState(false);
+  const [proLyricsEnabled, setProLyricsEnabled] = useState<boolean>(() => loadProLyricsPref());
+  const [translationMode, setTranslationMode] = useState<'off' | 'translate' | 'romanize'>('off');
+  const [translatedLines, setTranslatedLines] = useState<string[] | null>(null);
+  const [translating, setTranslating] = useState(false);
+  const [translationError, setTranslationError] = useState('');
+  const [lyricOffsetSec, setLyricOffsetSec] = useState<number>(() => loadLyricOffset(track?.id));
+
+  useEffect(() => {
+    setLyricOffsetSec(loadLyricOffset(track?.id));
+  }, [track?.id]);
+
+  const adjustLyricOffset = useCallback(
+    (deltaOrReset: number | 'reset') => {
+      if (!track?.id) return;
+      setLyricOffsetSec((prev) => {
+        const next =
+          deltaOrReset === 'reset'
+            ? 0
+            : Math.max(-15, Math.min(15, Math.round((prev + deltaOrReset) * 2) / 2));
+        saveLyricOffset(track.id, next);
+        return next;
+      });
+    },
+    [track?.id],
+  );
+
+  const toggleProLyrics = useCallback(() => {
+    setProLyricsEnabled((prev) => {
+      const next = !prev;
+      saveProLyricsPref(next);
+      return next;
+    });
+  }, []);
 
   const stageRef = useRef<HTMLElement | null>(null);
   const desktopActiveLineRef = useRef<HTMLButtonElement | null>(null);
@@ -145,10 +243,33 @@ export function LyricsView({
     [listeningEvents],
   );
 
+  const [isTrackOffline, setIsTrackOffline] = useState<boolean>(() =>
+    hasOfflineTrack(track?.id),
+  );
+  const [downloadingOffline, setDownloadingOffline] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setIsTrackOffline(hasOfflineTrack(track?.id));
+    sync();
+    return subscribeOfflineCache(sync);
+  }, [track?.id]);
+
   const fetchLyrics = useCallback(async (trackTitle: string, artistName: string, albumName?: string) => {
     if (!trackTitle.trim()) return;
     setLoading(true);
     try {
+      if (
+        track?.id &&
+        trackTitle.trim().toLowerCase() === track.title.trim().toLowerCase() &&
+        artistName.trim().toLowerCase() === track.artist.trim().toLowerCase()
+      ) {
+        const cached = await getOfflineLyrics(track.id);
+        if (cached) {
+          setPayload(cached);
+          setLoading(false);
+          return;
+        }
+      }
       const params = new URLSearchParams({ track: trackTitle.trim() });
       if (artistName.trim()) params.set('artist', artistName.trim());
       if (albumName) params.set('album', albumName);
@@ -167,7 +288,7 @@ export function LyricsView({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [track?.id]);
 
   useEffect(() => {
     if (!track) {
@@ -179,6 +300,9 @@ export function LyricsView({
     setManualArtist(track.artist);
     setShowManualSearch(false);
     setMenuOpen(false);
+    setTranslationMode('off');
+    setTranslatedLines(null);
+    setTranslationError('');
     void fetchLyrics(track.title, track.artist, track.album);
   }, [track, fetchLyrics]);
 
@@ -238,11 +362,92 @@ export function LyricsView({
     }
   };
 
-  const syncedLines = useMemo(() => parseLrc(payload?.syncedLyrics), [payload?.syncedLyrics]);
-  const activeIndex = useMemo(
-    () => getActiveLyricIndex(syncedLines, currentTimeSec),
-    [syncedLines, currentTimeSec],
+  const syncedLines = useMemo(
+    () => parseLrc(payload?.syncedLyrics, track?.durationSec),
+    [payload?.syncedLyrics, track?.durationSec],
   );
+  const adjustedTimeSec = Math.max(0, currentTimeSec + lyricOffsetSec);
+  const activeIndex = useMemo(
+    () => getActiveLyricIndex(syncedLines, adjustedTimeSec),
+    [syncedLines, adjustedTimeSec],
+  );
+  const glowRgbObj = useMemo(
+    () => ({ r: adaptiveRgb.r, g: adaptiveRgb.g, b: adaptiveRgb.b }),
+    [adaptiveRgb.r, adaptiveRgb.g, adaptiveRgb.b],
+  );
+  const plainLines = useMemo(
+    () => (payload?.plainLyrics ? payload.plainLyrics.split(/\r?\n/) : []),
+    [payload?.plainLyrics],
+  );
+  const targetLang = preferences.language === 'en' ? 'en' : 'es';
+
+  const requestLyricsTransform = useCallback(
+    async (mode: 'translate' | 'romanize') => {
+      if (!track) return;
+      if (translationMode === mode) {
+        setTranslationMode('off');
+        setTranslatedLines(null);
+        setTranslationError('');
+        return;
+      }
+      const sourceLines = syncedLines.length > 0 ? syncedLines.map((l) => l.text) : plainLines;
+      if (sourceLines.length === 0) {
+        setTranslationError('No hay letra disponible para transformar.');
+        return;
+      }
+      const cacheKey = `${track.id}::${mode}::${targetLang}::${sourceLines.length}`;
+      const cached = lyricsTransformCache.get(cacheKey);
+      if (cached) {
+        setTranslationMode(mode);
+        setTranslatedLines(cached);
+        setTranslationError('');
+        return;
+      }
+      setTranslationMode(mode);
+      setTranslating(true);
+      setTranslationError('');
+      try {
+        const res = await fetch('/api/music/lyrics/translate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ lines: sourceLines, targetLang, mode }),
+        });
+        const data = (await res.json()) as { lines?: string[]; error?: string };
+        if (!res.ok || !Array.isArray(data.lines)) {
+          setTranslationError(data.error || 'No se pudo procesar la letra.');
+          setTranslatedLines(null);
+          return;
+        }
+        lyricsTransformCache.set(cacheKey, data.lines);
+        if (lyricsTransformCache.size > 60) {
+          const oldest = lyricsTransformCache.keys().next().value;
+          if (oldest) lyricsTransformCache.delete(oldest);
+        }
+        setTranslatedLines(data.lines);
+      } catch {
+        setTranslationError('Error de conexión al traducir la letra.');
+        setTranslatedLines(null);
+      } finally {
+        setTranslating(false);
+      }
+    },
+    [track, translationMode, syncedLines, plainLines, targetLang],
+  );
+
+  const canvasPrimaryHex = `rgb(${adaptivePalette.primary.r}, ${adaptivePalette.primary.g}, ${adaptivePalette.primary.b})`;
+  const canvasPrimary = `#${[adaptivePalette.primary.r, adaptivePalette.primary.g, adaptivePalette.primary.b]
+    .map((n) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, '0'))
+    .join('')}`;
+  const canvasSecondary = `#${[adaptivePalette.secondary.r, adaptivePalette.secondary.g, adaptivePalette.secondary.b]
+    .map((n) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, '0'))
+    .join('')}`;
+  const canvasAccent = `#${[r_fallback(adaptiveRgb.r), r_fallback(adaptiveRgb.g), r_fallback(adaptiveRgb.b)]
+    .map((n) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, '0'))
+    .join('')}`;
+  function r_fallback(v: number): number {
+    return Math.min(255, Math.round(v * 1.18 + 20));
+  }
+  void canvasPrimaryHex;
 
   useEffect(() => {
     if (activeIndex < 0) return;
@@ -465,6 +670,17 @@ export function LyricsView({
             : `linear-gradient(178deg, rgb(${r}, ${g}, ${b}) 0%, rgb(${midR}, ${midG}, ${midB}) 36%, rgb(46, 17, 92) 64%, rgb(24, 9, 48) 84%, rgb(13, 6, 26) 100%)`,
         }}
       />
+      {canvasBackground && (
+        <CanvasBackdrop
+          primary={canvasPrimary}
+          secondary={canvasSecondary}
+          accent={canvasAccent}
+          isPlaying={isPlaying}
+          reducedMotion={preferences.reducedMotion}
+          getAudioEnergy={getAudioEnergy}
+          className="lg:hidden absolute inset-0 h-full w-full opacity-75"
+        />
+      )}
 
       {/* Desktop background: cohesive MeloDix deep purple or full dynamic cover backdrop in fullscreen */}
       {isFullscreen ? (
@@ -501,6 +717,17 @@ export function LyricsView({
               background: `radial-gradient(circle, rgba(${adaptivePalette.secondary.r}, ${adaptivePalette.secondary.g}, ${adaptivePalette.secondary.b}, 0.54) 0%, transparent 68%)`,
             }}
           />
+          {canvasBackground && (
+            <CanvasBackdrop
+              primary={canvasPrimary}
+              secondary={canvasSecondary}
+              accent={canvasAccent}
+              isPlaying={isPlaying}
+              reducedMotion={preferences.reducedMotion}
+              getAudioEnergy={getAudioEnergy}
+              className="absolute inset-0 h-full w-full opacity-85"
+            />
+          )}
           <div
             className="absolute inset-0"
             style={{
@@ -519,7 +746,19 @@ export function LyricsView({
               ? `radial-gradient(circle at 20% 45%, rgba(${r}, ${g}, ${b}, 0.22) 0%, rgba(10, 12, 22, 0.16) 58%, rgba(8, 10, 18, 0.26) 100%)`
               : `radial-gradient(circle at 18% 50%, rgba(${r}, ${g}, ${b}, 0.18) 0%, rgba(42, 16, 84, 0.96) 40%, rgb(24, 9, 50) 74%, rgb(14, 6, 30) 100%)`,
           }}
-        />
+        >
+          {canvasBackground && (
+            <CanvasBackdrop
+              primary={canvasPrimary}
+              secondary={canvasSecondary}
+              accent={canvasAccent}
+              isPlaying={isPlaying}
+              reducedMotion={preferences.reducedMotion}
+              getAudioEnergy={getAudioEnergy}
+              className="absolute inset-0 h-full w-full opacity-75"
+            />
+          )}
+        </div>
       )}
 
       {/* ===================== MOBILE SPOTIFY-STYLE NOW PLAYING ===================== */}
@@ -587,11 +826,27 @@ export function LyricsView({
               className="w-full flex items-center justify-between gap-3 py-0.5 text-left group"
             >
               <span className="text-[16px] font-semibold text-white/95 group-hover:text-white truncate">
-                {teaserLyric}
+                {proLyricsEnabled && syncedLines.length > 0 && activeIndex >= 0 ? (
+                  <KaraokeLyricLine
+                    line={syncedLines[activeIndex]}
+                    currentTimeSec={adjustedTimeSec}
+                    isPlaying={isPlaying}
+                    playbackRate={playbackRate}
+                    reducedMotion={preferences.reducedMotion}
+                    glowRgb={glowRgbObj}
+                    compact
+                  />
+                ) : (
+                  teaserLyric
+                )}
               </span>
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/12 group-hover:bg-white/20 text-[11px] font-semibold text-white/95 shrink-0 transition-colors">
-                <MicVocal className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Letra</span>
+                {proLyricsEnabled && syncedLines.length > 0 ? (
+                  <Sparkles className="h-3.5 w-3.5 text-[#E9D5FF]" aria-hidden="true" />
+                ) : (
+                  <MicVocal className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{proLyricsEnabled && syncedLines.length > 0 ? 'Letra Pro' : 'Letra'}</span>
               </span>
             </button>
           </div>
@@ -634,6 +889,20 @@ export function LyricsView({
                     </button>
                   ))}
                 </div>
+                <button
+                  type="button"
+                  onClick={toggleProLyrics}
+                  aria-pressed={proLyricsEnabled}
+                  aria-label="Activar o desactivar Letra Pro letra por letra"
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold transition-colors ${
+                    proLyricsEnabled
+                      ? 'bg-white text-[#120B21]'
+                      : 'bg-white/10 text-white/75 hover:text-white'
+                  }`}
+                >
+                  <Sparkles className="h-3 w-3" aria-hidden="true" />
+                  <span>Pro</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowManualSearch((prev) => !prev)}
@@ -709,29 +978,77 @@ export function LyricsView({
                   {syncedLines.map((line, index) => {
                     const isActive = index === activeIndex;
                     const isPast = activeIndex >= 0 && index < activeIndex;
+                    const dist = activeIndex >= 0 ? Math.abs(index - activeIndex) : 0;
+                    const inactiveOpacity =
+                      isPast
+                        ? Math.max(0.22, 0.42 - dist * 0.04)
+                        : Math.max(0.32, 0.72 - dist * 0.07);
                     return (
                       <button
                         key={`m-${line.timeSec}-${index}`}
                         ref={isActive ? mobileActiveLineRef : undefined}
                         type="button"
-                        onClick={() => onSeek(line.timeSec)}
-                        className={`text-left transition-all duration-200 ${
+                        onClick={() => onSeek(Math.max(0, line.timeSec - lyricOffsetSec))}
+                        style={
+                          !isActive
+                            ? {
+                                opacity: inactiveOpacity,
+                                filter:
+                                  proLyricsEnabled && !preferences.reducedMotion && dist >= 3
+                                    ? 'blur(0.5px)'
+                                    : undefined,
+                              }
+                            : undefined
+                        }
+                        className={`text-left transition-all duration-300 ${
                           isActive
-                            ? `${mobileActiveSizeClass} text-white font-bold scale-[1.01] origin-left`
-                            : isPast
-                              ? `${mobileIdleSizeClass} text-white/40 font-medium`
-                              : `${mobileIdleSizeClass} text-white/70 font-medium hover:text-white/95`
+                            ? `${mobileActiveSizeClass} text-white font-bold scale-[1.015] origin-left`
+                            : `${mobileIdleSizeClass} text-white font-medium hover:opacity-95`
                         }`}
                       >
-                        {line.text}
+                        <span className="block">
+                          {isActive && proLyricsEnabled ? (
+                            <KaraokeLyricLine
+                              line={line}
+                              currentTimeSec={adjustedTimeSec}
+                              isPlaying={isPlaying}
+                              playbackRate={playbackRate}
+                              reducedMotion={preferences.reducedMotion}
+                              glowRgb={glowRgbObj}
+                            />
+                          ) : (
+                            line.text
+                          )}
+                        </span>
+                        {translationMode !== 'off' &&
+                          translatedLines?.[index] &&
+                          translatedLines[index].trim().toLowerCase() !== line.text.trim().toLowerCase() && (
+                            <span className="block text-xs font-normal text-[#E9D5FF]/78 mt-1 leading-snug">
+                              {translatedLines[index]}
+                            </span>
+                          )}
                       </button>
                     );
                   })}
                 </div>
               ) : payload?.plainLyrics ? (
-                <p className={`whitespace-pre-line ${mobilePlainSizeClass} font-medium text-white/90`}>
-                  {payload.plainLyrics}
-                </p>
+                <div className="flex flex-col gap-2">
+                  {plainLines.map((plainLine, idx) => (
+                    <div key={`mp-${idx}`}>
+                      <p className={`${mobilePlainSizeClass} font-medium text-white/90`}>
+                        {plainLine || '\u00A0'}
+                      </p>
+                      {translationMode !== 'off' &&
+                        translatedLines?.[idx] &&
+                        plainLine.trim() &&
+                        translatedLines[idx].trim().toLowerCase() !== plainLine.trim().toLowerCase() && (
+                          <p className="text-xs font-normal text-[#E9D5FF]/78 mt-0.5 leading-snug">
+                            {translatedLines[idx]}
+                          </p>
+                        )}
+                    </div>
+                  ))}
+                </div>
               ) : (
                 <div className="h-full flex flex-col items-center justify-center text-center py-6 gap-2.5">
                   <MicVocal className="h-6 w-6 text-white/65" aria-hidden="true" />
@@ -1045,6 +1362,53 @@ export function LyricsView({
               <span>Añadir a favoritos o playlist</span>
             </button>
 
+            <button
+              type="button"
+              disabled={downloadingOffline}
+              onClick={() => {
+                if (isTrackOffline) {
+                  void removeOfflineTrack(track.id);
+                  setMenuOpen(false);
+                  return;
+                }
+                setDownloadingOffline(true);
+                void downloadTrackOffline(track, { lyrics: payload }).finally(() => {
+                  setDownloadingOffline(false);
+                });
+                setMenuOpen(false);
+              }}
+              className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-[#E9D5FF] hover:bg-white/10 transition-colors text-left"
+            >
+              {downloadingOffline ? (
+                <Loader2 className="h-3.5 w-3.5 text-[#C084FC] animate-spin" aria-hidden="true" />
+              ) : isTrackOffline ? (
+                <Check className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+              ) : (
+                <Download className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+              )}
+              <span>
+                {downloadingOffline
+                  ? 'Descargando offline...'
+                  : isTrackOffline
+                    ? 'Disponible offline (quitar)'
+                    : 'Descargar pista offline (.lrc)'}
+              </span>
+            </button>
+
+            {isTrackOffline && (payload?.syncedLyrics || payload?.plainLyrics) && (
+              <button
+                type="button"
+                onClick={() => {
+                  void exportOfflineLrcFile(track.id);
+                  setMenuOpen(false);
+                }}
+                className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-[#E9D5FF] hover:bg-white/10 transition-colors text-left"
+              >
+                <FileText className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+                <span>Exportar letra (.lrc)</span>
+              </button>
+            )}
+
             {onOpenEqualizer && (
               <button
                 type="button"
@@ -1060,6 +1424,92 @@ export function LyricsView({
             )}
 
             <div className="my-1 h-px bg-white/10" />
+
+            <button
+              type="button"
+              onClick={toggleProLyrics}
+              aria-pressed={proLyricsEnabled}
+              className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-[#E9D5FF] hover:bg-white/10 transition-colors text-left"
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <Sparkles className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+                <span>Letra Pro (letra por letra)</span>
+              </span>
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                  proLyricsEnabled ? 'bg-[#9333EA] text-white' : 'bg-white/10 text-white/60'
+                }`}
+              >
+                {proLyricsEnabled ? 'ON' : 'OFF'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={translating}
+              onClick={() => {
+                void requestLyricsTransform('translate');
+                setMenuOpen(false);
+              }}
+              aria-pressed={translationMode === 'translate'}
+              className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-[#E9D5FF] hover:bg-white/10 transition-colors text-left"
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <Languages className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+                <span>Traducir letra ({targetLang.toUpperCase()})</span>
+              </span>
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                  translationMode === 'translate' ? 'bg-[#9333EA] text-white' : 'bg-white/10 text-white/60'
+                }`}
+              >
+                {translationMode === 'translate' ? 'ON' : 'OFF'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={translating}
+              onClick={() => {
+                void requestLyricsTransform('romanize');
+                setMenuOpen(false);
+              }}
+              aria-pressed={translationMode === 'romanize'}
+              className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-[#E9D5FF] hover:bg-white/10 transition-colors text-left"
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <Type className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+                <span>Romanizar letra</span>
+              </span>
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                  translationMode === 'romanize' ? 'bg-[#9333EA] text-white' : 'bg-white/10 text-white/60'
+                }`}
+              >
+                {translationMode === 'romanize' ? 'ON' : 'OFF'}
+              </span>
+            </button>
+
+            {onToggleCanvasBackground && (
+              <button
+                type="button"
+                onClick={onToggleCanvasBackground}
+                aria-pressed={canvasBackground}
+                className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-[#E9D5FF] hover:bg-white/10 transition-colors text-left"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <Sparkles className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+                  <span>Fondo animado Canvas</span>
+                </span>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                    canvasBackground ? 'bg-[#9333EA] text-white' : 'bg-white/10 text-white/60'
+                  }`}
+                >
+                  {canvasBackground ? 'ON' : 'OFF'}
+                </span>
+              </button>
+            )}
 
             <div className="px-3 py-1.5 flex items-center justify-between gap-2">
               <span className="text-[#A79EC4]">Alineación</span>
@@ -1110,6 +1560,39 @@ export function LyricsView({
                 ))}
               </div>
             </div>
+            <div className="px-3 py-1.5 flex items-center justify-between gap-2">
+              <span className="text-[#A79EC4]">Desfase</span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => adjustLyricOffset(-0.5)}
+                  aria-label="Retrasar letra 0.5 segundos"
+                  className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 font-mono text-[11px] text-white transition-colors"
+                >
+                  -0.5s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => adjustLyricOffset('reset')}
+                  title="Restablecer desfase a 0.0 s"
+                  className={`px-1.5 py-1 rounded-lg font-mono text-[11px] tabular-nums transition-colors min-w-[42px] text-center ${
+                    lyricOffsetSec !== 0
+                      ? 'bg-[#9333EA] text-white font-semibold'
+                      : 'text-[#C4B5FD]'
+                  }`}
+                >
+                  {lyricOffsetSec > 0 ? `+${lyricOffsetSec.toFixed(1)}` : lyricOffsetSec.toFixed(1)}s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => adjustLyricOffset(0.5)}
+                  aria-label="Adelantar letra 0.5 segundos"
+                  className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 font-mono text-[11px] text-white transition-colors"
+                >
+                  +0.5s
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </div>
@@ -1131,6 +1614,94 @@ export function LyricsView({
         >
           <button
             type="button"
+            onClick={toggleProLyrics}
+            aria-pressed={proLyricsEnabled}
+            title="Activar o desactivar animación Letra Pro (letra por letra)"
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all border ${
+              proLyricsEnabled
+                ? 'bg-white/20 border-white/35 text-white shadow-[0_0_16px_rgba(255,255,255,0.16)]'
+                : 'bg-transparent border-white/15 text-white/65 hover:text-white hover:bg-white/10'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Letra Pro</span>
+          </button>
+          <button
+            type="button"
+            disabled={translating}
+            onClick={() => void requestLyricsTransform('translate')}
+            aria-pressed={translationMode === 'translate'}
+            title={`Traducir letra a ${targetLang === 'en' ? 'inglés' : 'español'}`}
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all border ${
+              translationMode === 'translate'
+                ? 'bg-[#9333EA]/80 border-[#C084FC]/60 text-white'
+                : 'bg-transparent border-white/15 text-white/70 hover:text-white hover:bg-white/10'
+            }`}
+          >
+            {translating && translationMode === 'translate' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Languages className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>Traducir</span>
+          </button>
+          <button
+            type="button"
+            disabled={translating}
+            onClick={() => void requestLyricsTransform('romanize')}
+            aria-pressed={translationMode === 'romanize'}
+            title="Mostrar pronunciación romanizada"
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all border ${
+              translationMode === 'romanize'
+                ? 'bg-[#9333EA]/80 border-[#C084FC]/60 text-white'
+                : 'bg-transparent border-white/15 text-white/70 hover:text-white hover:bg-white/10'
+            }`}
+          >
+            {translating && translationMode === 'romanize' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Type className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>Romanizar</span>
+          </button>
+          {syncedLines.length > 0 && (
+            <div
+              className="inline-flex items-center rounded-full border border-white/15 bg-black/20 p-0.5 text-[11px] font-mono"
+              role="group"
+              aria-label="Ajustar desfase de sincronización de letra"
+            >
+              <button
+                type="button"
+                onClick={() => adjustLyricOffset(-0.5)}
+                aria-label="Retrasar letra 0.5 segundos"
+                title="Retrasar letra 0.5 s"
+                className="px-2 py-0.5 rounded-full text-white/75 hover:text-white hover:bg-white/10 transition-colors"
+              >
+                -0.5s
+              </button>
+              <button
+                type="button"
+                onClick={() => adjustLyricOffset('reset')}
+                title="Restablecer desfase a 0.0 s"
+                className={`px-1.5 py-0.5 rounded-full tabular-nums transition-colors ${
+                  lyricOffsetSec !== 0 ? 'bg-[#9333EA]/85 text-white font-semibold' : 'text-white/70 hover:text-white'
+                }`}
+              >
+                {lyricOffsetSec > 0 ? `+${lyricOffsetSec.toFixed(1)}` : lyricOffsetSec.toFixed(1)}s
+              </button>
+              <button
+                type="button"
+                onClick={() => adjustLyricOffset(0.5)}
+                aria-label="Adelantar letra 0.5 segundos"
+                title="Adelantar letra 0.5 s"
+                className="px-2 py-0.5 rounded-full text-white/75 hover:text-white hover:bg-white/10 transition-colors"
+              >
+                +0.5s
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
             onClick={() => setShowManualSearch((prev) => !prev)}
             title="Buscar otra coincidencia de letra"
             aria-label="Buscar otra coincidencia de letra"
@@ -1140,6 +1711,9 @@ export function LyricsView({
             <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
+        {translationError && (
+          <p className="text-xs text-amber-200/90 pb-1">{translationError}</p>
+        )}
 
         {showManualSearch && (
           <form
@@ -1205,15 +1779,37 @@ export function LyricsView({
               {syncedLines.map((line, index) => {
                 const isActive = index === activeIndex;
                 const isPast = activeIndex >= 0 && index < activeIndex;
+                const dist = activeIndex >= 0 ? Math.abs(index - activeIndex) : 0;
+                const inactiveOpacity = isPast
+                  ? Math.max(0.2, 0.38 - dist * 0.04)
+                  : Math.max(0.26, 0.62 - dist * 0.07);
+                const blurPx =
+                  proLyricsEnabled && !preferences.reducedMotion && dist >= 2
+                    ? Math.min(isFullscreen ? 1.8 : 1.0, (dist - 1) * (isFullscreen ? 0.55 : 0.3))
+                    : 0;
+                const originClass =
+                  preferences.lyricsAlign === 'right'
+                    ? 'origin-right'
+                    : preferences.lyricsAlign === 'center'
+                      ? 'origin-center'
+                      : 'origin-left';
                 return (
                   <button
                     key={`${line.timeSec}-${index}`}
                     ref={isActive ? desktopActiveLineRef : undefined}
                     type="button"
-                    onClick={() => onSeek(line.timeSec)}
+                    onClick={() => onSeek(Math.max(0, line.timeSec - lyricOffsetSec))}
+                    style={
+                      !isActive
+                        ? {
+                            opacity: inactiveOpacity,
+                            filter: blurPx > 0 ? `blur(${blurPx.toFixed(2)}px)` : undefined,
+                          }
+                        : undefined
+                    }
                     className={`group ${
                       isFullscreen ? 'max-w-4xl' : 'max-w-2xl'
-                    } transition-all duration-300 flex items-baseline gap-3 ${
+                    } transition-all duration-300 flex items-baseline gap-3 ${originClass} ${
                       preferences.lyricsAlign === 'right'
                         ? 'flex-row-reverse text-right'
                         : preferences.lyricsAlign === 'center'
@@ -1221,10 +1817,8 @@ export function LyricsView({
                           : 'text-left'
                     } ${
                       isActive
-                        ? 'text-white scale-[1.01]'
-                        : isPast
-                          ? 'text-white/35 hover:text-white/80'
-                          : 'text-white/55 hover:text-white/90'
+                        ? 'text-white scale-[1.02]'
+                        : 'text-white hover:!opacity-95 hover:!blur-none'
                     }`}
                   >
                     {(preferences.lyricsShowTimestamps || false) && (
@@ -1236,14 +1830,40 @@ export function LyricsView({
                         {formatDuration(line.timeSec)}
                       </span>
                     )}
-                    <span
-                      className={`font-display tracking-tight leading-[1.22] transition-all duration-300 ${
-                        isActive
-                          ? `${activeSizeClass} font-bold text-white drop-shadow-[0_4px_22px_rgba(0,0,0,0.45)]`
-                          : `${idleSizeClass} font-semibold`
-                      }`}
-                    >
-                      {line.text}
+                    <span className="flex flex-col gap-1">
+                      <span
+                        className={`font-display tracking-tight leading-[1.22] transition-all duration-300 ${
+                          isActive
+                            ? `${activeSizeClass} font-bold text-white drop-shadow-[0_4px_22px_rgba(0,0,0,0.45)]`
+                            : `${idleSizeClass} font-semibold`
+                        }`}
+                      >
+                        {isActive && proLyricsEnabled ? (
+                          <KaraokeLyricLine
+                            line={line}
+                            currentTimeSec={adjustedTimeSec}
+                            isPlaying={isPlaying}
+                            playbackRate={playbackRate}
+                            reducedMotion={preferences.reducedMotion}
+                            glowRgb={glowRgbObj}
+                          />
+                        ) : (
+                          line.text
+                        )}
+                      </span>
+                      {translationMode !== 'off' &&
+                        translatedLines?.[index] &&
+                        translatedLines[index].trim().toLowerCase() !== line.text.trim().toLowerCase() && (
+                          <span
+                            className={`font-sans tracking-normal leading-snug transition-opacity ${
+                              isActive
+                                ? 'text-base sm:text-lg text-[#E9D5FF]/85 font-medium'
+                                : 'text-sm sm:text-base text-[#DDD6FE]/62 font-normal'
+                            }`}
+                          >
+                            {translatedLines[index]}
+                          </span>
+                        )}
                     </span>
                   </button>
                 );
@@ -1251,7 +1871,7 @@ export function LyricsView({
             </div>
           ) : payload?.plainLyrics ? (
             <div
-              className={`whitespace-pre-line font-display ${plainSizeClass} font-semibold leading-[1.7] text-white/90 py-4 ${
+              className={`flex flex-col gap-2 py-4 ${
                 preferences.lyricsAlign === 'right'
                   ? 'text-right'
                   : preferences.lyricsAlign === 'center'
@@ -1259,7 +1879,21 @@ export function LyricsView({
                     : 'text-left'
               }`}
             >
-              {payload.plainLyrics}
+              {plainLines.map((plainLine, idx) => (
+                <div key={`dp-${idx}`}>
+                  <p className={`font-display ${plainSizeClass} font-semibold leading-[1.5] text-white/90`}>
+                    {plainLine || '\u00A0'}
+                  </p>
+                  {translationMode !== 'off' &&
+                    translatedLines?.[idx] &&
+                    plainLine.trim() &&
+                    translatedLines[idx].trim().toLowerCase() !== plainLine.trim().toLowerCase() && (
+                      <p className="text-sm sm:text-base text-[#E9D5FF]/78 font-normal mt-0.5 leading-snug">
+                        {translatedLines[idx]}
+                      </p>
+                    )}
+                </div>
+              ))}
             </div>
           ) : (
             <div className="h-full flex flex-col items-center justify-center text-center py-12 gap-3">

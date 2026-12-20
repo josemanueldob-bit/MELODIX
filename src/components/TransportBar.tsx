@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { memo, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type TouchEvent } from 'react';
+import { memo, useEffect, useRef, type CSSProperties, type MouseEvent } from 'react';
 import {
   ChevronDown,
   Heart,
@@ -51,6 +51,7 @@ interface TransportBarProps {
   onToggleEqualizer: () => void;
   onToggleLyrics: () => void;
   onOpenNowPlaying?: () => void;
+  onPrefetchNowPlaying?: () => void;
   onOpenArtist?: (artistName: string, artistId?: string) => void;
   hideOnMobile?: boolean;
   language?: AppLanguage;
@@ -80,6 +81,7 @@ export const TransportBar = memo(function TransportBar({
   onToggleEqualizer,
   onToggleLyrics,
   onOpenNowPlaying,
+  onPrefetchNowPlaying,
   onOpenArtist,
   hideOnMobile = false,
   language = 'es',
@@ -92,123 +94,319 @@ export const TransportBar = memo(function TransportBar({
   const effectiveVolume = muted ? 0 : volume;
   const volumePercent = Math.min(100, Math.max(0, effectiveVolume * 100));
 
-  const touchStartRef = useRef<{ x: number; y: number; time: number; barHeight: number } | null>(null);
-  const draggingRef = useRef(false);
+  const footerRef = useRef<HTMLElement | null>(null);
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const handleRef = useRef<HTMLDivElement | null>(null);
+  const sheetContentRef = useRef<HTMLDivElement | null>(null);
+  const sheetHeaderRef = useRef<HTMLDivElement | null>(null);
+  const coverRef = useRef<HTMLDivElement | null>(null);
+
+  const hasTrackRef = useRef(Boolean(currentTrack));
+  const hideOnMobileRef = useRef(hideOnMobile);
+  const onOpenNowPlayingRef = useRef(onOpenNowPlaying);
+  const onPrefetchNowPlayingRef = useRef(onPrefetchNowPlaying);
+  hasTrackRef.current = Boolean(currentTrack);
+  hideOnMobileRef.current = hideOnMobile;
+  onOpenNowPlayingRef.current = onOpenNowPlaying;
+  onPrefetchNowPlayingRef.current = onPrefetchNowPlaying;
+
   const swipeOpenedRef = useRef(false);
   const snapTimerRef = useRef<number | null>(null);
-  const barHeightRef = useRef(68);
-  const [swipeLiftPx, setSwipeLiftPx] = useState(0);
-  const [isDragging, setIsDragging] = useState(false);
-  const [isClosingSheet, setIsClosingSheet] = useState(false);
+  const clickResetTimerRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const gestureRef = useRef({
+    active: false,
+    dragging: false,
+    pendingOpen: false,
+    startX: 0,
+    startY: 0,
+    lastY: 0,
+    lastTime: 0,
+    velocityY: 0,
+    barHeight: 68,
+    maxLiftPx: 680,
+    liftPx: 0,
+  });
 
+  const applySheetStyles = (liftPx: number, maxLiftPx: number, animateMs = 0, visible = true) => {
+    const backdropEl = backdropRef.current;
+    const sheetEl = sheetRef.current;
+    const handleEl = handleRef.current;
+    const contentEl = sheetContentRef.current;
+    const headerEl = sheetHeaderRef.current;
+    const coverEl = coverRef.current;
+    const footerEl = footerRef.current;
+
+    const safeMax = Math.max(200, maxLiftPx);
+    const clampedLift = Math.max(0, Math.min(safeMax, liftPx));
+    const progress = clampedLift / safeMax;
+    const isAnimated = animateMs > 0;
+    const easeCurve = 'cubic-bezier(0.22, 1, 0.36, 1)';
+    const transformTransition = isAnimated ? `transform ${animateMs}ms ${easeCurve}` : 'none';
+    const opacityTransition = isAnimated ? `opacity ${Math.max(140, Math.round(animateMs * 0.85))}ms ease-out` : 'none';
+    const radiusTransition = isAnimated ? `border-radius ${animateMs}ms ${easeCurve}` : 'none';
+
+    const topRadius = visible ? Math.round(Math.max(0, 24 * (1 - progress * 1.08))) : 0;
+    const sheetY = Math.round(safeMax - clampedLift);
+
+    if (backdropEl) {
+      backdropEl.style.visibility = visible ? 'visible' : 'hidden';
+      backdropEl.style.transition = opacityTransition;
+      backdropEl.style.opacity = visible ? String((progress * 0.78).toFixed(3)) : '0';
+    }
+
+    if (sheetEl) {
+      sheetEl.style.visibility = visible ? 'visible' : 'hidden';
+      sheetEl.style.transition = `${transformTransition}, ${radiusTransition}`;
+      sheetEl.style.transform = `translate3d(0, ${sheetY}px, 0)`;
+      sheetEl.style.borderTopLeftRadius = `${topRadius}px`;
+      sheetEl.style.borderTopRightRadius = `${topRadius}px`;
+    }
+
+    if (handleEl) {
+      const handleOpacity = visible
+        ? Math.min(1, 0.45 + progress * 2.2) * (1 - Math.max(0, (progress - 0.84) * 6.2))
+        : 0;
+      handleEl.style.transition = opacityTransition;
+      handleEl.style.opacity = String(Math.max(0, handleOpacity).toFixed(3));
+    }
+
+    if (contentEl) {
+      contentEl.style.transition = opacityTransition;
+      contentEl.style.opacity = visible ? String(Math.min(1, 0.18 + progress * 1.08).toFixed(3)) : '0';
+    }
+
+    if (headerEl) {
+      headerEl.style.transition = opacityTransition;
+      headerEl.style.opacity = visible ? String(Math.max(0, Math.min(1, (progress - 0.06) * 1.55)).toFixed(3)) : '0';
+    }
+
+    if (coverEl) {
+      const scale = 0.88 + progress * 0.12;
+      coverEl.style.transition = transformTransition;
+      coverEl.style.transform = `translate3d(0, 0, 0) scale(${scale.toFixed(4)})`;
+    }
+
+    if (footerEl) {
+      footerEl.style.transition = `${transformTransition}, ${opacityTransition}, ${radiusTransition}`;
+      if (visible) {
+        footerEl.style.transform = `translate3d(0, -${Math.round(clampedLift)}px, 0)`;
+        footerEl.style.opacity = String(Math.max(0, Math.min(1, 1 - progress * 2.1)).toFixed(3));
+        footerEl.style.borderTopLeftRadius = `${topRadius}px`;
+        footerEl.style.borderTopRightRadius = `${topRadius}px`;
+        footerEl.style.zIndex = '40';
+        footerEl.style.touchAction = 'none';
+      } else {
+        footerEl.style.transform = 'translate3d(0, 0, 0)';
+        footerEl.style.opacity = '1';
+        footerEl.style.borderTopLeftRadius = '0px';
+        footerEl.style.borderTopRightRadius = '0px';
+        footerEl.style.zIndex = '';
+        footerEl.style.touchAction = 'pan-x';
+      }
+    }
+  };
+
+  // Reset the overlay cleanly once App flips hideOnMobile to true (LyricsView mounted) or track clears
   useEffect(() => {
-    return () => {
+    if (hideOnMobile || !currentTrack) {
       if (snapTimerRef.current !== null) {
         window.clearTimeout(snapTimerRef.current);
+        snapTimerRef.current = null;
+      }
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      const g = gestureRef.current;
+      g.active = false;
+      g.dragging = false;
+      g.pendingOpen = false;
+      g.liftPx = 0;
+      g.velocityY = 0;
+      applySheetStyles(0, g.maxLiftPx, 0, false);
+    }
+  }, [hideOnMobile, currentTrack]);
+
+  // Pre-attach non-passive touch listeners so vertical finger tracking is 1:1 with zero scroll hijack or React re-renders
+  useEffect(() => {
+    const el = footerRef.current;
+    if (!el) return;
+
+    const clearTimers = () => {
+      if (snapTimerRef.current !== null) {
+        window.clearTimeout(snapTimerRef.current);
+        snapTimerRef.current = null;
+      }
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
       }
     };
-  }, []);
 
-  const getMaxLiftPx = (barHeight = barHeightRef.current) => {
-    if (typeof window === 'undefined') return 600;
-    return Math.max(240, window.innerHeight - barHeight);
-  };
+    const scheduleApply = () => {
+      if (rafRef.current !== null) return;
+      rafRef.current = window.requestAnimationFrame(() => {
+        rafRef.current = null;
+        const g = gestureRef.current;
+        if (g.dragging) {
+          applySheetStyles(g.liftPx, g.maxLiftPx, 0, true);
+        }
+      });
+    };
 
-  const handleTouchStart = (e: TouchEvent<HTMLElement>) => {
-    if (!currentTrack || !onOpenNowPlaying) return;
-    if (typeof window !== 'undefined' && window.innerWidth >= 1024) return;
-    const target = e.target as HTMLElement | null;
-    if (target?.closest('input[type="range"]')) return;
-    const touch = e.touches[0];
-    if (!touch) return;
-    if (snapTimerRef.current !== null) {
-      window.clearTimeout(snapTimerRef.current);
-      snapTimerRef.current = null;
-    }
-    const barHeight = Math.round(e.currentTarget.getBoundingClientRect().height) || 68;
-    barHeightRef.current = barHeight;
-    touchStartRef.current = { x: touch.clientX, y: touch.clientY, time: performance.now(), barHeight };
-    draggingRef.current = false;
-    swipeOpenedRef.current = false;
-    setIsClosingSheet(false);
-  };
+    const onTouchStart = (e: globalThis.TouchEvent) => {
+      if (!hasTrackRef.current || hideOnMobileRef.current || !onOpenNowPlayingRef.current) return;
+      if (window.innerWidth >= 1024) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input[type="range"]')) return;
+      const touch = e.touches[0];
+      if (!touch) return;
 
-  const handleTouchMove = (e: TouchEvent<HTMLElement>) => {
-    const start = touchStartRef.current;
-    if (!start || !currentTrack || !onOpenNowPlaying) return;
-    const touch = e.touches[0];
-    if (!touch) return;
-    const dy = start.y - touch.clientY;
-    const dx = Math.abs(touch.clientX - start.x);
-    if (dy > 6 && (draggingRef.current || dy > dx * 1.05)) {
-      if (!draggingRef.current) {
-        draggingRef.current = true;
-        setIsDragging(true);
+      // Start loading LyricsView chunk right when finger touches down
+      onPrefetchNowPlayingRef.current?.();
+      clearTimers();
+
+      const barHeight = Math.round(el.getBoundingClientRect().height) || 68;
+      const maxLiftPx = Math.max(240, window.innerHeight - barHeight);
+      const now = performance.now();
+      const g = gestureRef.current;
+      g.active = true;
+      g.dragging = false;
+      g.pendingOpen = false;
+      g.startX = touch.clientX;
+      g.startY = touch.clientY;
+      g.lastY = touch.clientY;
+      g.lastTime = now;
+      g.velocityY = 0;
+      g.barHeight = barHeight;
+      g.maxLiftPx = maxLiftPx;
+      g.liftPx = 0;
+      swipeOpenedRef.current = false;
+    };
+
+    const onTouchMove = (e: globalThis.TouchEvent) => {
+      const g = gestureRef.current;
+      if (!g.active || !hasTrackRef.current || hideOnMobileRef.current) return;
+      const touch = e.touches[0];
+      if (!touch) return;
+
+      const dy = g.startY - touch.clientY;
+      const dx = Math.abs(touch.clientX - g.startX);
+      const now = performance.now();
+      const dt = now - g.lastTime;
+      if (dt > 0) {
+        const instantVy = (g.lastY - touch.clientY) / dt; // positive = dragging upward
+        g.velocityY = g.velocityY * 0.45 + instantVy * 0.55;
+        g.lastY = touch.clientY;
+        g.lastTime = now;
       }
-      const maxLift = getMaxLiftPx(start.barHeight);
-      setSwipeLiftPx(Math.max(0, Math.min(maxLift, Math.round(dy))));
-    } else if (dy <= 6 && draggingRef.current) {
-      setSwipeLiftPx(0);
-    }
-  };
 
-  const handleTouchEnd = (e: TouchEvent<HTMLElement>) => {
-    const start = touchStartRef.current;
-    const wasDragging = draggingRef.current;
-    touchStartRef.current = null;
-    draggingRef.current = false;
-    setIsDragging(false);
-    if (!start || !currentTrack || !onOpenNowPlaying) {
-      setSwipeLiftPx(0);
-      setIsClosingSheet(false);
-      return;
-    }
-    const touch = e.changedTouches[0];
-    if (!touch) {
-      setSwipeLiftPx(0);
-      setIsClosingSheet(false);
-      return;
-    }
-    const dy = start.y - touch.clientY;
-    const dx = Math.abs(touch.clientX - start.x);
-    const elapsed = Math.max(1, performance.now() - start.time);
-    const isFastFlick = dy >= 42 && elapsed < 260 && dy > dx * 1.05;
-    const maxLift = getMaxLiftPx(start.barHeight);
-    const draggedFarEnough = dy >= Math.min(130, maxLift * 0.2);
+      if (!g.dragging) {
+        if (dy > 4 && dy > dx * 0.85) {
+          g.dragging = true;
+        } else {
+          return;
+        }
+      }
 
-    if ((draggedFarEnough || isFastFlick) && dy > dx * 1.05) {
-      swipeOpenedRef.current = true;
-      setIsClosingSheet(false);
-      setSwipeLiftPx(maxLift);
-      snapTimerRef.current = window.setTimeout(() => {
-        snapTimerRef.current = null;
-        onOpenNowPlaying();
-        setSwipeLiftPx(0);
-        window.setTimeout(() => {
-          swipeOpenedRef.current = false;
-        }, 280);
-      }, 210);
-    } else if (wasDragging && dy > 0) {
-      // Smoothly retract the emerging sheet back down to the mini-player
-      setIsClosingSheet(true);
-      setSwipeLiftPx(0);
-      snapTimerRef.current = window.setTimeout(() => {
-        snapTimerRef.current = null;
-        setIsClosingSheet(false);
-      }, 240);
-    } else {
-      setSwipeLiftPx(0);
-      setIsClosingSheet(false);
-    }
-  };
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+      g.liftPx = Math.max(0, Math.min(g.maxLiftPx, dy));
+      scheduleApply();
+    };
 
-  const handleTouchCancel = () => {
-    touchStartRef.current = null;
-    draggingRef.current = false;
-    setIsDragging(false);
-    setIsClosingSheet(false);
-    setSwipeLiftPx(0);
-  };
+    const finishGesture = (clientY: number | null, cancelled: boolean) => {
+      const g = gestureRef.current;
+      if (!g.active) return;
+      const wasDragging = g.dragging;
+      g.active = false;
+      g.dragging = false;
+
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+
+      if (!wasDragging) return;
+
+      const finalLift =
+        clientY === null ? g.liftPx : Math.max(0, Math.min(g.maxLiftPx, g.startY - clientY));
+      g.liftPx = finalLift;
+
+      const isFlickUp = g.velocityY > 0.42 && finalLift > 18;
+      const isFlickDown = g.velocityY < -0.42;
+      const draggedPastThreshold = finalLift >= Math.min(125, g.maxLiftPx * 0.24);
+      const shouldOpen = !cancelled && (isFlickUp || (!isFlickDown && draggedPastThreshold));
+
+      if (shouldOpen && onOpenNowPlayingRef.current) {
+        swipeOpenedRef.current = true;
+        g.pendingOpen = true;
+        const remaining = Math.max(0, g.maxLiftPx - finalLift);
+        const speed = Math.max(1.2, Math.abs(g.velocityY));
+        const durationMs = Math.max(150, Math.min(260, Math.round(remaining / speed)));
+        applySheetStyles(g.maxLiftPx, g.maxLiftPx, durationMs, true);
+
+        snapTimerRef.current = window.setTimeout(() => {
+          snapTimerRef.current = null;
+          // Open Now Playing while keeping the sheet pinned at full height until hideOnMobile flips
+          onOpenNowPlayingRef.current?.();
+          if (clickResetTimerRef.current !== null) {
+            window.clearTimeout(clickResetTimerRef.current);
+          }
+          clickResetTimerRef.current = window.setTimeout(() => {
+            clickResetTimerRef.current = null;
+            swipeOpenedRef.current = false;
+          }, 320);
+          // Safety cleanup in case the view did not switch to lyrics
+          snapTimerRef.current = window.setTimeout(() => {
+            snapTimerRef.current = null;
+            if (!hideOnMobileRef.current) {
+              g.pendingOpen = false;
+              g.liftPx = 0;
+              applySheetStyles(0, g.maxLiftPx, 0, false);
+            }
+          }, 420);
+        }, Math.max(120, durationMs - 20));
+      } else {
+        const durationMs = Math.max(160, Math.min(240, Math.round(140 + (finalLift / g.maxLiftPx) * 140)));
+        applySheetStyles(0, g.maxLiftPx, durationMs, true);
+        snapTimerRef.current = window.setTimeout(() => {
+          snapTimerRef.current = null;
+          g.liftPx = 0;
+          applySheetStyles(0, g.maxLiftPx, 0, false);
+        }, durationMs + 16);
+      }
+    };
+
+    const onTouchEnd = (e: globalThis.TouchEvent) => {
+      const touch = e.changedTouches[0];
+      finishGesture(touch ? touch.clientY : null, false);
+    };
+
+    const onTouchCancel = () => {
+      finishGesture(null, true);
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchCancel, { passive: true });
+
+    return () => {
+      clearTimers();
+      if (clickResetTimerRef.current !== null) {
+        window.clearTimeout(clickResetTimerRef.current);
+        clickResetTimerRef.current = null;
+      }
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchCancel);
+    };
+  }, []);
 
   const handleClickCapture = (e: MouseEvent<HTMLElement>) => {
     if (swipeOpenedRef.current) {
@@ -218,44 +416,33 @@ export const TransportBar = memo(function TransportBar({
     }
   };
 
-  const showTransitionSheet = !hideOnMobile && Boolean(currentTrack) && (swipeLiftPx > 0 || isClosingSheet);
-  const maxLiftPx = getMaxLiftPx(barHeightRef.current);
-  const swipeProgress = Math.min(1, Math.max(0, swipeLiftPx / maxLiftPx));
-  const miniFadeOpacity = Math.max(0, Math.min(1, 1 - swipeProgress * 1.9));
-  const sheetContentOpacity = Math.max(0, Math.min(1, 0.12 + swipeProgress * 1.15));
-  const sheetHeaderOpacity = Math.max(0, Math.min(1, (swipeProgress - 0.08) * 1.45));
-  const coverScale = 0.88 + swipeProgress * 0.12;
-  const sheetTopRadiusPx = Math.round(Math.max(0, 24 * (1 - swipeProgress * 1.1)));
-  const sheetTranslateY = `calc(100% - ${barHeightRef.current + swipeLiftPx}px)`;
-  const sheetTransition = isDragging ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
-  const fadeTransition = isDragging ? 'none' : 'opacity 180ms ease-out';
+  const canSwipeSheet = !hideOnMobile && Boolean(currentTrack);
 
   return (
     <>
-      {showTransitionSheet && currentTrack && (
+      {canSwipeSheet && currentTrack && (
         <>
-          {/* Dimmed backdrop behind the rising sheet */}
+          {/* Pre-mounted dimmed backdrop (driven directly via DOM ref for 60/120fps tracking) */}
           <div
+            ref={backdropRef}
             aria-hidden="true"
             className="lg:hidden pointer-events-none fixed inset-0 z-[38] bg-[#06030C]"
-            style={{
-              opacity: swipeProgress * 0.72,
-              transition: fadeTransition,
-            }}
+            style={{ visibility: 'hidden', opacity: 0 }}
           />
 
-          {/* Interactive rising Now Playing sheet anchored seamlessly to the mini-player */}
+          {/* Pre-mounted GPU-composited rising Now Playing sheet anchored seamlessly to the mini-player */}
           <div
+            ref={sheetRef}
             aria-hidden="true"
             className="lg:hidden pointer-events-none fixed inset-0 z-[39] overflow-hidden flex flex-col border-t border-white/15 bg-[#0E061E] shadow-[0_-18px_48px_rgba(0,0,0,0.72)] will-change-transform"
             style={{
-              transform: `translate3d(0, ${sheetTranslateY}, 0)`,
-              borderTopLeftRadius: `${sheetTopRadiusPx}px`,
-              borderTopRightRadius: `${sheetTopRadiusPx}px`,
-              transition: sheetTransition,
+              visibility: 'hidden',
+              transform: 'translate3d(0, 100%, 0)',
+              borderTopLeftRadius: '24px',
+              borderTopRightRadius: '24px',
             }}
           >
-            {/* Lightweight ambient cover tint (no live blur filter while dragging for 60fps on Android) */}
+            {/* Lightweight ambient cover tint (no live blur filter while dragging for 60fps on mobile) */}
             <img
               src={currentTrack.coverUrl || FALLBACK_ART}
               alt=""
@@ -272,24 +459,24 @@ export const TransportBar = memo(function TransportBar({
 
             {/* Drag handle pill while expanding */}
             <div
+              ref={handleRef}
               className="relative z-10 flex justify-center pt-2.5 shrink-0"
-              style={{ opacity: Math.min(1, 0.4 + swipeProgress * 2.2) * (1 - Math.max(0, (swipeProgress - 0.85) * 6)) }}
+              style={{ opacity: 0 }}
             >
               <span className="h-1 w-10 rounded-full bg-white/35" />
             </div>
 
             {/* Emerging Full Now Playing content */}
             <div
+              ref={sheetContentRef}
               className="relative z-10 flex-1 min-h-0 flex flex-col px-5 pt-[calc(0.4rem+var(--safe-top))] pb-[calc(1.1rem+var(--safe-bottom))] gap-3 max-w-md w-full mx-auto"
-              style={{
-                opacity: sheetContentOpacity,
-                transition: fadeTransition,
-              }}
+              style={{ opacity: 0 }}
             >
               {/* Top bar matching LyricsView */}
               <div
+                ref={sheetHeaderRef}
                 className="flex items-center justify-between gap-3 h-10 shrink-0"
-                style={{ opacity: sheetHeaderOpacity }}
+                style={{ opacity: 0 }}
               >
                 <span className="h-9 w-9 -ml-1.5 flex items-center justify-center text-white/90">
                   <ChevronDown className="h-6 w-6" />
@@ -310,11 +497,9 @@ export const TransportBar = memo(function TransportBar({
               {/* Centered Artwork */}
               <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-4 w-full max-w-[344px] mx-auto">
                 <div
+                  ref={coverRef}
                   className="w-[min(86vw,43dvh)] max-w-[344px] aspect-square rounded-2xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.62)] ring-1 ring-white/10 bg-[#12141C] shrink-0 will-change-transform"
-                  style={{
-                    transform: `scale(${coverScale})`,
-                    transition: isDragging ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
-                  }}
+                  style={{ transform: 'translate3d(0, 0, 0) scale(0.88)' }}
                 >
                   <img
                     src={currentTrack.coverUrl || FALLBACK_ART}
@@ -380,33 +565,17 @@ export const TransportBar = memo(function TransportBar({
       )}
 
       <footer
+        ref={footerRef}
         aria-label={t.ariaLabel}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-        onTouchCancel={handleTouchCancel}
         onClickCapture={handleClickCapture}
-        style={
-          showTransitionSheet
-            ? {
-                transform: `translate3d(0, -${swipeLiftPx}px, 0)`,
-                opacity: miniFadeOpacity,
-                transition: `${sheetTransition}, ${fadeTransition}`,
-                zIndex: 40,
-                borderTopLeftRadius: `${sheetTopRadiusPx}px`,
-                borderTopRightRadius: `${sheetTopRadiusPx}px`,
-                touchAction: 'none',
-              }
-            : {
-                transform: 'translate3d(0, 0, 0)',
-                opacity: 1,
-                transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out',
-                touchAction: 'pan-x',
-              }
-        }
+        style={{
+          transform: 'translate3d(0, 0, 0)',
+          opacity: 1,
+          touchAction: 'pan-x',
+        }}
         className={`${
           hideOnMobile ? 'hidden lg:block ' : ''
-        }glass-chrome relative shrink-0 border-t border-[#2D204D] bg-gradient-to-r from-[#1A0E33] via-[#10091E] to-[#1A0E33] px-3 pt-2.5 pb-[calc(0.625rem+var(--safe-bottom))] sm:px-5 sm:pt-3 sm:pb-[calc(0.75rem+var(--safe-bottom))] lg:px-6 lg:py-3.5 xl:px-7`}
+        }glass-chrome relative shrink-0 border-t border-[#2D204D] bg-gradient-to-r from-[#1A0E33] via-[#10091E] to-[#1A0E33] px-3 pt-2.5 pb-[calc(0.625rem+var(--safe-bottom))] sm:px-5 sm:pt-3 sm:pb-[calc(0.75rem+var(--safe-bottom))] lg:px-6 lg:py-3.5 xl:px-7 will-change-transform`}
       >
       {/* Slim mobile progress hairline at top of mini-player */}
       <div

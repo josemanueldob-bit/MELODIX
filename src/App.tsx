@@ -28,6 +28,7 @@ import {
   Plus,
   Search,
   User as UserIcon,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
@@ -61,7 +62,9 @@ const ArtistView = lazy(() => import('./components/ArtistView').then((m) => ({ d
 const AuthModal = lazy(() => import('./components/AuthModal').then((m) => ({ default: m.AuthModal })));
 const DownloadsPortalView = lazy(() => import('./components/DownloadsPortalView').then((m) => ({ default: m.DownloadsPortalView })));
 const EqualizerPanel = lazy(() => import('./components/EqualizerPanel').then((m) => ({ default: m.EqualizerPanel })));
-const LyricsView = lazy(() => import('./components/LyricsView').then((m) => ({ default: m.LyricsView })));
+const loadLyricsView = () => import('./components/LyricsView');
+const LyricsView = lazy(() => loadLyricsView().then((m) => ({ default: m.LyricsView })));
+const OfflineDownloadsView = lazy(() => import('./components/OfflineDownloadsView').then((m) => ({ default: m.OfflineDownloadsView })));
 const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
 const StatsView = lazy(() => import('./components/StatsView').then((m) => ({ default: m.StatsView })));
 const TogetherView = lazy(() => import('./components/TogetherView').then((m) => ({ default: m.TogetherView })));
@@ -74,6 +77,10 @@ import {
 } from './services/firebase';
 import {
   ensureAndLoadUserCloudData,
+  publishFriendIdentity,
+  subscribeIncomingFriendRequests,
+  subscribeIncomingInvites,
+  subscribeRoomLive,
   syncFollowedArtistDelete,
   syncFollowedArtistUpsert,
   syncListeningEvent,
@@ -81,18 +88,36 @@ import {
   syncPlaylistUpsert,
   syncSavedTrack,
   syncUserPreferences,
-} from './services/cloudSync';
-import {
-  publishFriendIdentity,
-  subscribeIncomingFriendRequests,
-  subscribeIncomingInvites,
-  subscribeRoomLive,
   updateRoomPlaybackState,
-} from './services/togetherSync';
+} from './services/lazyCloud';
 import {
   registerNativeMediaHandler,
   syncNativeMediaSession,
 } from './services/nativeMedia';
+import {
+  applyDiscordRpcConfig,
+  clearDiscordPresence,
+  loadDiscordRpcConfig,
+  saveDiscordRpcConfig,
+  syncDiscordPresence,
+  type DiscordRpcConfig,
+} from './services/discordRpc';
+import {
+  DEFAULT_AUDIO_PRO_CONFIG,
+  loadAudioProConfig,
+  saveAudioProConfig,
+  type AudioProConfig,
+  type AutoEqProfile,
+  type Eq10Gains,
+} from './services/audioProPrefs';
+import {
+  formatBytes,
+  getOfflineStorageSummary,
+  getOfflineTrackPlayback,
+  getOfflineTracksList,
+  hasOfflineTrack,
+  subscribeOfflineCache,
+} from './services/offlineCache';
 import {
   isCapacitorNative,
   isDesktopPointerDevice,
@@ -503,6 +528,65 @@ export default function App() {
   const [eqPreset, setEqPreset] = useState<EqPresetId>(initialPersisted.eqPreset);
   const [preferences, setPreferences] = useState<AppPreferences>(initialPrefs);
   const autoOpenLyricsOnPlay = preferences.autoOpenLyricsOnPlay;
+  const [discordRpcConfig, setDiscordRpcConfig] = useState<DiscordRpcConfig>(() =>
+    loadDiscordRpcConfig(),
+  );
+  const [audioProConfig, setAudioProConfig] = useState<AudioProConfig>(() =>
+    loadAudioProConfig(),
+  );
+  const [offlineSummary, setOfflineSummary] = useState<{ count: number; totalBytes: number }>(() =>
+    getOfflineStorageSummary(),
+  );
+  useEffect(() => {
+    const sync = () => setOfflineSummary(getOfflineStorageSummary());
+    sync();
+    return subscribeOfflineCache(sync);
+  }, []);
+  const lastDiscordSyncRef = useRef<{
+    enabled: boolean;
+    trackId: string | null;
+    isPlaying: boolean;
+    durationSec: number;
+    playbackRate: number;
+    positionSec: number;
+    syncedAtMs: number;
+  } | null>(null);
+
+  const handleUpdateAudioProConfig = useCallback((patch: Partial<AudioProConfig>) => {
+    setAudioProConfig((prev) => {
+      const next = saveAudioProConfig({ ...prev, ...patch });
+      if (patch.eq10Gains !== undefined) {
+        engineRef.current?.setEq10Gains(next.eq10Gains);
+      }
+      if (patch.crossfadeSec !== undefined) {
+        engineRef.current?.setCrossfadeSec(next.crossfadeSec);
+      }
+      if (patch.normalizeVolume !== undefined) {
+        engineRef.current?.setNormalizeVolume(next.normalizeVolume);
+      }
+      if (patch.skipSilence !== undefined) {
+        engineRef.current?.setSkipSilence(next.skipSilence);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleUpdateDiscordRpcConfig = useCallback((patch: Partial<DiscordRpcConfig>) => {
+    setDiscordRpcConfig((prev) => {
+      const next = saveDiscordRpcConfig({
+        enabled: patch.enabled !== undefined ? patch.enabled : prev.enabled,
+        clientId: patch.clientId !== undefined ? patch.clientId : prev.clientId,
+      });
+      return next;
+    });
+  }, []);
+
+  const lyricsPrefetchedRef = useRef(false);
+  const prefetchLyricsView = useCallback(() => {
+    if (lyricsPrefetchedRef.current) return;
+    lyricsPrefetchedRef.current = true;
+    void loadLyricsView();
+  }, []);
 
   const [viewHistory, setViewHistory] = useState<NavView[]>(() => {
     if (typeof window !== 'undefined') {
@@ -1974,7 +2058,10 @@ export default function App() {
       },
     });
     engine.setVolume(volume);
-    engine.setEqGains(eqGains);
+    engine.setEq10Gains(audioProConfig.eq10Gains);
+    engine.setCrossfadeSec(audioProConfig.crossfadeSec);
+    engine.setNormalizeVolume(audioProConfig.normalizeVolume);
+    engine.setSkipSilence(audioProConfig.skipSilence);
     engine.setPlaybackRate(playbackRate);
     engineRef.current = engine;
 
@@ -2260,6 +2347,20 @@ export default function App() {
       if (!engine) return;
 
       const native = isCapacitorNative();
+      if (hasOfflineTrack(track.id)) {
+        void getOfflineTrackPlayback(track.id).then((offlineTrack) => {
+          if (currentTrackIdRef.current !== track.id) return;
+          if (offlineTrack) {
+            engineRef.current?.loadTrack(offlineTrack, autoPlay);
+            return;
+          }
+          const fallbackPatch = resolvedTrackCacheRef.current.get(track.id);
+          const fallbackTrack: Track = fallbackPatch ? { ...track, ...fallbackPatch } : track;
+          engineRef.current?.loadTrack(fallbackTrack, autoPlay);
+        });
+        return;
+      }
+
       const cachedPatch = resolvedTrackCacheRef.current.get(track.id);
       const effectiveTrack: Track = cachedPatch ? { ...track, ...cachedPatch } : track;
 
@@ -3007,20 +3108,96 @@ export default function App() {
     });
   }, [currentTrack, isPlaying, currentTimeSec, favoriteIds, repeatMode, shuffle, playbackRate]);
 
-  const handleSelectEqPreset = (presetId: EqPresetId) => {
-    const gains = getPresetGains(presetId);
-    setEqPreset(presetId);
-    setEqGains(gains);
-    engineRef.current?.setEqGains(gains);
+  useEffect(() => {
+    if (!isElectronDesktop()) return;
+    void applyDiscordRpcConfig(discordRpcConfig);
+    if (!discordRpcConfig.enabled) {
+      clearDiscordPresence();
+      lastDiscordSyncRef.current = null;
+    }
+  }, [discordRpcConfig]);
+
+  useEffect(() => {
+    if (!isElectronDesktop()) return;
+    const enabled = Boolean(discordRpcConfig.enabled);
+    const trackId = currentTrack?.id ?? null;
+    const durationSec = Math.max(0, Math.floor(currentTrack?.durationSec ?? 0));
+    const positionSec = Math.max(0, Math.floor(currentTimeSec || 0));
+    const nowMs = Date.now();
+    const prev = lastDiscordSyncRef.current;
+
+    const rate = playbackRate > 0 ? playbackRate : 1;
+    let shouldPush = false;
+    if (!prev) {
+      shouldPush = enabled && Boolean(currentTrack);
+    } else if (
+      prev.enabled !== enabled ||
+      prev.trackId !== trackId ||
+      prev.isPlaying !== isPlaying ||
+      prev.durationSec !== durationSec ||
+      Math.abs(prev.playbackRate - rate) > 0.01
+    ) {
+      shouldPush = true;
+    } else if (enabled && isPlaying) {
+      const expectedPos = prev.positionSec + ((nowMs - prev.syncedAtMs) / 1000) * rate;
+      if (Math.abs(positionSec - expectedPos) > 2.5) {
+        shouldPush = true;
+      }
+    }
+
+    if (!shouldPush) return;
+
+    lastDiscordSyncRef.current = {
+      enabled,
+      trackId,
+      isPlaying,
+      durationSec,
+      playbackRate: rate,
+      positionSec,
+      syncedAtMs: nowMs,
+    };
+
+    syncDiscordPresence({
+      track: currentTrack,
+      isPlaying,
+      positionSec: Math.floor(positionSec / rate),
+      durationSec: Math.floor(durationSec / rate),
+      enabled,
+    });
+  }, [currentTrack, isPlaying, currentTimeSec, playbackRate, discordRpcConfig.enabled, discordRpcConfig.clientId]);
+
+  const handleSelectEq10Preset = (presetId: string, gains: Eq10Gains) => {
+    handleUpdateAudioProConfig({ eq10PresetId: presetId, eq10Gains: gains, autoEqId: null });
+    if (presetId === 'flat') {
+      const flat5 = getPresetGains('flat');
+      setEqPreset('flat');
+      setEqGains(flat5);
+    }
   };
 
-  const handleChangeEqBand = (bandIndex: number, valueDb: number) => {
-    const nextGains: [number, number, number, number, number] = [...eqGains];
+  const handleChangeEq10Band = (bandIndex: number, valueDb: number) => {
+    const nextGains = [...audioProConfig.eq10Gains] as Eq10Gains;
     nextGains[bandIndex] = clampEqGain(valueDb);
-    setEqGains(nextGains);
-    setEqPreset(detectEqPreset(nextGains));
-    engineRef.current?.setEqGains(nextGains);
+    handleUpdateAudioProConfig({ eq10Gains: nextGains, eq10PresetId: 'custom', autoEqId: null });
   };
+
+  const handleSelectAutoEq = (profile: AutoEqProfile | null) => {
+    if (!profile) {
+      handleUpdateAudioProConfig({
+        autoEqId: null,
+        eq10PresetId: 'flat',
+        eq10Gains: [...DEFAULT_AUDIO_PRO_CONFIG.eq10Gains] as Eq10Gains,
+      });
+      return;
+    }
+    handleUpdateAudioProConfig({
+      autoEqId: profile.id,
+      eq10PresetId: 'custom',
+      eq10Gains: [...profile.gains] as Eq10Gains,
+    });
+  };
+
+  const handleGetAudioEnergy = useCallback(() => engineRef.current?.getEnergyLevel() ?? 0, []);
 
   const handleChangePlaybackRate = (rate: number) => {
     setPlaybackRate(rate);
@@ -3713,6 +3890,7 @@ export default function App() {
                 track={currentTrack}
                 currentTimeSec={currentTimeSec}
                 isPlaying={isPlaying}
+                playbackRate={playbackRate}
                 isFavorite={currentTrack ? favoriteIds.includes(currentTrack.id) : false}
                 isInPlaylist={
                   currentTrack
@@ -3751,6 +3929,11 @@ export default function App() {
                 onGoToExplore={() => navigateTo({ type: 'explore' })}
                 onMinimize={leaveLyrics}
                 onOpenEqualizer={() => navigateTo({ type: 'equalizer' })}
+                canvasBackground={audioProConfig.canvasBackground}
+                onToggleCanvasBackground={() =>
+                  handleUpdateAudioProConfig({ canvasBackground: !audioProConfig.canvasBackground })
+                }
+                getAudioEnergy={handleGetAudioEnergy}
               />
               </Suspense>
             ) : activeView.type === 'together' ? (
@@ -3821,12 +4004,16 @@ export default function App() {
             ) : activeView.type === 'equalizer' ? (
               <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <EqualizerPanel
-                gains={eqGains}
-                activePreset={eqPreset}
+                eq10Gains={audioProConfig.eq10Gains}
+                eq10PresetId={audioProConfig.eq10PresetId}
+                autoEqId={audioProConfig.autoEqId}
                 playbackRate={playbackRate}
-                onSelectPreset={handleSelectEqPreset}
-                onChangeBand={handleChangeEqBand}
-                onReset={() => handleSelectEqPreset('flat')}
+                onSelectPreset={handleSelectEq10Preset}
+                onChangeBand={handleChangeEq10Band}
+                onSelectAutoEq={handleSelectAutoEq}
+                onReset={() =>
+                  handleSelectEq10Preset('flat', [...DEFAULT_AUDIO_PRO_CONFIG.eq10Gains] as Eq10Gains)
+                }
                 onChangePlaybackRate={handleChangePlaybackRate}
               />
               </Suspense>
@@ -3853,6 +4040,10 @@ export default function App() {
                 isAdmin={isAdmin}
                 firestoreProjectId={FIREBASE_PROJECT_ID}
                 firestoreDatabaseId={FIREBASE_DATABASE_ID}
+                discordRpcConfig={discordRpcConfig}
+                onUpdateDiscordRpcConfig={handleUpdateDiscordRpcConfig}
+                audioProConfig={audioProConfig}
+                onUpdateAudioProConfig={handleUpdateAudioProConfig}
                 onUpdatePreferences={updatePreferences}
                 onResetPreferences={resetPreferences}
                 onExportBackup={handleExportBackup}
@@ -3882,6 +4073,25 @@ export default function App() {
             ) : activeView.type === 'portal' ? (
               <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <DownloadsPortalView onNavigate={navigateTo} />
+              </Suspense>
+            ) : activeView.type === 'downloads' ? (
+              <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
+              <OfflineDownloadsView
+                currentTrackId={currentTrackId}
+                isPlaying={isPlaying}
+                onBack={() => navigateTo({ type: 'library' })}
+                onPlayTrack={(tr, q, openLyrics) => playSpecificTrack(tr, q, openLyrics)}
+                onPlayShuffled={(q) => {
+                  if (q.length === 0) return;
+                  const idx = Math.floor(Math.random() * q.length);
+                  setShuffle(true);
+                  playSpecificTrack(q[idx], q, false);
+                }}
+                onOpenArtist={(artistName, artistId) =>
+                  navigateTo({ type: 'artist', artistName, artistId })
+                }
+                onGoToExplore={() => navigateTo({ type: 'explore' })}
+              />
               </Suspense>
             ) : (
               <>
@@ -4092,6 +4302,54 @@ export default function App() {
                                   </p>
                                   <p className="text-xs text-[#A79EC4] truncate mt-0.5">
                                     Álbum · {i18n.home.tracksCount(favoriteIds.length)}
+                                  </p>
+                                </div>
+                              </div>
+                            )}
+
+                            {(!normLibQ || 'descargadas offline sin conexion cache lrc'.includes(normLibQ)) && (
+                              <div
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => navigateTo({ type: 'downloads' })}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    navigateTo({ type: 'downloads' });
+                                  }
+                                }}
+                                className="group flex flex-col gap-3 rounded-2xl border border-[#2C204A] bg-[#140E24] hover:bg-[#1E1538] hover:border-emerald-400/50 p-3 sm:p-3.5 text-left transition-all cursor-pointer"
+                              >
+                                <div className="relative aspect-square w-full rounded-xl overflow-hidden bg-gradient-to-br from-[#0F2A24] via-[#131F29] to-[#0D0A1A] border border-emerald-500/25 flex items-center justify-center shadow-lg shadow-black/35">
+                                  <WifiOff
+                                    className="h-14 w-14 sm:h-16 sm:w-16 text-emerald-300 drop-shadow-[0_6px_24px_rgba(0,0,0,0.45)] group-hover:scale-105 transition-transform"
+                                    aria-hidden="true"
+                                  />
+                                  {offlineSummary.count > 0 && (
+                                    <button
+                                      type="button"
+                                      aria-label="Reproducir descargas offline"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        const offlineTracks = getOfflineTracksList().map((m) => m.track);
+                                        if (offlineTracks.length > 0) {
+                                          playSpecificTrack(offlineTracks[0], offlineTracks, false);
+                                        }
+                                      }}
+                                      className="absolute right-2.5 bottom-2.5 h-10 w-10 rounded-full bg-emerald-500 hover:bg-emerald-400 text-[#07130D] shadow-xl flex items-center justify-center opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all"
+                                    >
+                                      <Play className="h-4 w-4 fill-current ml-0.5" />
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="min-w-0 px-0.5">
+                                  <p className="font-display text-sm sm:text-base font-bold text-[#F5F3FF] truncate">
+                                    Descargadas offline
+                                  </p>
+                                  <p className="text-xs text-[#A79EC4] truncate mt-0.5 font-mono tabular-nums">
+                                    {offlineSummary.count}{' '}
+                                    {offlineSummary.count === 1 ? 'pista' : 'pistas'} ·{' '}
+                                    {formatBytes(offlineSummary.totalBytes)}
                                   </p>
                                 </div>
                               </div>
@@ -4341,6 +4599,7 @@ export default function App() {
         onOpenNowPlaying={() => {
           if (currentTrack) navigateTo({ type: 'lyrics' });
         }}
+        onPrefetchNowPlaying={prefetchLyricsView}
         onOpenArtist={openArtist}
         hideOnMobile={isMobileNowPlayingFullscreen}
         language={preferences.language}

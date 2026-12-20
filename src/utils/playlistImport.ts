@@ -40,6 +40,27 @@ export function extractYouTubePlaylistId(raw: string): string | null {
   return null;
 }
 
+export function detectExternalPlaylistUrl(raw: string): 'spotify' | 'apple_music' | null {
+  const input = raw.trim();
+  if (!input) return null;
+  if (/^spotify:(playlist|album):[A-Za-z0-9]{10,40}$/i.test(input)) {
+    return 'spotify';
+  }
+  try {
+    const parsed = new URL(input.startsWith('http') ? input : `https://${input}`);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'open.spotify.com' && /\/(playlist|album)\/[A-Za-z0-9]{10,40}/i.test(parsed.pathname)) {
+      return 'spotify';
+    }
+    if (host === 'music.apple.com' && /\/(playlist|album)\//i.test(parsed.pathname)) {
+      return 'apple_music';
+    }
+  } catch {
+    // Not a URL
+  }
+  return null;
+}
+
 function splitCsvLine(line: string, delimiter: string): string[] {
   const out: string[] = [];
   let current = '';
@@ -101,7 +122,7 @@ function toEntries(rawList: Array<{ titleHint: string; artistHint: string; query
       titleHint: item.titleHint.trim() || q,
       artistHint: item.artistHint.trim(),
     });
-    if (result.length >= 100) break;
+    if (result.length >= 250) break;
   }
   return result;
 }

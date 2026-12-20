@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { Playlist, Track } from '../types/music';
 import {
+  detectExternalPlaylistUrl,
   extractYouTubePlaylistId,
   parsePlaylistImportText,
   resolveImportEntries,
@@ -115,9 +116,12 @@ export function NewPlaylistModal({ open, onClose, onCreate, onImport }: NewPlayl
 
   const handleAnalyzeUrl = async () => {
     const raw = urlInput.trim();
+    const externalProvider = detectExternalPlaylistUrl(raw);
     const playlistId = extractYouTubePlaylistId(raw);
-    if (!playlistId) {
-      setImportError('Pega un enlace válido de playlist de YouTube o YouTube Music (con list=...).');
+    if (!externalProvider && !playlistId) {
+      setImportError(
+        'Pega un enlace válido de playlist o álbum público de YouTube Music, Spotify o Apple Music.',
+      );
       return;
     }
     abortRef.current?.abort();
@@ -130,7 +134,53 @@ export function NewPlaylistModal({ open, onClose, onCreate, onImport }: NewPlayl
     setImportTracks([]);
 
     try {
-      const res = await fetch(`/api/music/import-playlist?id=${encodeURIComponent(playlistId)}`, {
+      if (externalProvider) {
+        const res = await fetch(
+          `/api/music/import-external-playlist?url=${encodeURIComponent(raw)}`,
+          { signal: controller.signal },
+        );
+        const data = (await res.json()) as {
+          provider?: 'spotify' | 'apple_music';
+          title?: string;
+          entries?: Array<{ title: string; artist: string; durationSec?: number }>;
+          error?: string;
+        };
+        if (!res.ok || !Array.isArray(data.entries) || data.entries.length === 0) {
+          setImportError(
+            data.error ||
+              'No se pudieron leer las canciones de ese enlace. Verifica que sea público o usa la pestaña Texto/archivo.',
+          );
+          return;
+        }
+        if (!importName.trim() && data.title) {
+          setImportName(data.title);
+        }
+        const entries: ParsedImportEntry[] = data.entries.map((item, idx) => ({
+          id: `ext-${idx}-${item.title.slice(0, 10).toLowerCase()}`,
+          query: item.artist ? `${item.title} ${item.artist}` : item.title,
+          titleHint: item.title,
+          artistHint: item.artist,
+        }));
+        setImportProgress({ done: 0, total: entries.length });
+        const { matched, unmatched } = await resolveImportEntries(
+          entries,
+          (done, total) => {
+            if (!controller.signal.aborted) {
+              setImportProgress({ done, total });
+            }
+          },
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        setImportTracks(matched);
+        setUnmatchedEntries(unmatched);
+        if (matched.length === 0) {
+          setImportError('No encontramos coincidencias reproducibles para esas canciones.');
+        }
+        return;
+      }
+
+      const res = await fetch(`/api/music/import-playlist?id=${encodeURIComponent(playlistId!)}`, {
         signal: controller.signal,
       });
       const data = (await res.json()) as {
@@ -156,6 +206,7 @@ export function NewPlaylistModal({ open, onClose, onCreate, onImport }: NewPlayl
     } finally {
       if (!controller.signal.aborted) {
         setImportLoading(false);
+        setImportProgress(null);
       }
     }
   };
@@ -234,9 +285,14 @@ export function NewPlaylistModal({ open, onClose, onCreate, onImport }: NewPlayl
   const handleConfirmImport = () => {
     if (importTracks.length === 0) return;
     const finalName = importName.trim() || 'Lista importada';
+    const detectedProvider = detectExternalPlaylistUrl(urlInput);
     const finalDesc =
       importMethod === 'url' && urlInput.trim()
-        ? 'Importada desde enlace de YouTube / YouTube Music'
+        ? detectedProvider === 'spotify'
+          ? 'Importada desde enlace de Spotify'
+          : detectedProvider === 'apple_music'
+            ? 'Importada desde enlace de Apple Music'
+            : 'Importada desde enlace de YouTube / YouTube Music'
         : `Lista importada (${importTracks.length} ${importTracks.length === 1 ? 'canción' : 'canciones'})`;
     if (onImport) {
       onImport(finalName, finalDesc, importTracks);
@@ -370,7 +426,7 @@ export function NewPlaylistModal({ open, onClose, onCreate, onImport }: NewPlayl
                 }`}
               >
                 <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Enlace YouTube</span>
+                <span>Enlace (YT / Spotify / Apple)</span>
               </button>
               <button
                 type="button"
@@ -392,7 +448,7 @@ export function NewPlaylistModal({ open, onClose, onCreate, onImport }: NewPlayl
             {importMethod === 'url' ? (
               <div className="flex flex-col gap-2">
                 <label htmlFor="import-url-input" className="text-xs font-medium text-[#DDD6FE]">
-                  Enlace de playlist de YouTube o YouTube Music
+                  Enlace de YouTube Music, Spotify o Apple Music
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -403,7 +459,7 @@ export function NewPlaylistModal({ open, onClose, onCreate, onImport }: NewPlayl
                       setUrlInput(e.target.value);
                       if (importError) setImportError('');
                     }}
-                    placeholder="https://music.youtube.com/playlist?list=..."
+                    placeholder="https://open.spotify.com/playlist/... o music.apple.com/..."
                     className="flex-1 min-w-0 rounded-lg border border-[#322952] bg-[#0A0812] px-3 py-2.5 text-sm text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none"
                   />
                   <button
@@ -419,7 +475,7 @@ export function NewPlaylistModal({ open, onClose, onCreate, onImport }: NewPlayl
                   </button>
                 </div>
                 <p className="text-[11px] text-[#9E93BC]">
-                  La playlist debe estar pública o en modo oculto con enlace (hasta 100 canciones).
+                  Acepta playlists y álbumes públicos de YouTube Music, Spotify y Apple Music (hasta 100 canciones).
                 </p>
               </div>
             ) : (

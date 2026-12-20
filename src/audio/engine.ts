@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { EQ_FREQUENCIES } from '../data/catalog';
+import { EQ10_FREQUENCIES } from '../services/audioProPrefs';
 import {
   hasNativeAudioPlayer,
   nativeAudioPause,
@@ -107,6 +107,8 @@ export interface AudioEngineCallbacks {
 export class SonataAudioEngine {
   private ctx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
+  private compMakeupGain: GainNode | null = null;
   private masterGain: GainNode | null = null;
   private eqFilters: BiquadFilterNode[] = [];
   private synthBus: GainNode | null = null;
@@ -136,7 +138,18 @@ export class SonataAudioEngine {
   private playbackRate = 1;
   private volume = 0.8;
   private muted = false;
-  private eqGains: [number, number, number, number, number] = [0, 0, 0, 0, 0];
+  private eq10Gains: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  private normalizeVolume = false;
+  private crossfadeSec = 0;
+  private skipSilence = false;
+  private crossfadeGainScale = 1;
+  private pendingCrossfadeIn = false;
+  private crossfadeInStartMs = 0;
+  private crossfadeInDurationMs = 0;
+  private silenceAccumulatorMs = 0;
+  private analyserHadSignal = false;
+  private timeDomainBuf: Uint8Array<ArrayBuffer> | null = null;
+  private energyBuf: Uint8Array<ArrayBuffer> | null = null;
 
   private tickTimer: number | null = null;
   private remoteStallTimer: number | null = null;
@@ -279,20 +292,24 @@ export class SonataAudioEngine {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.muted ? 0 : this.volume;
 
-      this.eqFilters = EQ_FREQUENCIES.map((band, index) => {
+      this.eqFilters = EQ10_FREQUENCIES.map((band, index) => {
         const filter = this.ctx!.createBiquadFilter();
         filter.frequency.value = band.frequency;
-        filter.gain.value = this.eqGains[index] ?? 0;
+        filter.gain.value = this.eq10Gains[index] ?? 0;
         if (index === 0) {
           filter.type = 'lowshelf';
-        } else if (index === EQ_FREQUENCIES.length - 1) {
+        } else if (index === EQ10_FREQUENCIES.length - 1) {
           filter.type = 'highshelf';
         } else {
           filter.type = 'peaking';
-          filter.Q.value = 1.1;
+          filter.Q.value = 1.4;
         }
         return filter;
       });
+
+      this.compressor = this.ctx.createDynamicsCompressor();
+      this.compMakeupGain = this.ctx.createGain();
+      this.applyNormalizationNode();
 
       this.synthBus = this.ctx.createGain();
       this.synthBus.gain.value = 0.72;
@@ -302,7 +319,9 @@ export class SonataAudioEngine {
         prevNode.connect(filter);
         prevNode = filter;
       }
-      prevNode.connect(this.analyser);
+      prevNode.connect(this.compressor);
+      this.compressor.connect(this.compMakeupGain);
+      this.compMakeupGain.connect(this.analyser);
       this.analyser.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
     }
@@ -513,7 +532,7 @@ export class SonataAudioEngine {
         this.attachRemoteListeners(el);
         this.remoteAudioEl = el;
       }
-      this.remoteAudioEl.volume = this.muted ? 0 : this.volume;
+      this.remoteAudioEl.volume = this.muted ? 0 : this.volume * this.crossfadeGainScale;
       return this.remoteAudioEl;
     }
 
@@ -575,7 +594,7 @@ export class SonataAudioEngine {
 
   private syncYtPlayerSettings(): void {
     if (!this.ytPlayer || !this.ytReady) return;
-    const vol = this.muted ? 0 : Math.round(this.volume * 100);
+    const vol = this.muted ? 0 : Math.round(this.volume * this.crossfadeGainScale * 100);
     if (this.lastYtVolume !== vol) {
       this.lastYtVolume = vol;
       this.ytPlayer.setVolume(vol);
@@ -730,6 +749,17 @@ export class SonataAudioEngine {
     this.synthStepAccumulatorMs = 0;
     this.pendingNativeUrl = null;
     this.nativeLoadedUrl = null;
+    this.silenceAccumulatorMs = 0;
+    this.analyserHadSignal = false;
+    if (autoPlay && this.crossfadeSec > 0 && this.pendingCrossfadeIn) {
+      this.crossfadeGainScale = 0.02;
+      this.crossfadeInStartMs = performance.now();
+      this.crossfadeInDurationMs = Math.min(this.crossfadeSec, 6) * 1000;
+    } else {
+      this.crossfadeGainScale = 1;
+      this.crossfadeInDurationMs = 0;
+    }
+    this.pendingCrossfadeIn = false;
 
     const mediaUrl = this.getDirectMediaUrl(track);
     const isRemote = this.isRemoteAudioTrack(track);
@@ -907,30 +937,38 @@ export class SonataAudioEngine {
       this.synthStepAccumulatorMs = 0;
     }
 
+    this.crossfadeGainScale = 1;
+    this.crossfadeInDurationMs = 0;
+    this.pendingCrossfadeIn = false;
+    this.silenceAccumulatorMs = 0;
+    this.applyEffectiveOutputVolume(1);
     this.callbacks.onTimeUpdate(clamped);
   }
 
-  public setVolume(volume: number): void {
-    this.volume = Math.max(0, Math.min(1, volume));
+  private applyEffectiveOutputVolume(scale = this.crossfadeGainScale): void {
+    const clampedScale = Math.max(0, Math.min(1, scale));
+    this.crossfadeGainScale = clampedScale;
+    const effective = this.muted ? 0 : this.volume * clampedScale;
     if (hasNativeAudioPlayer()) {
-      nativeAudioSetVolume(this.muted ? 0 : this.volume);
+      nativeAudioSetVolume(effective);
     }
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(
-        this.muted ? 0 : this.volume,
-        this.ctx.currentTime,
-        0.02,
-      );
+      this.masterGain.gain.setTargetAtTime(effective, this.ctx.currentTime, 0.02);
     }
     if (this.audioEl && !this.mediaSource) {
-      this.audioEl.volume = this.muted ? 0 : this.volume;
+      this.audioEl.volume = effective;
     }
     if (this.remoteAudioEl) {
-      this.remoteAudioEl.volume = this.muted ? 0 : this.volume;
+      this.remoteAudioEl.volume = effective;
     }
     if (this.ytPlayer && this.ytReady) {
       this.syncYtPlayerSettings();
     }
+  }
+
+  public setVolume(volume: number): void {
+    this.volume = Math.max(0, Math.min(1, volume));
+    this.applyEffectiveOutputVolume(this.crossfadeGainScale);
   }
 
   public setMuted(muted: boolean): void {
@@ -1006,13 +1044,106 @@ export class SonataAudioEngine {
     }
   }
 
-  public setEqGains(gains: [number, number, number, number, number]): void {
-    this.eqGains = [...gains];
+  private applyNormalizationNode(): void {
+    if (!this.compressor || !this.compMakeupGain || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.normalizeVolume) {
+      this.compressor.threshold.setTargetAtTime(-24, now, 0.03);
+      this.compressor.knee.setTargetAtTime(24, now, 0.03);
+      this.compressor.ratio.setTargetAtTime(6, now, 0.03);
+      this.compressor.attack.setTargetAtTime(0.008, now, 0.03);
+      this.compressor.release.setTargetAtTime(0.25, now, 0.03);
+      this.compMakeupGain.gain.setTargetAtTime(1.22, now, 0.04);
+    } else {
+      this.compressor.threshold.setTargetAtTime(0, now, 0.03);
+      this.compressor.knee.setTargetAtTime(0, now, 0.03);
+      this.compressor.ratio.setTargetAtTime(1, now, 0.03);
+      this.compressor.attack.setTargetAtTime(0.003, now, 0.03);
+      this.compressor.release.setTargetAtTime(0.25, now, 0.03);
+      this.compMakeupGain.gain.setTargetAtTime(1, now, 0.04);
+    }
+  }
+
+  public setNormalizeVolume(enabled: boolean): void {
+    this.normalizeVolume = Boolean(enabled);
+    this.applyNormalizationNode();
+  }
+
+  public setCrossfadeSec(seconds: number): void {
+    this.crossfadeSec = Math.max(0, Math.min(12, Math.round(seconds || 0)));
+    if (this.crossfadeSec === 0) {
+      this.pendingCrossfadeIn = false;
+      this.crossfadeInDurationMs = 0;
+      if (this.crossfadeGainScale < 1) {
+        this.applyEffectiveOutputVolume(1);
+      }
+    }
+  }
+
+  public setSkipSilence(enabled: boolean): void {
+    this.skipSilence = Boolean(enabled);
+    this.silenceAccumulatorMs = 0;
+  }
+
+  public setEq10Gains(gains: readonly number[]): void {
+    const next = new Array<number>(10);
+    for (let i = 0; i < 10; i += 1) {
+      const val = Number(gains[i]);
+      next[i] = Number.isFinite(val) ? Math.max(-12, Math.min(12, val)) : 0;
+    }
+    this.eq10Gains = next;
     if (this.ctx) {
       this.eqFilters.forEach((filter, idx) => {
-        filter.gain.setTargetAtTime(gains[idx] ?? 0, this.ctx!.currentTime, 0.03);
+        filter.gain.setTargetAtTime(next[idx] ?? 0, this.ctx!.currentTime, 0.03);
       });
     }
+  }
+
+  public setEqGains(gains: [number, number, number, number, number]): void {
+    // Interpolate legacy 5-band tuple (60, 230, 910, 3.6k, 14k) across 10 bands
+    const interpolated: number[] = [
+      gains[0],
+      gains[0],
+      (gains[0] + gains[1]) / 2,
+      gains[1],
+      (gains[1] + gains[2]) / 2,
+      gains[2],
+      (gains[2] + gains[3]) / 2,
+      gains[3],
+      (gains[3] + gains[4]) / 2,
+      gains[4],
+    ];
+    this.setEq10Gains(interpolated);
+  }
+
+  private getActiveDurationSec(): number {
+    if (this.activeMode === 'remote' && this.remoteAudioEl && Number.isFinite(this.remoteAudioEl.duration) && this.remoteAudioEl.duration > 10) {
+      return this.remoteAudioEl.duration;
+    }
+    if (this.activeMode === 'local' && this.audioEl && Number.isFinite(this.audioEl.duration) && this.audioEl.duration > 10) {
+      return this.audioEl.duration;
+    }
+    if (this.activeMode === 'youtube' && this.ytPlayer && this.ytReady) {
+      const d = this.ytPlayer.getDuration();
+      if (Number.isFinite(d) && d > 10) return d;
+    }
+    return this.currentTrack?.durationSec ?? 0;
+  }
+
+  public getEnergyLevel(): number {
+    if (!this.analyser || !this.isPlaying || this.muted || this.volume <= 0.001) {
+      return 0;
+    }
+    if (!this.energyBuf || this.energyBuf.length !== this.analyser.frequencyBinCount) {
+      this.energyBuf = new Uint8Array(new ArrayBuffer(this.analyser.frequencyBinCount));
+    }
+    this.analyser.getByteFrequencyData(this.energyBuf);
+    let bassSum = 0;
+    const count = Math.min(20, this.energyBuf.length);
+    for (let i = 0; i < count; i += 1) {
+      bassSum += this.energyBuf[i];
+    }
+    return count > 0 ? Math.min(1, bassSum / (count * 210)) : 0;
   }
 
   public getFrequencyData(target: Uint8Array<ArrayBuffer>): boolean {
@@ -1081,6 +1212,75 @@ export class SonataAudioEngine {
         }
 
         this.callbacks.onTimeUpdate(this.currentTimeSec);
+      }
+
+      // Crossfade envelope (works across remote, local, youtube, and synth)
+      const activeDuration = this.getActiveDurationSec();
+      if (this.crossfadeInDurationMs > 0) {
+        const progress = Math.min(1, Math.max(0, (now - this.crossfadeInStartMs) / this.crossfadeInDurationMs));
+        const eased = Math.sin(progress * Math.PI * 0.5);
+        this.applyEffectiveOutputVolume(Math.max(0.02, eased));
+        if (progress >= 1) {
+          this.crossfadeInDurationMs = 0;
+          this.applyEffectiveOutputVolume(1);
+        }
+      } else if (
+        this.crossfadeSec > 0 &&
+        activeDuration > this.crossfadeSec * 2 + 4 &&
+        this.currentTimeSec > 2
+      ) {
+        const remaining = activeDuration - this.currentTimeSec;
+        if (remaining <= this.crossfadeSec && remaining >= 0) {
+          const ratio = Math.max(0, Math.min(1, remaining / this.crossfadeSec));
+          this.pendingCrossfadeIn = true;
+          this.applyEffectiveOutputVolume(Math.sin(ratio * Math.PI * 0.5));
+        } else if (this.crossfadeGainScale < 1) {
+          this.applyEffectiveOutputVolume(1);
+        }
+      } else if (this.crossfadeGainScale < 1) {
+        this.applyEffectiveOutputVolume(1);
+      }
+
+      // Trailing silence detection & skip (for Web Audio analysed sources: local & synth)
+      if (
+        this.skipSilence &&
+        this.analyser &&
+        (this.activeMode === 'local' || this.activeMode === 'synth')
+      ) {
+        if (!this.timeDomainBuf || this.timeDomainBuf.length !== this.analyser.fftSize) {
+          this.timeDomainBuf = new Uint8Array(new ArrayBuffer(this.analyser.fftSize));
+        }
+        this.analyser.getByteTimeDomainData(this.timeDomainBuf);
+        let sumSq = 0;
+        for (let i = 0; i < this.timeDomainBuf.length; i += 1) {
+          const sample = (this.timeDomainBuf[i] - 128) / 128;
+          sumSq += sample * sample;
+        }
+        const rms = Math.sqrt(sumSq / this.timeDomainBuf.length);
+        if (rms > 0.03) {
+          this.analyserHadSignal = true;
+        }
+        if (
+          this.analyserHadSignal &&
+          activeDuration > 20 &&
+          this.currentTimeSec > 15 &&
+          this.currentTimeSec >= activeDuration - 12
+        ) {
+          if (rms < 0.012) {
+            this.silenceAccumulatorMs += deltaMs;
+            if (this.silenceAccumulatorMs >= 1600) {
+              this.silenceAccumulatorMs = 0;
+              this.pendingCrossfadeIn = this.crossfadeSec > 0;
+              this.isPlaying = false;
+              this.stopLoop();
+              if (this.audioEl) this.audioEl.pause();
+              this.callbacks.onTrackEnded();
+              return;
+            }
+          } else {
+            this.silenceAccumulatorMs = 0;
+          }
+        }
       }
 
       const nextDelay = this.activeMode === 'synth' ? 100 : 250;

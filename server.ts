@@ -3511,6 +3511,7 @@ export async function startServer() {
   };
   const searchCache = new Map<string, { payload: SearchApiPayload; expiresAt: number }>();
   const searchInFlight = new Map<string, Promise<SearchApiPayload>>();
+  const audiusQueryCache = new Map<string, { tracks: ApiTrack[]; expiresAt: number }>();
 
   app.get('/api/music/search', async (req: Request, res: Response) => {
     const rawQ = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
@@ -3540,23 +3541,51 @@ export async function startServer() {
     const task = (async (): Promise<SearchApiPayload> => {
       const wantYt = source === 'all' || source === 'ytmusic';
       const wantAudius = source === 'all' || source === 'audius';
+      const audiusCacheKey = normalizeCatalogText(rawQ);
+      const cachedAudius = audiusQueryCache.get(audiusCacheKey);
       const spanishMatch = source !== 'audius' ? spanishCatalogStore.searchSongs(rawQ, 12) : { matchedArtist: null, tracks: [] };
       const latinMatch = source !== 'audius' ? latinCatalogStore.searchSongs(rawQ, 14) : { matchedArtist: null, tracks: [] };
 
+      const audiusPromise: Promise<ApiTrack[]> = !wantAudius
+        ? Promise.resolve([])
+        : cachedAudius && cachedAudius.expiresAt > Date.now()
+          ? Promise.resolve(cachedAudius.tracks)
+          : (() => {
+              const reqPromise = searchAudius(rawQ)
+                .then((tracks) => {
+                  audiusQueryCache.set(audiusCacheKey, {
+                    tracks,
+                    expiresAt: Date.now() + 5 * 60_000,
+                  });
+                  if (audiusQueryCache.size > 200) {
+                    const firstKey = audiusQueryCache.keys().next().value;
+                    if (firstKey) audiusQueryCache.delete(firstKey);
+                  }
+                  return tracks;
+                })
+                .catch(() => [] as ApiTrack[]);
+              // On combined searches, never let Audius (~650ms) stall fast catalog/YTM/Deezer/Saavn results
+              const budgetMs = source === 'audius' ? 1000 : 260;
+              return Promise.race([
+                reqPromise,
+                new Promise<ApiTrack[]>((resolve) => setTimeout(() => resolve([]), budgetMs)),
+              ]);
+            })();
+
       const [ytSongsRes, saavnRes, audRes, artistRes, deezerRes, deezerArtistRes] =
         await Promise.allSettled([
-          wantYt ? searchYouTubeMusic(rawQ, 22, 'songs', 1300) : Promise.resolve([]),
-          wantYt ? searchSaavn(rawQ, 1200) : Promise.resolve([]),
-          wantAudius
+          wantYt ? searchYouTubeMusic(rawQ, 22, 'songs', 900) : Promise.resolve([]),
+          wantYt ? searchSaavn(rawQ, 700) : Promise.resolve([]),
+          audiusPromise,
+          wantYt
             ? Promise.race([
-                searchAudius(rawQ),
-                new Promise<ApiTrack[]>((resolve) => setTimeout(() => resolve([]), 750)),
+                fetchSearchArtistCard(rawQ),
+                new Promise<ApiArtistSummary | null>((resolve) => setTimeout(() => resolve(null), 600)),
               ])
-            : Promise.resolve([]),
-          wantYt ? fetchSearchArtistCard(rawQ) : Promise.resolve(null),
-          wantYt ? searchDeezer(rawQ, 18, 1200) : Promise.resolve({ artist: null, tracks: [] }),
+            : Promise.resolve(null),
+          wantYt ? searchDeezer(rawQ, 18, 750) : Promise.resolve({ artist: null, tracks: [] }),
           wantYt && !spanishMatch.matchedArtist && !latinMatch.matchedArtist
-            ? fetchDeezerArtistFallback(rawQ, 900)
+            ? fetchDeezerArtistFallback(rawQ, 500)
             : Promise.resolve(null),
         ]);
 
@@ -4856,6 +4885,509 @@ export async function startServer() {
         title: '',
         tracks: [],
       });
+    }
+  });
+
+  const lyricsTranslateCache = new Map<
+    string,
+    { lines: string[]; sourceLang: string; targetLang: string; expiresAt: number }
+  >();
+
+  app.post('/api/music/lyrics/translate', async (req: Request, res: Response) => {
+    try {
+      const body = req.body as {
+        lines?: unknown;
+        targetLang?: unknown;
+        mode?: unknown;
+      };
+      if (!Array.isArray(body?.lines) || body.lines.length === 0) {
+        res.status(400).json({ error: 'Faltan las líneas de la letra.', lines: [] });
+        return;
+      }
+      const mode = body.mode === 'romanize' ? 'romanize' : 'translate';
+      const rawTarget = typeof body.targetLang === 'string' ? body.targetLang.trim().toLowerCase() : 'es';
+      const targetLang = /^[a-z]{2}(?:-[a-z]{2})?$/.test(rawTarget) ? rawTarget : 'es';
+      const lines = body.lines
+        .slice(0, 200)
+        .map((line) => (typeof line === 'string' ? line.replace(/\r?\n/g, ' ').slice(0, 240) : ''));
+
+      const joined = lines.join('\n');
+      if (joined.length > 7500) {
+        res.status(400).json({ error: 'La letra es demasiado larga para traducir.', lines: [] });
+        return;
+      }
+
+      const cacheKey = `${mode}::${targetLang}::${joined.slice(0, 120)}::${joined.length}`;
+      const cached = lyricsTranslateCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now() && cached.lines.length === lines.length) {
+        res.setHeader('Cache-Control', 'public, max-age=1800');
+        res.json({
+          lines: cached.lines,
+          sourceLang: cached.sourceLang,
+          targetLang: cached.targetLang,
+          mode,
+        });
+        return;
+      }
+
+      if (mode === 'romanize') {
+        // Use explicit delimiter per non-empty line so Google returns exact line-aligned transliterations
+        const sep = '\n';
+        const nonEmptyIndices: number[] = [];
+        const nonEmptyTexts: string[] = [];
+        for (let i = 0; i < lines.length; i += 1) {
+          const t = lines[i].trim();
+          if (t) {
+            nonEmptyIndices.push(i);
+            nonEmptyTexts.push(t);
+          }
+        }
+        const outLines = lines.map((l) => l);
+        let sourceLang = 'auto';
+        const chunkSize = 24;
+        for (let start = 0; start < nonEmptyTexts.length; start += chunkSize) {
+          const slice = nonEmptyTexts.slice(start, start + chunkSize);
+          const q = slice.map((t) => `${t} ||`).join(' ');
+          const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=rm&q=${encodeURIComponent(q)}`;
+          const r = await fetch(url, { signal: AbortSignal.timeout(6000) });
+          if (!r.ok) throw new Error('Romanization upstream failed');
+          const data = (await r.json()) as unknown[];
+          if (typeof data?.[2] === 'string' && sourceLang === 'auto') sourceLang = data[2];
+          const segs = Array.isArray(data?.[0]) ? (data[0] as unknown[][]) : [];
+          const rmJoined = segs
+            .map((seg) => (typeof seg?.[3] === 'string' ? seg[3] : typeof seg?.[2] === 'string' ? seg[2] : ''))
+            .filter(Boolean)
+            .join(' ')
+            .trim();
+          const rmParts = rmJoined
+            ? rmJoined
+                .split(/\s*\|\s*\|\s*/)
+                .map((s) => s.replace(/^\|+\s*|\s*\|+$/g, '').trim())
+            : [];
+          for (let j = 0; j < slice.length; j += 1) {
+            const origIdx = nonEmptyIndices[start + j];
+            const candidate = rmParts[j];
+            outLines[origIdx] = candidate && candidate.length > 0 ? candidate : slice[j];
+          }
+        }
+        void sep;
+        lyricsTranslateCache.set(cacheKey, {
+          lines: outLines,
+          sourceLang,
+          targetLang: 'latin',
+          expiresAt: Date.now() + 30 * 60_000,
+        });
+        if (lyricsTranslateCache.size > 200) {
+          const first = lyricsTranslateCache.keys().next().value;
+          if (first) lyricsTranslateCache.delete(first);
+        }
+        res.json({ lines: outLines, sourceLang, targetLang: 'latin', mode });
+        return;
+      }
+
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(joined)}`;
+      const r = await fetch(url, { signal: AbortSignal.timeout(6000) });
+      if (!r.ok) {
+        res.status(502).json({ error: 'No se pudo traducir la letra en este momento.', lines: [] });
+        return;
+      }
+      const data = (await r.json()) as unknown[];
+      const segs = Array.isArray(data?.[0]) ? (data[0] as unknown[][]) : [];
+      const translatedText = segs.map((seg) => (typeof seg?.[0] === 'string' ? seg[0] : '')).join('');
+      const sourceLang = typeof data?.[2] === 'string' ? data[2] : 'auto';
+      const splitLines = translatedText.split('\n');
+      const aligned = lines.map((orig, i) => (splitLines[i] !== undefined ? splitLines[i].trim() : orig));
+
+      lyricsTranslateCache.set(cacheKey, {
+        lines: aligned,
+        sourceLang,
+        targetLang,
+        expiresAt: Date.now() + 30 * 60_000,
+      });
+      if (lyricsTranslateCache.size > 200) {
+        const first = lyricsTranslateCache.keys().next().value;
+        if (first) lyricsTranslateCache.delete(first);
+      }
+
+      res.json({ lines: aligned, sourceLang, targetLang, mode });
+    } catch {
+      res.status(502).json({ error: 'No se pudo procesar la letra en este momento.', lines: [] });
+    }
+  });
+
+  const lyricsSearchCache = new Map<
+    string,
+    { tracks: Array<ApiTrack & { lyricMatch?: string }>; expiresAt: number }
+  >();
+
+  function normalizeLyricMatchText(text: string): string {
+    return text
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9\s]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function findBestLyricSnippet(plainLyrics: string, rawQuery: string): { score: number; snippet?: string } {
+    const lines = plainLyrics
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && !l.startsWith('['));
+    if (lines.length === 0) return { score: 0 };
+    const normQuery = normalizeLyricMatchText(rawQuery);
+    const queryTokens = normQuery.split(' ').filter((tok) => tok.length >= 2);
+    if (queryTokens.length === 0) return { score: 0 };
+
+    const fullNorm = normalizeLyricMatchText(lines.join(' '));
+    let exactBonus = 0;
+    if (normQuery.length >= 6 && fullNorm.includes(normQuery)) {
+      exactBonus = 100;
+    }
+
+    let bestScore = 0;
+    let bestSnippet: string | undefined;
+    for (let i = 0; i < lines.length; i += 1) {
+      const windowText = i + 1 < lines.length ? `${lines[i]} / ${lines[i + 1]}` : lines[i];
+      const normSingle = normalizeLyricMatchText(lines[i]);
+      const normWindow = normalizeLyricMatchText(windowText);
+      if (normQuery.length >= 6 && normSingle.includes(normQuery)) {
+        return { score: 150, snippet: lines[i].slice(0, 110) };
+      }
+      if (normQuery.length >= 6 && normWindow.includes(normQuery)) {
+        const s = 120;
+        if (s > bestScore) {
+          bestScore = s;
+          bestSnippet = windowText.slice(0, 120);
+        }
+        continue;
+      }
+      let hits = 0;
+      for (const tok of queryTokens) {
+        if (normSingle.includes(tok)) hits += 1;
+      }
+      const ratio = hits / queryTokens.length;
+      if (ratio >= 0.6) {
+        const score = Math.round(ratio * 60) + (hits >= 3 ? 10 : 0);
+        if (score > bestScore) {
+          bestScore = score;
+          bestSnippet = lines[i].slice(0, 110);
+        }
+      }
+    }
+    return { score: bestScore + exactBonus, snippet: bestSnippet };
+  }
+
+  app.get('/api/music/search-by-lyrics', async (req: Request, res: Response) => {
+    const q = String(req.query.q ?? '').trim();
+    if (q.length < 3) {
+      res.status(400).json({ error: 'Escribe al menos 3 caracteres de la letra.', tracks: [] });
+      return;
+    }
+    const cleanQuery = q.slice(0, 160);
+    const cacheKey = normalizeLyricMatchText(cleanQuery);
+    const cached = lyricsSearchCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.setHeader('Cache-Control', 'public, max-age=600');
+      res.json({ tracks: cached.tracks });
+      return;
+    }
+
+    try {
+      let candidates = await searchYouTubeMusic(cleanQuery, 12, 'songs', 2200);
+      if (candidates.length === 0) {
+        candidates = await searchYouTubeMusic(`${cleanQuery} lyrics`, 10, 'all', 2200);
+      }
+
+      const topForVerify = candidates.slice(0, 6);
+      const verified = await Promise.all(
+        topForVerify.map(async (track, idx) => {
+          let matchScore = 0;
+          let lyricMatch: string | undefined;
+          try {
+            const url = new URL('https://lrclib.net/api/get');
+            url.searchParams.set('track_name', track.title);
+            url.searchParams.set('artist_name', track.artist);
+            const lrRes = await fetch(url.toString(), {
+              signal: AbortSignal.timeout(1600),
+              headers: { 'User-Agent': 'MeloDix/1.7.0 (LyricsSearch)' },
+            });
+            if (lrRes.ok) {
+              const lrData = (await lrRes.json()) as { plainLyrics?: string; syncedLyrics?: string };
+              const rawLyrics = lrData.plainLyrics || lrData.syncedLyrics || '';
+              if (rawLyrics) {
+                const resMatch = findBestLyricSnippet(rawLyrics, cleanQuery);
+                matchScore = resMatch.score;
+                lyricMatch = resMatch.snippet;
+              }
+            }
+          } catch {
+            // Keep candidate without snippet if LRCLIB times out
+          }
+          return { track, lyricMatch, matchScore, idx };
+        }),
+      );
+
+      verified.sort((a, b) => {
+        if (b.matchScore !== a.matchScore) return b.matchScore - a.matchScore;
+        return a.idx - b.idx;
+      });
+
+      const rest = candidates.slice(6).map((t) => ({ ...t }));
+      const finalTracks: Array<ApiTrack & { lyricMatch?: string }> = [
+        ...verified.map((v) => ({
+          ...v.track,
+          ...(v.lyricMatch ? { lyricMatch: v.lyricMatch } : {}),
+        })),
+        ...rest,
+      ];
+
+      if (finalTracks.length > 0) {
+        if (lyricsSearchCache.size > 120) {
+          const oldest = lyricsSearchCache.keys().next().value;
+          if (oldest) lyricsSearchCache.delete(oldest);
+        }
+        lyricsSearchCache.set(cacheKey, {
+          tracks: finalTracks,
+          expiresAt: Date.now() + 10 * 60_000,
+        });
+      }
+
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.json({ tracks: finalTracks });
+    } catch {
+      res.status(502).json({ error: 'No se pudo buscar por letra en este momento.', tracks: [] });
+    }
+  });
+
+  function parseIsoDurationSec(iso: unknown): number {
+    if (typeof iso !== 'string') return 0;
+    const m = iso.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i);
+    if (!m) return 0;
+    return Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0);
+  }
+
+  function decodeHtmlEntities(str: string): string {
+    return str
+      .replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+      .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(parseInt(dec, 10)));
+  }
+
+  app.get('/api/music/import-external-playlist', async (req: Request, res: Response) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl || rawUrl.length > 500) {
+      res.status(400).json({ error: 'Falta el enlace de Spotify o Apple Music.', entries: [] });
+      return;
+    }
+
+    // Support Spotify URIs like spotify:playlist:ID or URLs
+    const spotifyUriMatch = rawUrl.match(/^spotify:(playlist|album):([A-Za-z0-9]{15,32})$/i);
+    let parsedUrl: URL | null = null;
+    if (!spotifyUriMatch) {
+      try {
+        parsedUrl = new URL(rawUrl.startsWith('http') ? rawUrl : `https://${rawUrl}`);
+      } catch {
+        res.status(400).json({ error: 'El enlace no es válido.', entries: [] });
+        return;
+      }
+    }
+
+    try {
+      // ---------- SPOTIFY PUBLIC PLAYLIST / ALBUM ----------
+      const spotifyPathMatch = parsedUrl && parsedUrl.hostname.toLowerCase().endsWith('spotify.com')
+        ? parsedUrl.pathname.match(/(?:\/intl-[a-z-]+)?\/(playlist|album)\/([A-Za-z0-9]{15,32})/i)
+        : null;
+      const spType = (spotifyUriMatch?.[1] || spotifyPathMatch?.[1] || '').toLowerCase();
+      const spId = spotifyUriMatch?.[2] || spotifyPathMatch?.[2] || '';
+
+      if (spType && spId) {
+        const embedUrl = `https://open.spotify.com/embed/${spType}/${spId}`;
+        const r = await fetch(embedUrl, {
+          headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0 Safari/537.36' },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!r.ok) {
+          res.status(502).json({ error: 'No se pudo acceder a Spotify. Asegúrate de que la lista sea pública.', entries: [] });
+          return;
+        }
+        const html = await r.text();
+        const nextMatch = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+        if (!nextMatch) {
+          res.status(502).json({ error: 'No se encontraron canciones en ese enlace de Spotify.', entries: [] });
+          return;
+        }
+        const nextJson = JSON.parse(nextMatch[1]) as {
+          props?: {
+            pageProps?: {
+              state?: {
+                data?: {
+                  entity?: {
+                    name?: string;
+                    title?: string;
+                    subtitle?: string;
+                    visualIdentity?: { image?: Array<{ url?: string }> };
+                    trackList?: Array<{
+                      title?: string;
+                      subtitle?: string;
+                      duration?: number;
+                    }>;
+                  };
+                };
+              };
+            };
+          };
+        };
+        const entity = nextJson.props?.pageProps?.state?.data?.entity;
+        const list = entity?.trackList ?? [];
+        const entries = list
+          .slice(0, 100)
+          .map((item) => ({
+            title: String(item.title || '').trim(),
+            artist: String(item.subtitle || (spType === 'album' ? entity?.subtitle || '' : '')).replace(/\u00a0/g, ' ').trim(),
+            durationSec: typeof item.duration === 'number' ? Math.round(item.duration / 1000) : 0,
+          }))
+          .filter((item) => item.title.length > 0);
+        if (entries.length === 0) {
+          res.status(404).json({ error: 'La playlist de Spotify está vacía o es privada.', entries: [] });
+          return;
+        }
+        res.json({
+          provider: 'spotify',
+          title: String(entity?.name || entity?.title || 'Playlist de Spotify').trim(),
+          coverUrl: entity?.visualIdentity?.image?.[0]?.url,
+          entries,
+        });
+        return;
+      }
+
+      // ---------- APPLE MUSIC PUBLIC PLAYLIST / ALBUM ----------
+      if (parsedUrl && parsedUrl.hostname.toLowerCase() === 'music.apple.com') {
+        const cleanPath = parsedUrl.pathname;
+        if (!/\/(playlist|album)\//i.test(cleanPath)) {
+          res.status(400).json({ error: 'Pega un enlace de playlist o álbum de Apple Music.', entries: [] });
+          return;
+        }
+        const targetUrl = `https://music.apple.com${cleanPath}`;
+        const r = await fetch(targetUrl, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0 Safari/537.36',
+            'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
+          },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!r.ok) {
+          res.status(502).json({ error: 'No se pudo leer ese enlace de Apple Music. Verifica que sea público.', entries: [] });
+          return;
+        }
+        const html = await r.text();
+        let title = 'Playlist de Apple Music';
+        let entries: Array<{ title: string; artist: string; durationSec?: number }> = [];
+
+        // Try serialized-server-data first (contains exact track + artistName)
+        const ssrMatch = html.match(/<script[^>]*id="serialized-server-data"[^>]*>([\s\S]*?)<\/script>/i);
+        if (ssrMatch) {
+          try {
+            const ssrJson = JSON.parse(ssrMatch[1]) as unknown;
+            const seen = new Set<string>();
+            const walk = (node: unknown) => {
+              if (!node || typeof node !== 'object' || entries.length >= 100) return;
+              if (Array.isArray(node)) {
+                for (const el of node) walk(el);
+                return;
+              }
+              const obj = node as Record<string, unknown>;
+              if (
+                typeof obj.title === 'string' &&
+                (typeof obj.artistName === 'string' || typeof obj.subtitle === 'string') &&
+                (obj.duration !== undefined || obj.trackNumber !== undefined || typeof obj.playAction === 'object')
+              ) {
+                const t = obj.title.trim();
+                const a = String(obj.artistName || obj.subtitle || '').trim();
+                const key = `${t.toLowerCase()}::${a.toLowerCase()}`;
+                if (t && a && !seen.has(key) && t.length <= 140 && a.length <= 100) {
+                  seen.add(key);
+                  entries.push({
+                    title: t,
+                    artist: a,
+                    durationSec: typeof obj.duration === 'number' ? Math.round(obj.duration / 1000) : 0,
+                  });
+                }
+              }
+              for (const val of Object.values(obj)) {
+                walk(val);
+              }
+            };
+            walk(ssrJson);
+          } catch {
+            // Fall through to ld+json
+          }
+        }
+
+        const ldMatch =
+          html.match(/<script[^>]*id="schema:music-(?:playlist|album)"[^>]*>([\s\S]*?)<\/script>/i) ||
+          html.match(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/i);
+        if (ldMatch) {
+          try {
+            const ld = JSON.parse(ldMatch[1]) as {
+              name?: string;
+              byArtist?: { name?: string } | Array<{ name?: string }>;
+              track?: Array<{
+                name?: string;
+                duration?: string;
+                byArtist?: { name?: string } | Array<{ name?: string }>;
+              }>;
+            };
+            if (ld.name) title = decodeHtmlEntities(String(ld.name).trim());
+            if (entries.length === 0 && Array.isArray(ld.track)) {
+              const fallbackArtist = Array.isArray(ld.byArtist)
+                ? ld.byArtist.map((a) => a.name).filter(Boolean).join(', ')
+                : ld.byArtist?.name || '';
+              entries = ld.track
+                .slice(0, 100)
+                .map((tr) => {
+                  const trArtist = Array.isArray(tr.byArtist)
+                    ? tr.byArtist.map((a) => a.name).filter(Boolean).join(', ')
+                    : tr.byArtist?.name || fallbackArtist;
+                  return {
+                    title: decodeHtmlEntities(String(tr.name || '').trim()),
+                    artist: decodeHtmlEntities(String(trArtist || '').trim()),
+                    durationSec: parseIsoDurationSec(tr.duration),
+                  };
+                })
+                .filter((tr) => tr.title.length > 0);
+            }
+          } catch {
+            // Ignore malformed ld+json
+          }
+        }
+
+        const ogTitleMatch = html.match(/<meta[^>]*property="og:title"[^>]*content="([^"]+)"/i);
+        if (ogTitleMatch && title === 'Playlist de Apple Music') {
+          title = decodeHtmlEntities(ogTitleMatch[1].replace(/\s*[-–|]\s*Apple Music.*$/i, '').trim());
+        }
+
+        if (entries.length === 0) {
+          res.status(404).json({ error: 'No se encontraron canciones en ese enlace de Apple Music.', entries: [] });
+          return;
+        }
+
+        res.json({
+          provider: 'apple_music',
+          title,
+          entries: entries.slice(0, 100),
+        });
+        return;
+      }
+
+      res.status(400).json({ error: 'Usa un enlace público de YouTube Music, Spotify o Apple Music.', entries: [] });
+    } catch {
+      res.status(502).json({ error: 'No se pudo conectar con Spotify/Apple Music. Comprueba que la lista sea pública.', entries: [] });
     }
   });
 

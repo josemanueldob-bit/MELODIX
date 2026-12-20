@@ -8,4 +8,14 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('melodixDesktop', {
   isElectron: true,
   quitApp: () => ipcRenderer.invoke('melodix:quit'),
+  setDiscordConfig: (config) => ipcRenderer.invoke('melodix:discord-config', config),
+  updateDiscordPresence: (payload) => ipcRenderer.invoke('melodix:discord-presence', payload),
+  clearDiscordPresence: () => ipcRenderer.invoke('melodix:discord-clear'),
+  getDiscordStatus: () => ipcRenderer.invoke('melodix:discord-status'),
+  onDiscordStatusChange: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on('melodix:discord-status-change', listener);
+    return () => ipcRenderer.removeListener('melodix:discord-status-change', listener);
+  },
 });

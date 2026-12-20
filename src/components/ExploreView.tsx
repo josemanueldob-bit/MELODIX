@@ -9,6 +9,7 @@ import {
   Disc3,
   Heart,
   ListPlus,
+  MicVocal,
   Pause,
   Play,
   RefreshCw,
@@ -42,6 +43,7 @@ const QUICK_TOPICS = [
 ];
 
 type SearchSource = 'all' | 'ytmusic' | 'audius';
+type TrackWithLyricMatch = Track & { lyricMatch?: string };
 
 const CLIENT_SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 const clientSearchCache = new Map<
@@ -114,8 +116,9 @@ export function ExploreView({
 
   const [matchedArtist, setMatchedArtist] = useState<ArtistSummary | null>(null);
   const [artistPalette, setArtistPalette] = useState<AdaptivePalette>(NEUTRAL_ARTIST_PALETTE);
-  const [searchResults, setSearchResults] = useState<Track[]>([]);
+  const [searchResults, setSearchResults] = useState<TrackWithLyricMatch[]>([]);
   const [didYouMean, setDidYouMean] = useState<string | null>(null);
+  const [lyricsSearchMode, setLyricsSearchMode] = useState(false);
   const [loading, setLoading] = useState(Boolean(initialExtQuery));
   const [errorMsg, setErrorMsg] = useState('');
   const searchAbortRef = useRef<AbortController | null>(null);
@@ -154,7 +157,7 @@ export function ExploreView({
 
   const favSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
 
-  const runSearch = useCallback(async (q: string, source: SearchSource) => {
+  const runSearch = useCallback(async (q: string, source: SearchSource, byLyrics = lyricsSearchMode) => {
     const trimmed = q.trim();
     searchAbortRef.current?.abort();
     searchAbortRef.current = null;
@@ -165,14 +168,23 @@ export function ExploreView({
       setLoading(false);
       return;
     }
-    const cacheKey = `${source}::${trimmed.toLowerCase()}`;
+    if (byLyrics && trimmed.length < 3) {
+      setErrorMsg('Escribe al menos 3 caracteres del verso que recuerdas.');
+      setActiveQuery(trimmed);
+      setSearchResults([]);
+      setMatchedArtist(null);
+      setDidYouMean(null);
+      setLoading(false);
+      return;
+    }
+    const cacheKey = `${byLyrics ? 'lyrics' : source}::${trimmed.toLowerCase()}`;
     setActiveQuery(trimmed);
     setErrorMsg('');
 
     const cached = clientSearchCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       setMatchedArtist(cached.artist);
-      setSearchResults(cached.tracks);
+      setSearchResults(cached.tracks as TrackWithLyricMatch[]);
       setDidYouMean(cached.didYouMean);
       setLoading(false);
       return;
@@ -182,6 +194,29 @@ export function ExploreView({
     searchAbortRef.current = controller;
     setLoading(true);
     try {
+      if (byLyrics) {
+        const params = new URLSearchParams({ q: trimmed });
+        const res = await fetch(`/api/music/search-by-lyrics?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error('Error de búsqueda por letra');
+        const data = (await res.json()) as { tracks?: TrackWithLyricMatch[] };
+        if (controller.signal.aborted) return;
+        const tracks = Array.isArray(data.tracks) ? data.tracks : [];
+        if (tracks.length > 0) {
+          clientSearchCache.set(cacheKey, {
+            artist: null,
+            tracks,
+            didYouMean: null,
+            expiresAt: Date.now() + CLIENT_SEARCH_CACHE_TTL_MS,
+          });
+        }
+        setMatchedArtist(null);
+        setSearchResults(tracks);
+        setDidYouMean(null);
+        return;
+      }
+
       const params = new URLSearchParams({ q: trimmed, source });
       const res = await fetch(`/api/music/search?${params.toString()}`, {
         signal: controller.signal,
@@ -228,7 +263,7 @@ export function ExploreView({
         setLoading(false);
       }
     }
-  }, []);
+  }, [lyricsSearchMode]);
 
   useEffect(() => {
     if (!externalSearchRequest?.query.trim()) return;
@@ -325,6 +360,26 @@ export function ExploreView({
           <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight text-[#F5F3FF]">
             Explorar
           </h2>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !lyricsSearchMode;
+              setLyricsSearchMode(next);
+              setSearchFocused(false);
+              if (queryInput.trim().length >= 3) {
+                void runSearch(queryInput, sourceFilter, next);
+              }
+            }}
+            aria-pressed={lyricsSearchMode}
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+              lyricsSearchMode
+                ? 'bg-[#9333EA] border-[#C084FC]/60 text-white'
+                : 'bg-[#17102B] border-[#352759] text-[#DDD6FE] hover:bg-[#231842]'
+            }`}
+          >
+            <MicVocal className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Buscar por letra</span>
+          </button>
         </div>
 
         <form onSubmit={handleSubmit} className="flex items-center gap-2">
@@ -356,8 +411,16 @@ export function ExploreView({
                   exploreSuggest.resetSelection();
                 }
               }}
-              placeholder="Buscar canción o artista..."
-              aria-label="Buscar música en servicios de streaming"
+              placeholder={
+                lyricsSearchMode
+                  ? 'Escribe un verso o frase de la canción...'
+                  : 'Buscar canción o artista...'
+              }
+              aria-label={
+                lyricsSearchMode
+                  ? 'Buscar canciones por un verso de la letra'
+                  : 'Buscar música en servicios de streaming'
+              }
               className="w-full rounded-lg border border-[#352759] bg-[#0A0713] pl-9 pr-8 py-2 text-sm text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none"
             />
             {queryInput && (
@@ -371,7 +434,7 @@ export function ExploreView({
               </button>
             )}
 
-            {searchFocused && queryInput.trim().length >= 2 && (
+            {!lyricsSearchMode && searchFocused && queryInput.trim().length >= 2 && (
               <SearchSuggestionsDropdown
                 query={queryInput}
                 data={exploreSuggest.data}
@@ -768,6 +831,11 @@ export function ExploreView({
                           · {track.sampleRateLabel} · {formatDuration(track.durationSec)}
                         </span>
                       </p>
+                      {'lyricMatch' in track && (track as TrackWithLyricMatch).lyricMatch && (
+                        <p className="text-[11px] italic text-[#C4B5FD] truncate mt-0.5">
+                          “{(track as TrackWithLyricMatch).lyricMatch}”
+                        </p>
+                      )}
                     </div>
                   </div>
 

@@ -43,7 +43,8 @@ import type {
 } from '../types/music';
 import { normalizeMusicGenre, sanitizeFormatLabel } from '../utils/genre';
 import { createPlaylistRecord } from '../utils/playerLogic';
-import { OperationType, db, handleFirestoreError } from './firebase';
+import { OperationType, handleFirestoreError } from './firebase';
+import { db } from './firestoreDb';
 import { syncPlaylistUpsert, syncSavedTrack } from './cloudSync';
 
 export const ALLOWED_ROOM_REACTIONS = ['🔥', '💜', '🎵', '👏', '🤯', '😢', '🕺', '⚡'] as const;

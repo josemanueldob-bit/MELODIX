@@ -2,8 +2,20 @@
 
 ## v1.7.0
 
-### Versión
-- Actualización de la versión del proyecto a **v1.7.0**.
+### Novedades y mejoras
+- **Discord Rich Presence (Escritorio — Windows y Linux)**: muestra la canción actual, artista, portada HTTPS, barra de progreso en vivo, estado play/pausa y botones directos en tu perfil de Discord con el **Application ID** oficial de MeloDix integrado por defecto e interruptor en **Ajustes → Integraciones**.
+- **Letra Pro (letra por letra)**: animación tipo karaoke a 60 fps por carácter con suavizado por sílabas, soporte para etiquetas LRC mejoradas (`<mm:ss.xx>`) y selector rápido para activarla o desactivarla.
+- **Descargas offline reales**: guarda pistas sueltas o álbumes completos en caché local (IndexedDB) junto con portada y letras `.lrc`, con exportación `.lrc` y nueva sección **Descargadas offline** en **Tu biblioteca**.
+- **Reproductor deslizante 1:1 en móvil**: el panel de reproducción completa ahora sigue tu dedo en tiempo real en GPU desde el reproductor inferior, con precarga instantánea y detección de velocidad del gesto.
+- **Optimizaciones de velocidad**: carga diferida de Firestore (-37,7 % en el peso inicial web, de 578 KB a 360 KB gzip), búsquedas en frío ~30–42 % más rápidas y procesado de **Letra Pro** 3,1× más rápido.
+- **Crossfade real entre canciones**: fundido suave de salida y entrada configurable de 0 a 12 s en **Ajustes → Audio**.
+- **Normalización de volumen y salto de silencios**: compresor dinámico suave Web Audio para equilibrar volúmenes y detección automática de silencios finales en pistas locales.
+- **Ecualizador de 10 bandas + AutoEQ**: control de 31 Hz a 16 kHz con 8 preajustes y 20 perfiles de compensación por auriculares buscables.
+- **Traducción y romanización de letras**: botones **Traducir** y **Romanizar** directamente en la vista de Letras con caché local y por servidor.
+- **Importar playlists de Spotify y Apple Music**: pega enlaces públicos de playlists o álbumes de Spotify, Apple Music o YouTube Music para resolver las canciones automáticamente.
+- **Fondos animados tipo Canvas**: aura visual fluida reactiva al ritmo y a los colores de la portada en Letras (activable o desactivable desde el menú de Letras o Ajustes).
+- **Ajuste de desfase de letra (`±0.5 s`)**: adelanta o retrasa las letras sincronizadas por canción (guardado automáticamente en tu dispositivo).
+- **Búsqueda por letra**: nuevo modo **Buscar por letra** en **Explorar** para encontrar canciones escribiendo un verso y ver la línea coincidente.
 
 ## v1.6.0
 

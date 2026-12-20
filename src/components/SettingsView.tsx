@@ -21,6 +21,7 @@ import {
   Library,
   Link2,
   LogIn,
+  MessageSquare,
   MicVocal,
   Paintbrush,
   Palette,
@@ -44,6 +45,19 @@ import {
 import { ACCENT_THEMES } from '../utils/accentTheme';
 import { getCurrentAppVersion } from '../utils/appUpdate';
 import { getTranslations } from '../utils/i18n';
+import {
+  DEFAULT_DISCORD_RPC_CONFIG,
+  getDiscordRpcStatus,
+  isValidDiscordClientId,
+  subscribeDiscordRpcStatus,
+  type DiscordRpcConfig,
+  type DiscordRpcStatus,
+} from '../services/discordRpc';
+import {
+  DEFAULT_AUDIO_PRO_CONFIG,
+  type AudioProConfig,
+} from '../services/audioProPrefs';
+import { isElectronDesktop } from '../services/platform';
 import type {
   AppLanguage,
   AppPreferences,
@@ -92,6 +106,10 @@ interface SettingsViewProps {
   isAdmin?: boolean;
   firestoreProjectId: string;
   firestoreDatabaseId: string;
+  discordRpcConfig?: DiscordRpcConfig;
+  onUpdateDiscordRpcConfig?: (patch: Partial<DiscordRpcConfig>) => void;
+  audioProConfig?: AudioProConfig;
+  onUpdateAudioProConfig?: (patch: Partial<AudioProConfig>) => void;
   onUpdatePreferences: (patch: Partial<AppPreferences>) => void;
   onResetPreferences: () => void;
   onExportBackup: () => void;
@@ -127,7 +145,7 @@ const SECTIONS: Array<{
     id: 'integrations',
     label: 'Integraciones',
     icon: Link2,
-    keywords: 'cuenta google firebase firestore nube sincronizacion base datos',
+    keywords: 'cuenta google firebase firestore nube sincronizacion base datos discord rpc rich presence estado portada escritorio',
   },
   {
     id: 'playback',
@@ -139,7 +157,7 @@ const SECTIONS: Array<{
     id: 'audio',
     label: 'Audio',
     icon: Volume2,
-    keywords: 'audio volumen silencio ecualizador bandas eq sonido',
+    keywords: 'audio volumen silencio ecualizador bandas eq sonido crossfade transicion normalizacion autoeq canvas',
   },
   {
     id: 'library',
@@ -248,6 +266,10 @@ export function SettingsView({
   isAdmin = false,
   firestoreProjectId,
   firestoreDatabaseId,
+  discordRpcConfig = DEFAULT_DISCORD_RPC_CONFIG,
+  onUpdateDiscordRpcConfig,
+  audioProConfig = DEFAULT_AUDIO_PRO_CONFIG,
+  onUpdateAudioProConfig,
   onUpdatePreferences,
   onResetPreferences,
   onExportBackup,
@@ -270,6 +292,32 @@ export function SettingsView({
   const [adaptiveRgb, setAdaptiveRgb] = useState<AdaptiveRgb>({ r: 58, g: 24, b: 96 });
   const [confirmClearStats, setConfirmClearStats] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
+  const isDesktopApp = isElectronDesktop();
+  const [discordClientIdInput, setDiscordClientIdInput] = useState(discordRpcConfig.clientId);
+  const [discordStatus, setDiscordStatus] = useState<DiscordRpcStatus>({
+    state: isDesktopApp ? 'disabled' : 'unsupported',
+    clientIdConfigured: isValidDiscordClientId(discordRpcConfig.clientId),
+    error: null,
+  });
+
+  useEffect(() => {
+    setDiscordClientIdInput(discordRpcConfig.clientId);
+  }, [discordRpcConfig.clientId]);
+
+  useEffect(() => {
+    if (!isDesktopApp) return;
+    let active = true;
+    void getDiscordRpcStatus().then((status) => {
+      if (active && status) setDiscordStatus(status);
+    });
+    const unsubscribe = subscribeDiscordRpcStatus((status) => {
+      if (active && status) setDiscordStatus(status);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [isDesktopApp]);
 
   const t = getTranslations(preferences.language ?? 'es').settings;
   const appVersion = getCurrentAppVersion();
@@ -630,6 +678,159 @@ export function SettingsView({
                   </div>
                 </div>
               </div>
+
+              <div className="rounded-2xl border border-white/10 bg-black/25 backdrop-blur-md overflow-hidden">
+                <div className="px-6 py-4 border-b border-white/10 bg-white/[0.03] flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <span className="h-9 w-9 rounded-lg border border-[#5865F2]/40 bg-[#5865F2]/20 flex items-center justify-center text-[#99AAB5] shrink-0">
+                      <MessageSquare className="h-4 w-4 text-[#A5B4FC]" aria-hidden="true" />
+                    </span>
+                    <div>
+                      <h3 className="font-display text-base font-bold text-white">
+                        Discord Rich Presence (Escritorio)
+                      </h3>
+                      <p className="text-xs text-white/60 mt-0.5">
+                        Muestra título, artista, portada y progreso en vivo en tu perfil de Discord (Windows y Linux)
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-full font-mono text-[11px] border ${
+                      !isDesktopApp
+                        ? 'border-white/15 bg-white/5 text-white/60'
+                        : discordStatus.state === 'connected'
+                          ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                          : discordStatus.state === 'error'
+                            ? 'border-rose-400/40 bg-rose-500/15 text-rose-200'
+                            : discordStatus.state === 'waiting_discord' || discordStatus.state === 'connecting'
+                              ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                              : discordStatus.state === 'missing_client_id'
+                                ? 'border-[#C084FC]/40 bg-[#9333EA]/15 text-[#E9D5FF]'
+                                : 'border-white/15 bg-white/5 text-white/65'
+                    }`}
+                  >
+                    {!isDesktopApp
+                      ? 'Solo escritorio'
+                      : discordStatus.state === 'connected'
+                        ? 'Conectado a Discord'
+                        : discordStatus.state === 'connecting'
+                          ? 'Conectando…'
+                          : discordStatus.state === 'waiting_discord'
+                            ? 'Esperando a Discord'
+                            : discordStatus.state === 'missing_client_id'
+                              ? 'Falta Client ID'
+                              : discordStatus.state === 'error'
+                                ? 'Error IPC'
+                                : 'Desactivado'}
+                  </span>
+                </div>
+
+                <div className="p-4 sm:p-6 flex flex-col gap-4">
+                  <SettingToggleRow
+                    icon={MessageSquare}
+                    title="Mostrar lo que escuchas en Discord"
+                    description="Envía canción actual, portada HTTPS, barra de tiempo, estado play/pausa y botones directos"
+                    checked={discordRpcConfig.enabled}
+                    onToggle={() => {
+                      const nextEnabled = !discordRpcConfig.enabled;
+                      onUpdateDiscordRpcConfig?.({ enabled: nextEnabled });
+                      showToast(
+                        nextEnabled
+                          ? isDesktopApp
+                            ? isValidDiscordClientId(discordRpcConfig.clientId) || discordStatus.clientIdConfigured
+                              ? 'Discord Rich Presence activado.'
+                              : 'Activado. Introduce tu Client ID de Discord para conectar.'
+                            : 'Guardado. Se activará automáticamente al abrir MeloDix en escritorio.'
+                          : 'Discord Rich Presence desactivado.',
+                      );
+                    }}
+                    onLabel="Activado"
+                    offLabel="Desactivado"
+                  />
+
+                  <div className="rounded-xl border border-white/10 bg-black/30 p-4 flex flex-col gap-3">
+                    <div className="flex flex-col sm:flex-row sm:items-end gap-2.5">
+                      <label className="flex-1 flex flex-col gap-1.5">
+                        <span className="text-xs font-medium text-white/85">
+                          Application ID / Client ID de Discord <span className="text-white/45 font-normal">(opcional)</span>
+                        </span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={discordClientIdInput}
+                          onChange={(e) => setDiscordClientIdInput(e.target.value)}
+                          placeholder="Usando el ID oficial de MeloDix por defecto"
+                          className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 font-mono text-xs text-white placeholder:text-white/35 focus:border-[#A855F7] focus:outline-none"
+                        />
+                      </label>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const trimmed = discordClientIdInput.trim();
+                            if (trimmed && !isValidDiscordClientId(trimmed)) {
+                              showToast('El Client ID debe ser numérico (15 a 22 dígitos).');
+                              return;
+                            }
+                            onUpdateDiscordRpcConfig?.({ clientId: trimmed });
+                            showToast(
+                              trimmed
+                                ? 'Client ID de Discord guardado.'
+                                : 'Usando el Client ID oficial de MeloDix.',
+                            );
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] text-xs font-semibold text-white transition-colors"
+                        >
+                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Guardar</span>
+                        </button>
+                        {discordRpcConfig.clientId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDiscordClientIdInput('');
+                              onUpdateDiscordRpcConfig?.({ clientId: '' });
+                              showToast('Client ID personalizado eliminado.');
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-white/80 transition-colors"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Limpiar</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {discordStatus.error && (
+                      <p className="text-xs text-rose-300 font-mono">{discordStatus.error}</p>
+                    )}
+
+                    <div className="text-xs text-white/65 leading-relaxed flex flex-col gap-1">
+                      <p>
+                        MeloDix ya incluye su propio <strong>Application ID</strong> oficial de Discord. Solo activa el interruptor teniendo Discord abierto en tu PC.
+                      </p>
+                      <p>
+                        Si prefieres usar tu propia app, puedes pegar su ID de{' '}
+                        <a
+                          href="https://discord.com/developers/applications"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[#A5B4FC] hover:underline inline-flex items-center gap-1"
+                        >
+                          Discord Developer Portal
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        </a>{' '}
+                        (no hace falta ningún secreto).
+                      </p>
+                      {!isDesktopApp && (
+                        <p className="text-amber-200/80">
+                          Nota: los navegadores web y Android no permiten conexión IPC local con Discord; esta función actúa automáticamente en la app de escritorio (Windows/Linux).
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 
@@ -716,7 +917,7 @@ export function SettingsView({
                 <div>
                   <h3 className="font-display text-base font-bold text-white">Audio y Ecualizador</h3>
                   <p className="text-xs text-white/60 mt-0.5">
-                    Control de salida maestro y perfil de 5 bandas Web Audio
+                    Control de salida maestro, crossfade y ecualizador de 10 bandas con AutoEQ
                   </p>
                 </div>
                 <button
@@ -764,15 +965,84 @@ export function SettingsView({
                   </div>
                 </div>
 
+                <div className="pt-4 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <p className="text-sm font-medium text-white">Crossfade real entre canciones</p>
+                    <p className="text-xs text-white/60 mt-0.5">
+                      {audioProConfig.crossfadeSec > 0
+                        ? `Fundido suave de salida y entrada de ${audioProConfig.crossfadeSec} s`
+                        : 'Desactivado (cambio directo entre pistas)'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3 w-full sm:w-64">
+                    <input
+                      type="range"
+                      min={0}
+                      max={12}
+                      step={1}
+                      value={audioProConfig.crossfadeSec}
+                      onChange={(e) =>
+                        onUpdateAudioProConfig?.({ crossfadeSec: Number(e.target.value) })
+                      }
+                      aria-label="Duración del crossfade en segundos"
+                      style={{ '--slider-progress': `${(audioProConfig.crossfadeSec / 12) * 100}%` } as CSSProperties}
+                      className="studio-slider flex-1"
+                    />
+                    <span className="font-mono text-xs tabular-nums text-white/85 w-12 text-right">
+                      {audioProConfig.crossfadeSec === 0 ? 'OFF' : `${audioProConfig.crossfadeSec}s`}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="border-t border-white/10 flex flex-col divide-y divide-white/8">
+                  <SettingToggleRow
+                    icon={Gauge}
+                    title="Normalización de volumen"
+                    description="Compresor dinámico suave para equilibrar canciones más bajas y más fuertes"
+                    checked={audioProConfig.normalizeVolume}
+                    onToggle={() => {
+                      const next = !audioProConfig.normalizeVolume;
+                      onUpdateAudioProConfig?.({ normalizeVolume: next });
+                      showToast(next ? 'Normalización de volumen activada.' : 'Normalización desactivada.');
+                    }}
+                  />
+
+                  <SettingToggleRow
+                    icon={RefreshCw}
+                    title="Saltar silencios finales"
+                    description="Avanza automáticamente si detecta silencio prolongado al final de pistas locales"
+                    checked={audioProConfig.skipSilence}
+                    onToggle={() => {
+                      const next = !audioProConfig.skipSilence;
+                      onUpdateAudioProConfig?.({ skipSilence: next });
+                      showToast(next ? 'Salto de silencios activado.' : 'Salto de silencios desactivado.');
+                    }}
+                  />
+
+                  <SettingToggleRow
+                    icon={Sparkles}
+                    title="Fondo animado tipo Canvas"
+                    description="Visuales fluidos con los colores de la portada que reaccionan al ritmo en Letras"
+                    checked={audioProConfig.canvasBackground}
+                    onToggle={() => {
+                      const next = !audioProConfig.canvasBackground;
+                      onUpdateAudioProConfig?.({ canvasBackground: next });
+                      showToast(next ? 'Fondo animado Canvas activado.' : 'Fondo animado Canvas desactivado.');
+                    }}
+                  />
+                </div>
+
                 <div className="pt-4 border-t border-white/10 flex items-center justify-between gap-4">
                   <div>
                     <p className="text-sm font-medium text-white">Preajuste de ecualización activo</p>
                     <p className="text-xs text-white/60 mt-0.5">
-                      Sincronizado entre sesiones y dispositivos conectados
+                      {audioProConfig.autoEqId
+                        ? `AutoEQ activo (${audioProConfig.autoEqId})`
+                        : `10 bandas · ${audioProConfig.eq10PresetId} (clásico: ${eqPreset})`}
                     </p>
                   </div>
                   <span className="px-3 py-1 rounded-full bg-[#9333EA]/25 border border-[#C084FC]/35 font-mono text-xs text-[#E9D5FF] uppercase">
-                    {eqPreset}
+                    {audioProConfig.autoEqId ? 'AutoEQ' : audioProConfig.eq10PresetId}
                   </span>
                 </div>
               </div>
