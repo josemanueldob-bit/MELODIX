@@ -238,6 +238,7 @@ service cloud.firestore {
           'ownerId',
           'name',
           'description',
+          'coverUrl',
           'trackIds',
           'createdAt',
           'updatedAt'
@@ -252,6 +253,7 @@ service cloud.firestore {
         && data.name.size() <= 100
         && data.description is string
         && data.description.size() <= 240
+        && (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 600))
         && data.trackIds is list
         && data.trackIds.size() <= 500
         && (data.trackIds.size() == 0 || data.trackIds[0] is string)
@@ -647,6 +649,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'name',
             'description',
+            'coverUrl',
             'trackIds',
             'updatedAt'
           ]);

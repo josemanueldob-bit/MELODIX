@@ -14,20 +14,28 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
+  ArrowLeft,
   Check,
   ChevronLeft,
   ChevronRight,
+  Clock3,
+  Download,
   ExternalLink,
+  Flame,
   Heart,
   ListMusic,
   ListPlus,
+  Loader2,
   Menu,
   Pause,
+  Pencil,
   Play,
   Plus,
   Search,
+  Shuffle,
   User as UserIcon,
   WifiOff,
   X,
@@ -45,6 +53,7 @@ import {
   LicenseModal,
   NewPlaylistModal,
 } from './components/Modals';
+import { EditPlaylistModal, type PlaylistCoverChoice } from './components/EditPlaylistModal';
 import { OfflineIndicator, QuickWebInstallModal } from './components/PWAInstallButton';
 import { Sidebar } from './components/Sidebar';
 import {
@@ -117,12 +126,15 @@ import {
   type Eq10Gains,
 } from './services/audioProPrefs';
 import {
+  downloadAlbumOffline,
   formatBytes,
   getOfflineStorageSummary,
+  getOfflineTrackIds,
   getOfflineTrackPlayback,
   getOfflineTracksList,
   hasOfflineTrack,
   subscribeOfflineCache,
+  type OfflineAlbumProgress,
 } from './services/offlineCache';
 import {
   cacheTempAudioTrack,
@@ -179,14 +191,28 @@ import {
   detectEqPreset,
   formatDuration,
   getFilteredTracks,
-  getGenresFromTracks,
   getPresetGains,
   removeTrackFromPlaylist,
+  reorderTrackInPlaylist,
   resolveNextTrackIndex,
   sanitizeCachedStreamTrack,
   sanitizePersistedState,
   toggleFavoriteId,
+  updatePlaylistDetails,
 } from './utils/playerLogic';
+import {
+  clearLocalPlaylistCover,
+  getPlaylistMosaicCovers,
+  loadAllLocalPlaylistCovers,
+  setLocalPlaylistCover,
+} from './utils/playlistCovers';
+import {
+  buildMostPlayedPlaylist,
+  buildRecentlyAddedPlaylist,
+  loadTrackAddedAtMap,
+  recordTrackAddedTimestamps,
+  type SmartPlaylistId,
+} from './utils/smartPlaylists';
 import {
   applyAccentTheme,
   applyGlassPalette,
@@ -211,6 +237,7 @@ import {
   isValidSeasonTheme,
   resolveEffectiveSeason,
 } from './utils/season';
+import { triggerHaptic } from './utils/haptics';
 
 const STORAGE_KEY = 'melodix_state_v1';
 const LEGACY_STORAGE_KEY = 'sonata_libre_state_v1';
@@ -614,10 +641,45 @@ export default function App() {
   const [offlineSummary, setOfflineSummary] = useState<{ count: number; totalBytes: number }>(() =>
     getOfflineStorageSummary(),
   );
+  const [offlineIds, setOfflineIds] = useState<Set<string>>(() => new Set(getOfflineTrackIds()));
+  const [localPlaylistCovers, setLocalPlaylistCovers] = useState<Record<string, string>>(() =>
+    loadAllLocalPlaylistCovers(),
+  );
+  const [editingPlaylistId, setEditingPlaylistId] = useState<string | null>(null);
+  const [trackAddedAtMap, setTrackAddedAtMap] = useState<Record<string, number>>(() =>
+    loadTrackAddedAtMap(),
+  );
+  const [libraryActionSheet, setLibraryActionSheet] = useState<{
+    title: string;
+    subtitle: string;
+    coverUrl?: string;
+    isFavorites?: boolean;
+    playlistId?: string;
+    tracks: Track[];
+  } | null>(null);
+  const [batchDownload, setBatchDownload] = useState<{
+    title: string;
+    progress: OfflineAlbumProgress;
+  } | null>(null);
+  const batchDownloadAbortRef = useRef<AbortController | null>(null);
+  const libPressTimerRef = useRef<number | null>(null);
+  const libPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressLibClickUntilRef = useRef<number>(0);
   useEffect(() => {
-    const sync = () => setOfflineSummary(getOfflineStorageSummary());
+    const sync = () => {
+      setOfflineSummary(getOfflineStorageSummary());
+      setOfflineIds(new Set(getOfflineTrackIds()));
+    };
     sync();
     return subscribeOfflineCache(sync);
+  }, []);
+  useEffect(() => {
+    return () => {
+      if (libPressTimerRef.current !== null) {
+        window.clearTimeout(libPressTimerRef.current);
+        libPressTimerRef.current = null;
+      }
+    };
   }, []);
   const lastDiscordSyncRef = useRef<{
     enabled: boolean;
@@ -688,7 +750,8 @@ export default function App() {
   const isLocalFilterView =
     activeView.type === 'library' ||
     activeView.type === 'favorites' ||
-    activeView.type === 'playlist';
+    activeView.type === 'playlist' ||
+    activeView.type === 'smartPlaylist';
   const topSearchSuggest = useSearchSuggestions(
     globalSearchInput,
     topSearchFocused && !isLocalFilterView,
@@ -937,6 +1000,7 @@ export default function App() {
   const setCurrentTimeSec = useCallback((sec: number) => {
     const safeSec = Number.isFinite(sec) && sec > 0 ? sec : 0;
     currentTimeSecRef.current = safeSec;
+    lastUiTimeUpdateRef.current = safeSec;
     setPlaybackTimeSec(safeSec);
   }, []);
   const isPlayingRef = useRef(isPlaying);
@@ -1327,6 +1391,7 @@ export default function App() {
       }
       if (
         newPlaylistOpen ||
+        Boolean(editingPlaylistId) ||
         licenseOpen ||
         authModalOpen ||
         Boolean(addToPlaylistTrack) ||
@@ -1353,6 +1418,7 @@ export default function App() {
   }, [
     exitConfirmOpen,
     newPlaylistOpen,
+    editingPlaylistId,
     licenseOpen,
     authModalOpen,
     addToPlaylistTrack,
@@ -1422,20 +1488,59 @@ export default function App() {
     return Array.from(map.values());
   }, [libraryTracks, followedArtistTracks, streamSessionTracks, initialLastPlayedTrack]);
 
-  const genres = useMemo(() => getGenresFromTracks(libraryTracks), [libraryTracks]);
-
-  const filteredTracks = useMemo(
+  const mostPlayedSmart = useMemo(
     () =>
-      getFilteredTracks({
-        tracks: libraryTracks,
-        view: activeView,
+      buildMostPlayedPlaylist({
+        listeningEvents,
+        allKnownTracks,
+      }),
+    [listeningEvents, allKnownTracks],
+  );
+
+  const recentlyAddedSmart = useMemo(
+    () =>
+      buildRecentlyAddedPlaylist({
         favoriteIds,
         playlists,
-        searchQuery: librarySearchQuery,
-        selectedGenre,
+        savedStreamTracks,
+        allKnownTracks,
+        addedAtMap: trackAddedAtMap,
       }),
-    [libraryTracks, activeView, favoriteIds, playlists, librarySearchQuery, selectedGenre],
+    [favoriteIds, playlists, savedStreamTracks, allKnownTracks, trackAddedAtMap],
   );
+
+  const filteredTracks = useMemo(() => {
+    if (activeView.type === 'smartPlaylist') {
+      const base =
+        activeView.smartId === 'most_played' ? mostPlayedSmart.tracks : recentlyAddedSmart;
+      const q = librarySearchQuery.trim().toLowerCase();
+      if (!q) return base;
+      return base.filter(
+        (t) =>
+          t.title.toLowerCase().includes(q) ||
+          t.artist.toLowerCase().includes(q) ||
+          t.album.toLowerCase().includes(q) ||
+          t.genre.toLowerCase().includes(q),
+      );
+    }
+    return getFilteredTracks({
+      tracks: libraryTracks,
+      view: activeView,
+      favoriteIds,
+      playlists,
+      searchQuery: librarySearchQuery,
+      selectedGenre,
+    });
+  }, [
+    libraryTracks,
+    activeView,
+    favoriteIds,
+    playlists,
+    librarySearchQuery,
+    selectedGenre,
+    mostPlayedSmart.tracks,
+    recentlyAddedSmart,
+  ]);
 
   const currentTrack = useMemo(
     () => allKnownTracks.find((t) => t.id === currentTrackId) ?? null,
@@ -2195,6 +2300,9 @@ export default function App() {
       rememberStreamTrack(track);
       const willBeFav = !favoriteIds.includes(track.id);
       setFavoriteIds((prev) => toggleFavoriteId(prev, track.id));
+      if (willBeFav) {
+        setTrackAddedAtMap(recordTrackAddedTimestamps([track.id]));
+      }
       const uid = currentUserRef.current?.uid;
       if (uid) {
         void syncSavedTrack(uid, track, willBeFav).catch((err) => {
@@ -3945,6 +4053,7 @@ export default function App() {
         );
         return additions.length > 0 ? [...additions, ...prev] : prev;
       });
+      setTrackAddedAtMap(recordTrackAddedTimestamps(uniqueIds));
       setPlaylists((prev) => [...prev, created]);
 
       const uid = currentUserRef.current?.uid;
@@ -4007,6 +4116,13 @@ export default function App() {
   );
 
   const handleDeletePlaylist = (playlistId: string) => {
+    clearLocalPlaylistCover(playlistId);
+    setLocalPlaylistCovers((prev) => {
+      if (!(playlistId in prev)) return prev;
+      const next = { ...prev };
+      delete next[playlistId];
+      return next;
+    });
     setPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
     const uid = currentUserRef.current?.uid;
     if (uid) {
@@ -4019,6 +4135,78 @@ export default function App() {
     }
   };
 
+  const handleSaveEditedPlaylist = useCallback(
+    (payload: {
+      playlistId: string;
+      name: string;
+      description: string;
+      cover: PlaylistCoverChoice;
+    }) => {
+      const { playlistId, name, description, cover } = payload;
+      let coverPatch: string | null = null;
+      let syncCoverValue: string | undefined;
+
+      if (cover.kind === 'local') {
+        const ok = setLocalPlaylistCover(playlistId, cover.dataUrl);
+        if (ok) {
+          setLocalPlaylistCovers((prev) => ({ ...prev, [playlistId]: cover.dataUrl }));
+        } else {
+          showDiscoveryToast('La imagen es demasiado grande. Prueba con otra más ligera.');
+        }
+        coverPatch = null;
+        syncCoverValue = '';
+      } else if (cover.kind === 'remote') {
+        clearLocalPlaylistCover(playlistId);
+        setLocalPlaylistCovers((prev) => {
+          if (!(playlistId in prev)) return prev;
+          const next = { ...prev };
+          delete next[playlistId];
+          return next;
+        });
+        coverPatch = cover.url;
+        syncCoverValue = cover.url;
+      } else {
+        clearLocalPlaylistCover(playlistId);
+        setLocalPlaylistCovers((prev) => {
+          if (!(playlistId in prev)) return prev;
+          const next = { ...prev };
+          delete next[playlistId];
+          return next;
+        });
+        coverPatch = null;
+        syncCoverValue = '';
+      }
+
+      const updatedPlaylists = updatePlaylistDetails(playlistsRef.current, playlistId, {
+        name,
+        description,
+        coverUrl: coverPatch,
+      });
+      const changed = updatedPlaylists.find((p) => p.id === playlistId);
+      setPlaylists((prev) =>
+        updatePlaylistDetails(prev, playlistId, {
+          name,
+          description,
+          coverUrl: coverPatch,
+        }),
+      );
+
+      const uid = currentUserRef.current?.uid;
+      if (uid && changed) {
+        const cloudPayload: Playlist =
+          syncCoverValue === '' ? { ...changed, coverUrl: '' } : changed;
+        void syncPlaylistUpsert(uid, cloudPayload, false)
+          .then(() => setCloudSyncError(''))
+          .catch((err) => {
+            console.error('Error actualizando playlist en Firestore:', err);
+            setCloudSyncError('No se pudieron sincronizar los cambios de la lista en la nube.');
+          });
+      }
+      showDiscoveryToast('Lista actualizada.');
+    },
+    [showDiscoveryToast],
+  );
+
   const handleAddTrackToPlaylist = useCallback(
     (playlistId: string, trackId: string, targetTrack: Track | null) => {
       if (targetTrack) rememberStreamTrack(targetTrack);
@@ -4026,6 +4214,7 @@ export default function App() {
       const updatedPlaylists = addTrackToPlaylist(playlistsRef.current, playlistId, trackId);
       const changed = updatedPlaylists.find((p) => p.id === playlistId);
       setPlaylists((prev) => addTrackToPlaylist(prev, playlistId, trackId));
+      setTrackAddedAtMap(recordTrackAddedTimestamps([trackId]));
 
       const uid = currentUserRef.current?.uid;
       if (uid && changed) {
@@ -4060,6 +4249,153 @@ export default function App() {
         });
     }
   }, []);
+
+  const handleReorderPlaylistTrack = useCallback(
+    (playlistId: string, fromTrackId: string, toTrackId: string) => {
+      if (fromTrackId === toTrackId) return;
+      const updatedPlaylists = reorderTrackInPlaylist(
+        playlistsRef.current,
+        playlistId,
+        fromTrackId,
+        toTrackId,
+      );
+      const changed = updatedPlaylists.find((p) => p.id === playlistId);
+      setPlaylists((prev) => reorderTrackInPlaylist(prev, playlistId, fromTrackId, toTrackId));
+
+      const uid = currentUserRef.current?.uid;
+      if (uid && changed) {
+        void syncPlaylistUpsert(uid, changed, false)
+          .then(() => setCloudSyncError(''))
+          .catch((err) => {
+            console.error('Error reordenando playlist en Firestore:', err);
+          });
+      }
+    },
+    [],
+  );
+
+  const handlePlayShuffledList = useCallback(
+    (tracks: Track[]) => {
+      if (tracks.length === 0) return;
+      const idx = Math.floor(Math.random() * tracks.length);
+      setShuffle(true);
+      playSpecificTrack(tracks[idx], tracks, false);
+    },
+    [playSpecificTrack],
+  );
+
+  const cancelLibCoverLongPress = useCallback(() => {
+    if (libPressTimerRef.current !== null) {
+      window.clearTimeout(libPressTimerRef.current);
+      libPressTimerRef.current = null;
+    }
+    libPressStartRef.current = null;
+  }, []);
+
+  const startLibCoverLongPress = useCallback(
+    (
+      e: ReactPointerEvent<HTMLElement>,
+      sheet: {
+        title: string;
+        subtitle: string;
+        coverUrl?: string;
+        isFavorites?: boolean;
+        playlistId?: string;
+        tracks: Track[];
+      },
+    ) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      cancelLibCoverLongPress();
+      libPressStartRef.current = { x: e.clientX, y: e.clientY };
+      libPressTimerRef.current = window.setTimeout(() => {
+        libPressTimerRef.current = null;
+        libPressStartRef.current = null;
+        suppressLibClickUntilRef.current = Date.now() + 650;
+        triggerHaptic(22);
+        setLibraryActionSheet(sheet);
+      }, 420);
+    },
+    [cancelLibCoverLongPress],
+  );
+
+  const moveLibCoverLongPress = useCallback(
+    (e: ReactPointerEvent<HTMLElement>) => {
+      const start = libPressStartRef.current;
+      if (!start) return;
+      if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) {
+        cancelLibCoverLongPress();
+      }
+    },
+    [cancelLibCoverLongPress],
+  );
+
+  const cancelBatchOfflineDownload = useCallback(() => {
+    batchDownloadAbortRef.current?.abort();
+    batchDownloadAbortRef.current = null;
+    setBatchDownload(null);
+  }, []);
+
+  const startBatchOfflineDownload = useCallback(
+    (title: string, tracks: Track[]) => {
+      if (tracks.length === 0) {
+        showDiscoveryToast('Esta lista no tiene canciones para descargar.');
+        return;
+      }
+      const alreadyOffline = new Set(getOfflineTrackIds());
+      const missing = tracks.filter((t) => !alreadyOffline.has(t.id));
+      if (missing.length === 0) {
+        showDiscoveryToast(`«${title}» ya está disponible sin conexión.`);
+        return;
+      }
+      batchDownloadAbortRef.current?.abort();
+      const controller = new AbortController();
+      batchDownloadAbortRef.current = controller;
+      setBatchDownload({
+        title,
+        progress: {
+          active: true,
+          done: 0,
+          total: missing.length,
+          currentTitle: missing[0].title,
+          currentPercent: 0,
+          succeeded: 0,
+          failed: 0,
+        },
+      });
+      void downloadAlbumOffline(missing, {
+        signal: controller.signal,
+        onProgress: (progress) => {
+          if (batchDownloadAbortRef.current === controller) {
+            setBatchDownload({ title, progress });
+          }
+        },
+      }).then((result) => {
+        if (batchDownloadAbortRef.current !== controller) return;
+        batchDownloadAbortRef.current = null;
+        setBatchDownload(null);
+        if (result.aborted) {
+          showDiscoveryToast(
+            result.succeeded > 0
+              ? `Descarga cancelada (${result.succeeded} guardadas sin conexión).`
+              : 'Descarga sin conexión cancelada.',
+          );
+          return;
+        }
+        if (result.failed === 0) {
+          showDiscoveryToast(
+            `«${title}» guardada sin conexión (${result.succeeded} ${
+              result.succeeded === 1 ? 'canción' : 'canciones'
+            }).`,
+          );
+        } else {
+          showDiscoveryToast(
+            `«${title}»: ${result.succeeded} guardadas, ${result.failed} no disponibles.`,
+          );
+        }
+      });
+    },
+    [showDiscoveryToast],
+  );
 
   const handleExportBackup = useCallback(() => {
     const payload = {
@@ -4488,6 +4824,7 @@ export default function App() {
           isAdmin={isAdmin}
           expandedDesktop={desktopSidebarExpanded}
           onOpenNewPlaylist={() => setNewPlaylistOpen(true)}
+          onEditPlaylist={(playlistId) => setEditingPlaylistId(playlistId)}
           onDeletePlaylist={handleDeletePlaylist}
           mobileOpen={mobileSidebarOpen}
           onOpenMobile={() => setMobileSidebarOpen(true)}
@@ -4495,6 +4832,7 @@ export default function App() {
           swipeEnabled={
             !isMobileNowPlayingFullscreen &&
             !newPlaylistOpen &&
+            !editingPlaylistId &&
             !authModalOpen &&
             !licenseOpen &&
             !exitConfirmOpen &&
@@ -4997,8 +5335,140 @@ export default function App() {
                         .map((id) => allKnownTracks.find((t) => t.id === id))
                         .filter((t): t is Track => Boolean(t));
 
+                      const smartCards: Array<{
+                        id: SmartPlaylistId;
+                        title: string;
+                        subtitle: string;
+                        tracks: Track[];
+                        gradient: string;
+                        border: string;
+                        iconColor: string;
+                        playBg: string;
+                      }> = [
+                        {
+                          id: 'most_played',
+                          title: 'Más escuchadas',
+                          subtitle: `Lista automática · ${i18n.home.tracksCount(mostPlayedSmart.tracks.length)}`,
+                          tracks: mostPlayedSmart.tracks,
+                          gradient: 'from-[#3B1764] via-[#241042] to-[#110A21]',
+                          border: 'border-[#7E22CE]/35 hover:border-[#C084FC]/60',
+                          iconColor: 'text-[#E9D5FF]',
+                          playBg: 'bg-[#A855F7] hover:bg-[#C084FC]',
+                        },
+                        {
+                          id: 'recently_added',
+                          title: 'Añadidas recientemente',
+                          subtitle: `Lista automática · ${i18n.home.tracksCount(recentlyAddedSmart.length)}`,
+                          tracks: recentlyAddedSmart,
+                          gradient: 'from-[#102A43] via-[#12203B] to-[#0D0A1A]',
+                          border: 'border-sky-500/30 hover:border-sky-400/60',
+                          iconColor: 'text-sky-200',
+                          playBg: 'bg-sky-500 hover:bg-sky-400',
+                        },
+                      ];
+                      const visibleSmartCards = normLibQ
+                        ? smartCards.filter(
+                            (sc) =>
+                              sc.title.toLowerCase().includes(normLibQ) ||
+                              'automatica inteligente top recientes'.includes(normLibQ),
+                          )
+                        : smartCards;
+
                       return (
                         <>
+                          {visibleSmartCards.length > 0 && (
+                            <div className="flex flex-col gap-2 pb-1">
+                              <div className="flex items-baseline gap-2">
+                                <h2 className="font-display text-sm font-bold tracking-tight text-[#F5F3FF]">
+                                  Listas automáticas
+                                </h2>
+                              </div>
+                              <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
+                                {visibleSmartCards.map((sc) => {
+                                  const scOfflineCount = sc.tracks.filter((t) =>
+                                    offlineIds.has(t.id),
+                                  ).length;
+                                  const scAllOffline =
+                                    sc.tracks.length > 0 && scOfflineCount === sc.tracks.length;
+                                  const scSheet = {
+                                    title: sc.title,
+                                    subtitle: sc.subtitle,
+                                    coverUrl: sc.tracks.find((t) => t.coverUrl)?.coverUrl,
+                                    tracks: sc.tracks,
+                                  };
+                                  return (
+                                    <div
+                                      key={sc.id}
+                                      role="button"
+                                      tabIndex={0}
+                                      onClick={() => {
+                                        if (Date.now() < suppressLibClickUntilRef.current) return;
+                                        navigateTo({ type: 'smartPlaylist', smartId: sc.id });
+                                      }}
+                                      onPointerDown={(e) => startLibCoverLongPress(e, scSheet)}
+                                      onPointerMove={moveLibCoverLongPress}
+                                      onPointerUp={cancelLibCoverLongPress}
+                                      onPointerCancel={cancelLibCoverLongPress}
+                                      onPointerLeave={(e) => {
+                                        if (e.pointerType === 'mouse') cancelLibCoverLongPress();
+                                      }}
+                                      onContextMenu={(e) => {
+                                        e.preventDefault();
+                                        cancelLibCoverLongPress();
+                                        setLibraryActionSheet(scSheet);
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                          e.preventDefault();
+                                          navigateTo({ type: 'smartPlaylist', smartId: sc.id });
+                                        }
+                                      }}
+                                      className={`group flex items-center gap-2.5 rounded-xl border bg-gradient-to-r ${sc.gradient} ${sc.border} px-2.5 py-2 sm:px-3 sm:py-2 sm:min-w-[230px] sm:max-w-[275px] text-left transition-all cursor-pointer active:scale-[0.985] select-none [-webkit-touch-callout:none]`}
+                                    >
+                                      <div className="relative h-9 w-9 sm:h-10 sm:w-10 rounded-lg bg-black/30 border border-white/10 flex items-center justify-center shrink-0 overflow-hidden">
+                                        {sc.id === 'most_played' ? (
+                                          <Flame className={`h-4 w-4 sm:h-[18px] sm:w-[18px] ${sc.iconColor}`} aria-hidden="true" />
+                                        ) : (
+                                          <Clock3 className={`h-4 w-4 sm:h-[18px] sm:w-[18px] ${sc.iconColor}`} aria-hidden="true" />
+                                        )}
+                                        {scAllOffline && (
+                                          <span
+                                            title="Disponible sin conexión"
+                                            className="absolute right-0.5 bottom-0.5 inline-flex items-center justify-center h-3.5 w-3.5 rounded-full bg-emerald-500 text-[#05120B] shadow"
+                                          >
+                                            <Check className="h-2 w-2 stroke-[3]" aria-hidden="true" />
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="min-w-0 flex-1">
+                                        <p className="font-display text-xs sm:text-[13px] font-bold text-[#F5F3FF] truncate leading-tight">
+                                          {sc.title}
+                                        </p>
+                                        <p className="text-[11px] text-[#C7BFE0] truncate mt-0.5 font-mono tabular-nums">
+                                          {i18n.home.tracksCount(sc.tracks.length)}
+                                        </p>
+                                      </div>
+                                      {sc.tracks.length > 0 && (
+                                        <button
+                                          type="button"
+                                          aria-label={`Reproducir ${sc.title}`}
+                                          onPointerDown={(e) => e.stopPropagation()}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            playSpecificTrack(sc.tracks[0], sc.tracks, false);
+                                          }}
+                                          className={`hidden sm:flex h-8 w-8 rounded-full ${sc.playBg} text-white shadow-md items-center justify-center shrink-0 transition-transform group-hover:scale-105`}
+                                        >
+                                          <Play className="h-3.5 w-3.5 fill-current ml-0.5" aria-hidden="true" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-baseline gap-2.5 min-w-0">
                               <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight text-[#F5F3FF]">
@@ -5022,48 +5492,86 @@ export default function App() {
                           </div>
 
                           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-4 sm:gap-5">
-                            {showFavCard && (
-                              <div
-                                role="button"
-                                tabIndex={0}
-                                onClick={() => navigateTo({ type: 'favorites' })}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter' || e.key === ' ') {
-                                    e.preventDefault();
+                            {showFavCard && (() => {
+                              const favOfflineCount = favTracksResolved.filter((t) =>
+                                offlineIds.has(t.id),
+                              ).length;
+                              const favAllOffline =
+                                favTracksResolved.length > 0 &&
+                                favOfflineCount === favTracksResolved.length;
+                              const favSheet = {
+                                title: 'Mis favoritos',
+                                subtitle: `Favoritos · ${i18n.home.tracksCount(favTracksResolved.length)}`,
+                                isFavorites: true,
+                                tracks: favTracksResolved,
+                              };
+                              return (
+                                <div
+                                  role="button"
+                                  tabIndex={0}
+                                  onClick={() => {
+                                    if (Date.now() < suppressLibClickUntilRef.current) return;
                                     navigateTo({ type: 'favorites' });
-                                  }
-                                }}
-                                className="group flex flex-col gap-3 rounded-2xl border border-[#2C204A] bg-[#140E24] hover:bg-[#1E1538] hover:border-[#A855F7]/60 p-3 sm:p-3.5 text-left transition-all cursor-pointer"
-                              >
-                                <div className="relative aspect-square w-full rounded-xl overflow-hidden bg-gradient-to-br from-[#251845] via-[#19112E] to-[#100B1C] border border-[#38275E] flex items-center justify-center shadow-lg shadow-black/35">
-                                  <Heart
-                                    className="h-14 w-14 sm:h-16 sm:w-16 text-[#C084FC] fill-current drop-shadow-[0_6px_24px_rgba(0,0,0,0.45)] group-hover:scale-105 transition-transform"
-                                    aria-hidden="true"
-                                  />
-                                  {favTracksResolved.length > 0 && (
-                                    <button
-                                      type="button"
-                                      aria-label="Reproducir Mis favoritos"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        playSpecificTrack(favTracksResolved[0], favTracksResolved, false);
-                                      }}
-                                      className="absolute right-2.5 bottom-2.5 h-10 w-10 rounded-full bg-[#9333EA] hover:bg-[#A855F7] text-white shadow-xl flex items-center justify-center opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all"
-                                    >
-                                      <Play className="h-4 w-4 fill-current ml-0.5" />
-                                    </button>
-                                  )}
+                                  }}
+                                  onPointerDown={(e) => startLibCoverLongPress(e, favSheet)}
+                                  onPointerMove={moveLibCoverLongPress}
+                                  onPointerUp={cancelLibCoverLongPress}
+                                  onPointerCancel={cancelLibCoverLongPress}
+                                  onPointerLeave={(e) => {
+                                    if (e.pointerType === 'mouse') cancelLibCoverLongPress();
+                                  }}
+                                  onContextMenu={(e) => {
+                                    e.preventDefault();
+                                    cancelLibCoverLongPress();
+                                    setLibraryActionSheet(favSheet);
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      navigateTo({ type: 'favorites' });
+                                    }
+                                  }}
+                                  className="group flex flex-col gap-3 rounded-2xl border border-[#2C204A] bg-[#140E24] hover:bg-[#1E1538] hover:border-[#A855F7]/60 active:scale-[0.98] p-3 sm:p-3.5 text-left transition-all cursor-pointer select-none [-webkit-touch-callout:none]"
+                                >
+                                  <div className="relative aspect-square w-full rounded-xl overflow-hidden bg-gradient-to-br from-[#251845] via-[#19112E] to-[#100B1C] border border-[#38275E] flex items-center justify-center shadow-lg shadow-black/35">
+                                    <Heart
+                                      className="h-14 w-14 sm:h-16 sm:w-16 text-[#C084FC] fill-current drop-shadow-[0_6px_24px_rgba(0,0,0,0.45)] group-hover:scale-105 transition-transform"
+                                      aria-hidden="true"
+                                    />
+                                    {favAllOffline && (
+                                      <span
+                                        title="Disponible sin conexión"
+                                        className="absolute left-2 bottom-2 inline-flex items-center justify-center h-6 w-6 rounded-full bg-emerald-500/90 text-[#05120B] shadow-md"
+                                      >
+                                        <Check className="h-3.5 w-3.5 stroke-[2.75]" aria-hidden="true" />
+                                      </span>
+                                    )}
+                                    {favTracksResolved.length > 0 && (
+                                      <button
+                                        type="button"
+                                        aria-label="Reproducir Mis favoritos"
+                                        onPointerDown={(e) => e.stopPropagation()}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          playSpecificTrack(favTracksResolved[0], favTracksResolved, false);
+                                        }}
+                                        className="absolute right-2.5 bottom-2.5 h-10 w-10 rounded-full bg-[#9333EA] hover:bg-[#A855F7] text-white shadow-xl flex items-center justify-center opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all"
+                                      >
+                                        <Play className="h-4 w-4 fill-current ml-0.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                  <div className="min-w-0 px-0.5">
+                                    <p className="font-display text-sm sm:text-base font-bold text-[#F5F3FF] truncate">
+                                      Mis favoritos
+                                    </p>
+                                    <p className="text-xs text-[#A79EC4] truncate mt-0.5">
+                                      Álbum · {i18n.home.tracksCount(favoriteIds.length)}
+                                    </p>
+                                  </div>
                                 </div>
-                                <div className="min-w-0 px-0.5">
-                                  <p className="font-display text-sm sm:text-base font-bold text-[#F5F3FF] truncate">
-                                    Mis favoritos
-                                  </p>
-                                  <p className="text-xs text-[#A79EC4] truncate mt-0.5">
-                                    Álbum · {i18n.home.tracksCount(favoriteIds.length)}
-                                  </p>
-                                </div>
-                              </div>
-                            )}
+                              );
+                            })()}
 
                             {(!normLibQ || 'descargadas offline sin conexion cache lrc'.includes(normLibQ)) && (
                               <div
@@ -5117,26 +5625,51 @@ export default function App() {
                               const resolvedTracks = pl.trackIds
                                 .map((id) => allKnownTracks.find((t) => t.id === id))
                                 .filter((t): t is Track => Boolean(t));
-                              const covers: string[] = [];
-                              for (const tr of resolvedTracks) {
-                                if (tr.coverUrl && !covers.includes(tr.coverUrl)) {
-                                  covers.push(tr.coverUrl);
-                                  if (covers.length >= 4) break;
-                                }
-                              }
+                              const { customCover, mosaic: covers } = getPlaylistMosaicCovers(
+                                pl,
+                                resolvedTracks,
+                                localPlaylistCovers,
+                              );
+                              const offlineCount = resolvedTracks.filter((t) =>
+                                offlineIds.has(t.id),
+                              ).length;
+                              const allOffline =
+                                resolvedTracks.length > 0 && offlineCount === resolvedTracks.length;
+                              const plSheet = {
+                                title: pl.name,
+                                subtitle: `Lista · ${i18n.home.tracksCount(resolvedTracks.length)}`,
+                                coverUrl: customCover ?? covers[0],
+                                playlistId: pl.id,
+                                tracks: resolvedTracks,
+                              };
                               return (
                                 <div
                                   key={pl.id}
                                   role="button"
                                   tabIndex={0}
-                                  onClick={() => navigateTo({ type: 'playlist', playlistId: pl.id })}
+                                  onClick={() => {
+                                    if (Date.now() < suppressLibClickUntilRef.current) return;
+                                    navigateTo({ type: 'playlist', playlistId: pl.id });
+                                  }}
+                                  onPointerDown={(e) => startLibCoverLongPress(e, plSheet)}
+                                  onPointerMove={moveLibCoverLongPress}
+                                  onPointerUp={cancelLibCoverLongPress}
+                                  onPointerCancel={cancelLibCoverLongPress}
+                                  onPointerLeave={(e) => {
+                                    if (e.pointerType === 'mouse') cancelLibCoverLongPress();
+                                  }}
+                                  onContextMenu={(e) => {
+                                    e.preventDefault();
+                                    cancelLibCoverLongPress();
+                                    setLibraryActionSheet(plSheet);
+                                  }}
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter' || e.key === ' ') {
                                       e.preventDefault();
                                       navigateTo({ type: 'playlist', playlistId: pl.id });
                                     }
                                   }}
-                                  className="group flex flex-col gap-3 rounded-2xl border border-[#2C204A] bg-[#140E24] hover:bg-[#1E1538] hover:border-[#A855F7]/60 p-3 sm:p-3.5 text-left transition-all cursor-pointer"
+                                  className="group flex flex-col gap-3 rounded-2xl border border-[#2C204A] bg-[#140E24] hover:bg-[#1E1538] hover:border-[#A855F7]/60 active:scale-[0.98] p-3 sm:p-3.5 text-left transition-all cursor-pointer select-none [-webkit-touch-callout:none]"
                                 >
                                   <div className="relative aspect-square w-full rounded-xl overflow-hidden bg-[#1D1433] border border-[#352759] flex items-center justify-center shadow-lg shadow-black/35">
                                     {covers.length >= 4 ? (
@@ -5146,8 +5679,9 @@ export default function App() {
                                             key={idx}
                                             src={src}
                                             alt=""
+                                            draggable={false}
                                             referrerPolicy="no-referrer"
-                                            className="h-full w-full object-cover"
+                                            className="h-full w-full object-cover pointer-events-none"
                                           />
                                         ))}
                                       </div>
@@ -5155,8 +5689,9 @@ export default function App() {
                                       <img
                                         src={covers[0]}
                                         alt={pl.name}
+                                        draggable={false}
                                         referrerPolicy="no-referrer"
-                                        className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                        className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300 pointer-events-none"
                                       />
                                     ) : (
                                       <ListMusic
@@ -5164,10 +5699,19 @@ export default function App() {
                                         aria-hidden="true"
                                       />
                                     )}
+                                    {allOffline && (
+                                      <span
+                                        title="Disponible sin conexión"
+                                        className="absolute left-2 bottom-2 inline-flex items-center justify-center h-6 w-6 rounded-full bg-emerald-500/90 text-[#05120B] shadow-md"
+                                      >
+                                        <Check className="h-3.5 w-3.5 stroke-[2.75]" aria-hidden="true" />
+                                      </span>
+                                    )}
                                     {resolvedTracks.length > 0 && (
                                       <button
                                         type="button"
                                         aria-label={`Reproducir ${pl.name}`}
+                                        onPointerDown={(e) => e.stopPropagation()}
                                         onClick={(e) => {
                                           e.stopPropagation();
                                           playSpecificTrack(resolvedTracks[0], resolvedTracks, false);
@@ -5190,48 +5734,213 @@ export default function App() {
                               );
                             })}
                           </div>
+                          <p className="text-[11px] text-[#8F84B0] sm:hidden pt-1 text-center">
+                            Mantén pulsada la portada de una lista para descargarla sin conexión
+                          </p>
                         </>
                       );
                     })()}
                   </section>
                 ) : (
                   <>
-                    <div className="flex items-center justify-between gap-2 sm:gap-3">
-                      <div
-                        className="flex flex-1 min-w-0 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex-wrap md:overflow-visible"
-                        role="group"
-                        aria-label="Filtrar por género"
-                      >
-                        {genres.map((genre) => {
-                          const selected = selectedGenre === genre;
-                          return (
+                    {(activePlaylist ||
+                      renderedMainView.type === 'favorites' ||
+                      renderedMainView.type === 'smartPlaylist') && (() => {
+                      const isSmartView = renderedMainView.type === 'smartPlaylist';
+                      const smartId = isSmartView ? renderedMainView.smartId : null;
+                      const listTitle = activePlaylist
+                        ? activePlaylist.name
+                        : smartId === 'most_played'
+                          ? 'Más escuchadas'
+                          : smartId === 'recently_added'
+                            ? 'Añadidas recientemente'
+                            : 'Mis favoritos';
+                      const listDescription = activePlaylist
+                        ? activePlaylist.description
+                        : smartId === 'most_played'
+                          ? 'Tus canciones con más reproducciones, ordenadas automáticamente según tu historial.'
+                          : smartId === 'recently_added'
+                            ? 'Las canciones que añadiste últimamente a favoritos, playlists o tu biblioteca.'
+                            : '';
+                      const playlistCoverData = activePlaylist
+                        ? getPlaylistMosaicCovers(
+                            activePlaylist,
+                            filteredTracks,
+                            localPlaylistCovers,
+                          )
+                        : null;
+                      const offlineInList = filteredTracks.filter((t) =>
+                        offlineIds.has(t.id),
+                      ).length;
+                      const allListOffline =
+                        filteredTracks.length > 0 && offlineInList === filteredTracks.length;
+                      const canReorder =
+                        Boolean(activePlaylist) &&
+                        filteredTracks.length > 1 &&
+                        selectedGenre === 'Todos' &&
+                        !librarySearchQuery.trim();
+                      const isThisBatchDownloading =
+                        batchDownload?.title === listTitle && batchDownload.progress.active;
+                      return (
+                        <div className="flex flex-col gap-3.5">
+                          <div className="flex items-start gap-3.5 sm:gap-4">
                             <button
-                              key={genre}
                               type="button"
-                              onClick={() => setSelectedGenre(genre)}
-                              aria-pressed={selected}
-                              className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                                selected
-                                  ? 'bg-[#21153D] text-[#F5F3FF] border border-[#432D75]'
-                                  : 'text-[#A79EC4] hover:text-[#F5F3FF] hover:bg-[#171029] border border-transparent'
+                              onClick={() => navigateTo({ type: 'library' })}
+                              aria-label="Volver a Biblioteca"
+                              className="mt-1 h-9 w-9 rounded-full border border-[#352759] bg-[#140E24] hover:bg-[#1E1538] text-[#E9D5FF] flex items-center justify-center shrink-0 transition-colors"
+                            >
+                              <ArrowLeft className="h-4 w-4 text-[#C084FC]" aria-hidden="true" />
+                            </button>
+
+                            {activePlaylist && playlistCoverData ? (
+                              <button
+                                type="button"
+                                onClick={() => setEditingPlaylistId(activePlaylist.id)}
+                                title="Cambiar portada"
+                                className="relative h-16 w-16 sm:h-20 sm:w-20 rounded-xl overflow-hidden border border-[#3C2B66] bg-[#1D1433] flex items-center justify-center shrink-0 shadow-lg group"
+                              >
+                                {playlistCoverData.mosaic.length >= 4 ? (
+                                  <div className="grid grid-cols-2 grid-rows-2 h-full w-full">
+                                    {playlistCoverData.mosaic.slice(0, 4).map((src, idx) => (
+                                      <img
+                                        key={idx}
+                                        src={src}
+                                        alt=""
+                                        referrerPolicy="no-referrer"
+                                        className="h-full w-full object-cover"
+                                      />
+                                    ))}
+                                  </div>
+                                ) : playlistCoverData.mosaic.length > 0 ? (
+                                  <img
+                                    src={playlistCoverData.mosaic[0]}
+                                    alt={activePlaylist.name}
+                                    referrerPolicy="no-referrer"
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <ListMusic className="h-8 w-8 text-[#C084FC]/80" aria-hidden="true" />
+                                )}
+                                <span className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                                  <Pencil className="h-4 w-4 text-white" aria-hidden="true" />
+                                </span>
+                              </button>
+                            ) : isSmartView ? (
+                              <div
+                                className={`h-16 w-16 sm:h-20 sm:w-20 rounded-xl border border-white/10 flex items-center justify-center shrink-0 shadow-lg bg-gradient-to-br ${
+                                  smartId === 'most_played'
+                                    ? 'from-[#3B1764] via-[#241042] to-[#110A21]'
+                                    : 'from-[#102A43] via-[#12203B] to-[#0D0A1A]'
+                                }`}
+                              >
+                                {smartId === 'most_played' ? (
+                                  <Flame className="h-8 w-8 text-[#E9D5FF]" aria-hidden="true" />
+                                ) : (
+                                  <Clock3 className="h-8 w-8 text-sky-200" aria-hidden="true" />
+                                )}
+                              </div>
+                            ) : (
+                              <div className="h-16 w-16 sm:h-20 sm:w-20 rounded-xl border border-[#38275E] bg-gradient-to-br from-[#251845] via-[#19112E] to-[#100B1C] flex items-center justify-center shrink-0 shadow-lg">
+                                <Heart className="h-8 w-8 text-[#C084FC] fill-current" aria-hidden="true" />
+                              </div>
+                            )}
+
+                            <div className="min-w-0 flex-1 flex flex-col justify-center gap-0.5">
+                              <p className="text-[11px] font-medium text-[#C084FC]">
+                                {activePlaylist
+                                  ? 'Lista personal'
+                                  : isSmartView
+                                    ? 'Lista automática'
+                                    : 'Colección'}
+                              </p>
+                              <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[#F5F3FF] truncate">
+                                {listTitle}
+                              </h2>
+                              {listDescription && (
+                                <p className="text-xs sm:text-sm text-[#A79EC4] line-clamp-2">
+                                  {listDescription}
+                                </p>
+                              )}
+                              <p className="text-[11px] font-mono tabular-nums text-[#8F84B0] mt-0.5">
+                                {i18n.home.tracksCount(filteredTracks.length)}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={filteredTracks.length === 0}
+                              onClick={() => {
+                                if (filteredTracks.length > 0) {
+                                  playSpecificTrack(filteredTracks[0], filteredTracks, false);
+                                }
+                              }}
+                              className="inline-flex items-center gap-2 rounded-full bg-[#9333EA] hover:bg-[#A855F7] disabled:opacity-45 disabled:pointer-events-none px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-lg shadow-[#9333EA]/25 transition-colors"
+                            >
+                              <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                              <span>Reproducir</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={filteredTracks.length === 0}
+                              onClick={() => handlePlayShuffledList(filteredTracks)}
+                              className="inline-flex items-center gap-2 rounded-full border border-[#49327D] bg-[#1A1130] hover:bg-[#251845] disabled:opacity-45 disabled:pointer-events-none px-4 py-2 text-xs sm:text-sm font-semibold text-[#F5F3FF] transition-colors"
+                            >
+                              <Shuffle className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+                              <span>Reproducir aleatoria</span>
+                            </button>
+
+                            {activePlaylist && (
+                              <button
+                                type="button"
+                                onClick={() => setEditingPlaylistId(activePlaylist.id)}
+                                className="inline-flex items-center gap-2 rounded-full border border-[#352759] bg-[#140E24] hover:bg-[#1E1538] px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#E6E0F8] transition-colors"
+                              >
+                                <Pencil className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+                                <span>Editar</span>
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              disabled={filteredTracks.length === 0 || isThisBatchDownloading}
+                              onClick={() => startBatchOfflineDownload(listTitle, filteredTracks)}
+                              className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-xs sm:text-sm font-semibold transition-colors disabled:opacity-55 ${
+                                allListOffline
+                                  ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
+                                  : 'border-[#352759] bg-[#140E24] hover:bg-[#1E1538] text-[#E6E0F8]'
                               }`}
                             >
-                              {genre}
+                              {isThisBatchDownloading ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C084FC]" aria-hidden="true" />
+                              ) : allListOffline ? (
+                                <Check className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+                              ) : (
+                                <Download className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+                              )}
+                              <span>
+                                {isThisBatchDownloading
+                                  ? `Descargando ${batchDownload.progress.done}/${batchDownload.progress.total}`
+                                  : allListOffline
+                                    ? 'Disponible offline'
+                                    : offlineInList > 0
+                                      ? `Descargar (${offlineInList}/${filteredTracks.length})`
+                                      : 'Descargar offline'}
+                              </span>
                             </button>
-                          );
-                        })}
-                      </div>
 
-                      <p className="shrink-0 font-mono text-xs tabular-nums text-[#A79EC4]">
-                        {i18n.home.tracksCount(filteredTracks.length)}
-                      </p>
-                    </div>
-
-                    {activePlaylist && (
-                      <p className="text-xs sm:text-sm text-[#A79EC4] -mt-1 sm:-mt-3">
-                        {activePlaylist.description}
-                      </p>
-                    )}
+                            {canReorder && (
+                              <span className="text-[11px] text-[#9A8FBC] w-full sm:w-auto sm:ml-auto">
+                                Mantén pulsada una canción para moverla
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     <TrackList
                       tracks={filteredTracks}
@@ -5259,6 +5968,14 @@ export default function App() {
                       onRemoveFromPlaylist={
                         activePlaylist
                           ? (trackId) => handleRemoveTrackFromPlaylist(activePlaylist.id, trackId)
+                          : undefined
+                      }
+                      onReorderTrack={
+                        activePlaylist &&
+                        selectedGenre === 'Todos' &&
+                        !librarySearchQuery.trim()
+                          ? (fromId, toId) =>
+                              handleReorderPlaylistTrack(activePlaylist.id, fromId, toId)
                           : undefined
                       }
                       onResetFilters={() => {
@@ -5386,14 +6103,14 @@ export default function App() {
           <div
             ref={mobileSheetBackdropRef}
             aria-hidden="true"
-            className="lg:hidden pointer-events-none fixed inset-0 z-[45] bg-[#040208]"
-            style={{ visibility: 'hidden', opacity: 0, backfaceVisibility: 'hidden', contain: 'strict' }}
+            className="lg:hidden pointer-events-none fixed inset-0 z-[45] bg-[#040208] will-change-[opacity]"
+            style={{ opacity: 0, backfaceVisibility: 'hidden', contain: 'strict' }}
           />
           <div
             ref={mobileSheetRef}
-            className="lg:hidden fixed inset-0 z-[50] overflow-hidden will-change-transform shadow-[0_-18px_48px_rgba(0,0,0,0.68)]"
+            className="lg:hidden fixed inset-0 z-[50] overflow-hidden will-change-transform shadow-[0_-6px_20px_rgba(0,0,0,0.42)]"
             style={{
-              visibility: 'hidden',
+              opacity: 0,
               pointerEvents: 'none',
               transform: 'translate3d(0, 100%, 0)',
               backfaceVisibility: 'hidden',
@@ -5473,6 +6190,23 @@ export default function App() {
         onImport={handleImportPlaylist}
       />
 
+      <EditPlaylistModal
+        playlist={
+          editingPlaylistId
+            ? playlists.find((p) => p.id === editingPlaylistId) ?? null
+            : null
+        }
+        tracks={
+          editingPlaylistId
+            ? (playlists.find((p) => p.id === editingPlaylistId)?.trackIds ?? [])
+                .map((id) => allKnownTracks.find((t) => t.id === id))
+                .filter((t): t is Track => Boolean(t))
+            : []
+        }
+        onClose={() => setEditingPlaylistId(null)}
+        onSave={handleSaveEditedPlaylist}
+      />
+
       <AddToPlaylistModal
         track={addToPlaylistTrack}
         playlists={playlists}
@@ -5520,6 +6254,184 @@ export default function App() {
       </Suspense>
       <QuickWebInstallModal />
       <OfflineIndicator />
+
+      {libraryActionSheet && (() => {
+        const sheetOfflineCount = libraryActionSheet.tracks.filter((t) =>
+          offlineIds.has(t.id),
+        ).length;
+        const sheetMissingCount = libraryActionSheet.tracks.length - sheetOfflineCount;
+        const sheetAllOffline =
+          libraryActionSheet.tracks.length > 0 && sheetMissingCount === 0;
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Opciones de ${libraryActionSheet.title}`}
+            className="fixed inset-0 z-[130] flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-sm p-0 sm:p-4"
+            onClick={() => setLibraryActionSheet(null)}
+          >
+            <div
+              className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl border border-[#3B2A63] bg-[#140E24] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl shadow-black/70 flex flex-col gap-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mx-auto h-1 w-10 rounded-full bg-[#4B397A] sm:hidden -mt-1" />
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="h-14 w-14 rounded-xl overflow-hidden bg-[#1F1638] border border-[#3A2961] flex items-center justify-center shrink-0">
+                  {libraryActionSheet.coverUrl ? (
+                    <img
+                      src={libraryActionSheet.coverUrl}
+                      alt={libraryActionSheet.title}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : libraryActionSheet.isFavorites ? (
+                    <Heart className="h-7 w-7 text-[#C084FC] fill-current" aria-hidden="true" />
+                  ) : (
+                    <ListMusic className="h-7 w-7 text-[#C084FC]" aria-hidden="true" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="font-display text-base font-bold text-[#F5F3FF] truncate">
+                    {libraryActionSheet.title}
+                  </p>
+                  <p className="text-xs text-[#A79EC4] truncate mt-0.5">
+                    {libraryActionSheet.subtitle}
+                  </p>
+                  {libraryActionSheet.tracks.length > 0 && (
+                    <p className="text-[11px] font-mono tabular-nums text-emerald-300/90 mt-0.5">
+                      {sheetOfflineCount}/{libraryActionSheet.tracks.length} sin conexión
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  aria-label="Cerrar"
+                  onClick={() => setLibraryActionSheet(null)}
+                  className="h-8 w-8 rounded-full bg-[#1E1538] text-[#B9AED6] hover:text-white flex items-center justify-center shrink-0"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  disabled={libraryActionSheet.tracks.length === 0 || sheetAllOffline}
+                  onClick={() => {
+                    const target = libraryActionSheet;
+                    setLibraryActionSheet(null);
+                    startBatchOfflineDownload(target.title, target.tracks);
+                  }}
+                  className={`flex items-center gap-3 w-full rounded-xl px-4 py-3 text-sm font-semibold transition-colors disabled:opacity-60 ${
+                    sheetAllOffline
+                      ? 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-300'
+                      : 'bg-[#9333EA] hover:bg-[#A855F7] text-white shadow-lg shadow-[#9333EA]/20'
+                  }`}
+                >
+                  {sheetAllOffline ? (
+                    <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>
+                    {libraryActionSheet.tracks.length === 0
+                      ? 'Sin canciones para descargar'
+                      : sheetAllOffline
+                        ? 'Ya disponible sin conexión'
+                        : sheetOfflineCount > 0
+                          ? `Descargar ${sheetMissingCount} que faltan`
+                          : 'Descargar lista sin conexión'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={libraryActionSheet.tracks.length === 0}
+                  onClick={() => {
+                    const tracks = libraryActionSheet.tracks;
+                    setLibraryActionSheet(null);
+                    handlePlayShuffledList(tracks);
+                  }}
+                  className="flex items-center gap-3 w-full rounded-xl border border-[#352759] bg-[#1A1130] hover:bg-[#241842] disabled:opacity-45 px-4 py-3 text-sm font-semibold text-[#F5F3FF] transition-colors"
+                >
+                  <Shuffle className="h-4 w-4 text-[#C084FC] shrink-0" aria-hidden="true" />
+                  <span>Reproducir aleatoria</span>
+                </button>
+
+                {libraryActionSheet.playlistId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const pid = libraryActionSheet.playlistId!;
+                      setLibraryActionSheet(null);
+                      setEditingPlaylistId(pid);
+                    }}
+                    className="flex items-center gap-3 w-full rounded-xl border border-[#352759] bg-[#1A1130] hover:bg-[#241842] px-4 py-3 text-sm font-semibold text-[#F5F3FF] transition-colors"
+                  >
+                    <Pencil className="h-4 w-4 text-[#C084FC] shrink-0" aria-hidden="true" />
+                    <span>Editar nombre, descripción y portada</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLibraryActionSheet(null);
+                    navigateTo({ type: 'downloads' });
+                  }}
+                  className="flex items-center gap-3 w-full rounded-xl border border-[#2C204A] bg-[#140E24] hover:bg-[#1E1538] px-4 py-2.5 text-xs font-semibold text-[#C9C1E0] transition-colors"
+                >
+                  <WifiOff className="h-4 w-4 text-emerald-300 shrink-0" aria-hidden="true" />
+                  <span>Ver canciones descargadas</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {batchDownload && batchDownload.progress.active && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 sm:bottom-28 left-1/2 -translate-x-1/2 z-[125] w-[92vw] max-w-sm rounded-2xl border border-[#4D3682] bg-[#160F2A]/95 backdrop-blur-md px-4 py-3 shadow-2xl shadow-black/60 flex flex-col gap-2"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Loader2 className="h-4 w-4 animate-spin text-[#C084FC] shrink-0" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-[#F5F3FF] truncate">
+                Descargando «{batchDownload.title}»
+              </p>
+              <p className="text-[11px] text-[#A79EC4] truncate">
+                {batchDownload.progress.done}/{batchDownload.progress.total} ·{' '}
+                {batchDownload.progress.currentTitle}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={cancelBatchOfflineDownload}
+              className="shrink-0 rounded-lg border border-[#432D75] bg-[#21153D] hover:bg-[#2C1C52] px-2.5 py-1 text-[11px] font-semibold text-[#E6E0F8]"
+            >
+              Cancelar
+            </button>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-[#2A1D49] overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#9333EA] to-emerald-400 transition-all duration-200"
+              style={{
+                width: `${Math.min(
+                  100,
+                  Math.round(
+                    ((batchDownload.progress.done + batchDownload.progress.currentPercent / 100) /
+                      Math.max(1, batchDownload.progress.total)) *
+                      100,
+                  ),
+                )}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       {discoveryToast && (
         <div

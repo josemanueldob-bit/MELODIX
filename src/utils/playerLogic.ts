@@ -199,6 +199,59 @@ export function removeTrackFromPlaylist(
   });
 }
 
+export function reorderTrackInPlaylist(
+  playlists: Playlist[],
+  playlistId: string,
+  fromTrackId: string,
+  toTrackId: string,
+): Playlist[] {
+  if (fromTrackId === toTrackId) return playlists;
+  return playlists.map((pl) => {
+    if (pl.id !== playlistId) return pl;
+    const fromIdx = pl.trackIds.indexOf(fromTrackId);
+    const toIdx = pl.trackIds.indexOf(toTrackId);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return pl;
+    const nextIds = pl.trackIds.slice();
+    const [moved] = nextIds.splice(fromIdx, 1);
+    nextIds.splice(toIdx, 0, moved);
+    return { ...pl, trackIds: nextIds };
+  });
+}
+
+export function updatePlaylistDetails(
+  playlists: Playlist[],
+  playlistId: string,
+  patch: { name?: string; description?: string; coverUrl?: string | null },
+): Playlist[] {
+  return playlists.map((pl) => {
+    if (pl.id !== playlistId) return pl;
+    const nextName =
+      typeof patch.name === 'string' && patch.name.trim()
+        ? patch.name.trim().slice(0, 100)
+        : pl.name;
+    const nextDesc =
+      typeof patch.description === 'string'
+        ? patch.description.trim().slice(0, 240)
+        : pl.description;
+    let nextCover = pl.coverUrl;
+    if (patch.coverUrl === null || patch.coverUrl === '') {
+      nextCover = undefined;
+    } else if (typeof patch.coverUrl === 'string') {
+      const clean = patch.coverUrl.trim().slice(0, 600);
+      nextCover = clean || undefined;
+    }
+    const updated: Playlist = {
+      id: pl.id,
+      name: nextName,
+      description: nextDesc,
+      trackIds: pl.trackIds,
+      createdAt: pl.createdAt,
+      ...(nextCover ? { coverUrl: nextCover } : {}),
+    };
+    return updated;
+  });
+}
+
 export function sanitizePersistedState(
   raw: unknown,
   fallback: PersistedLibraryState,

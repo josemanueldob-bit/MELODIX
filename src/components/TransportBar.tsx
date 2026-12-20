@@ -8,6 +8,7 @@ import {
   useCallback,
   useEffect,
   useRef,
+  useState,
   type CSSProperties,
   type MouseEvent,
   type PointerEvent,
@@ -115,10 +116,46 @@ export const TransportBar = memo(function TransportBar({
 }: TransportBarProps) {
   const liveClockSec = usePlaybackTimeSec('whole', currentTimeSecProp === undefined);
   const currentTimeSec = currentTimeSecProp ?? liveClockSec;
+  const [scrubTimeSec, setScrubTimeSec] = useState<number | null>(null);
+  const scrubTimeRef = useRef<number | null>(null);
+  const isPointerScrubbingRef = useRef(false);
+  const scrubClearFrameRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    scrubTimeRef.current = null;
+    isPointerScrubbingRef.current = false;
+    setScrubTimeSec(null);
+  }, [currentTrack?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (scrubClearFrameRef.current !== null) {
+        window.cancelAnimationFrame(scrubClearFrameRef.current);
+        scrubClearFrameRef.current = null;
+      }
+    };
+  }, []);
+
+  const commitScrub = useCallback(() => {
+    isPointerScrubbingRef.current = false;
+    const target = scrubTimeRef.current;
+    if (target === null) return;
+    scrubTimeRef.current = null;
+    onSeek(target);
+    if (scrubClearFrameRef.current !== null) {
+      window.cancelAnimationFrame(scrubClearFrameRef.current);
+    }
+    scrubClearFrameRef.current = window.requestAnimationFrame(() => {
+      scrubClearFrameRef.current = null;
+      setScrubTimeSec(null);
+    });
+  }, [onSeek]);
+
+  const displayTimeSec = scrubTimeSec !== null ? scrubTimeSec : currentTimeSec;
   const bundle = getTranslations(language);
   const t = bundle.transport;
   const duration = currentTrack?.durationSec ?? 0;
-  const clampedTime = Math.min(currentTimeSec, duration || 1);
+  const clampedTime = Math.min(displayTimeSec, duration || 1);
   const seekPercent = duration > 0 ? Math.min(100, Math.max(0, (clampedTime / duration) * 100)) : 0;
   const effectiveVolume = muted ? 0 : volume;
   const volumePercent = Math.min(100, Math.max(0, effectiveVolume * 100));
@@ -516,19 +553,41 @@ export const TransportBar = memo(function TransportBar({
               className="font-mono text-[11px] lg:text-xs tabular-nums text-[#B6A9D6] w-10 lg:w-11 text-right shrink-0"
               data-testid="current-time-display"
             >
-              {formatDuration(currentTimeSec)}
+              {formatDuration(displayTimeSec)}
             </span>
             <input
               type="range"
               min={0}
               max={duration || 1}
-              step={1}
+              step={0.1}
               value={clampedTime}
               disabled={!currentTrack}
-              onChange={(e) => onSeek(Number(e.target.value))}
+              onPointerDown={() => {
+                isPointerScrubbingRef.current = true;
+              }}
+              onTouchStart={() => {
+                isPointerScrubbingRef.current = true;
+              }}
+              onChange={(e) => {
+                const nextSec = Number(e.target.value);
+                if (!isPointerScrubbingRef.current) {
+                  scrubTimeRef.current = null;
+                  setScrubTimeSec(null);
+                  onSeek(nextSec);
+                  return;
+                }
+                scrubTimeRef.current = nextSec;
+                setScrubTimeSec(nextSec);
+              }}
+              onPointerUp={commitScrub}
+              onPointerCancel={commitScrub}
+              onTouchEnd={commitScrub}
+              onTouchCancel={commitScrub}
+              onKeyUp={commitScrub}
+              onBlur={commitScrub}
               aria-label={t.seekLabel}
               style={{ '--slider-progress': `${seekPercent}%` } as CSSProperties}
-              className="studio-slider flex-1 min-w-0"
+              className="studio-slider flex-1 min-w-0 touch-none"
             />
             <span className="font-mono text-[11px] lg:text-xs tabular-nums text-[#B6A9D6] w-10 lg:w-11 shrink-0">
               {formatDuration(duration)}

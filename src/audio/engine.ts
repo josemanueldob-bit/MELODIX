@@ -168,6 +168,7 @@ export class SonataAudioEngine {
   private lastRemoteTimeEmitMs = 0;
   private lastTrackLoadMs = 0;
   private lastExplicitSeekZeroMs = 0;
+  private pendingSeekTarget: { sec: number; setAtMs: number } | null = null;
   private remoteRetryCount = 0;
   private remoteRetryTimer: number | null = null;
   private visibilityHandler: (() => void) | null = null;
@@ -513,7 +514,7 @@ export class SonataAudioEngine {
     });
     el.addEventListener('timeupdate', () => {
       if (el !== this.remoteAudioEl || this.activeMode !== 'remote' || !this.currentTrack) return;
-      if (!Number.isFinite(el.currentTime)) return;
+      if (!this.shouldAcceptReportedTime(el.currentTime)) return;
       this.currentTimeSec = el.currentTime;
       const nowMs = performance.now();
       if (nowMs - this.lastRemoteTimeEmitMs >= 240) {
@@ -641,7 +642,7 @@ export class SonataAudioEngine {
       el.setAttribute('x-webkit-airplay', 'allow');
       el.addEventListener('timeupdate', () => {
         if (this.activeMode !== 'local' || !this.currentTrack) return;
-        if (!Number.isFinite(el.currentTime)) return;
+        if (!this.shouldAcceptReportedTime(el.currentTime)) return;
         this.currentTimeSec = el.currentTime;
         const nowMs = performance.now();
         if (nowMs - this.lastRemoteTimeEmitMs >= 240) {
@@ -885,6 +886,8 @@ export class SonataAudioEngine {
     this.currentTrack = track;
     this.currentTimeSec = 0;
     this.lastTrackLoadMs = Date.now();
+    this.lastExplicitSeekZeroMs = 0;
+    this.pendingSeekTarget = null;
     this.ytPlayingTrackId = null;
     this.startedNotifyTrackId = null;
     this.synthStepIndex = 0;
@@ -1065,8 +1068,12 @@ export class SonataAudioEngine {
     const clamped = Math.max(0, Math.min(this.currentTrack.durationSec, seconds));
     if (clamped < 1) {
       this.lastExplicitSeekZeroMs = Date.now();
+    } else {
+      this.lastExplicitSeekZeroMs = 0;
     }
+    this.pendingSeekTarget = { sec: clamped, setAtMs: Date.now() };
     this.currentTimeSec = clamped;
+    this.lastRemoteTimeEmitMs = performance.now();
 
     if (this.activeMode === 'native') {
       nativeAudioSeek(clamped);
@@ -1088,6 +1095,22 @@ export class SonataAudioEngine {
     this.silenceAccumulatorMs = 0;
     this.applyEffectiveOutputVolume(1);
     this.callbacks.onTimeUpdate(clamped);
+  }
+
+  private shouldAcceptReportedTime(reportedSec: number): boolean {
+    if (!Number.isFinite(reportedSec) || reportedSec < 0) return false;
+    const pending = this.pendingSeekTarget;
+    if (!pending) return true;
+    const elapsedMs = Date.now() - pending.setAtMs;
+    if (Math.abs(reportedSec - pending.sec) <= 1.25) {
+      this.pendingSeekTarget = null;
+      return true;
+    }
+    if (elapsedMs < 1500) {
+      return false;
+    }
+    this.pendingSeekTarget = null;
+    return true;
   }
 
   private applyEffectiveOutputVolume(scale = this.crossfadeGainScale): void {
@@ -1151,6 +1174,9 @@ export class SonataAudioEngine {
       const justLoadedOrSoughtZero =
         nowMs - this.lastTrackLoadMs < 1200 || nowMs - this.lastExplicitSeekZeroMs < 2000;
       if (positionSec < 0.25 && this.currentTimeSec > 2 && !justLoadedOrSoughtZero) {
+        return;
+      }
+      if (!this.shouldAcceptReportedTime(positionSec)) {
         return;
       }
       this.currentTimeSec = positionSec;
@@ -1323,19 +1349,19 @@ export class SonataAudioEngine {
       this.lastTickMs = now;
 
       if (this.activeMode === 'remote' && this.remoteAudioEl) {
-        if (Number.isFinite(this.remoteAudioEl.currentTime)) {
+        if (this.shouldAcceptReportedTime(this.remoteAudioEl.currentTime)) {
           this.currentTimeSec = this.remoteAudioEl.currentTime;
           this.callbacks.onTimeUpdate(this.remoteAudioEl.currentTime);
         }
       } else if (this.activeMode === 'local' && this.audioEl) {
-        if (Number.isFinite(this.audioEl.currentTime)) {
+        if (this.shouldAcceptReportedTime(this.audioEl.currentTime)) {
           this.currentTimeSec = this.audioEl.currentTime;
           this.callbacks.onTimeUpdate(this.audioEl.currentTime);
         }
       } else if (this.activeMode === 'youtube') {
         if (this.ytPlayer && this.ytReady) {
           const ytTime = this.ytPlayer.getCurrentTime();
-          if (Number.isFinite(ytTime) && ytTime >= 0) {
+          if (this.shouldAcceptReportedTime(ytTime)) {
             this.currentTimeSec = ytTime;
             this.callbacks.onTimeUpdate(ytTime);
           }

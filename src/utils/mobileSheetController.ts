@@ -144,30 +144,30 @@ export class MobileSheetController {
 
     if (sheetEl) {
       if (isHidden) {
-        sheetEl.style.visibility = 'hidden';
+        // Keep visibility: visible so mobile GPUs keep the sheet layer decoded & warm (no first-frame flash)
+        sheetEl.style.opacity = '0';
         sheetEl.style.pointerEvents = 'none';
         sheetEl.style.transform = `translate3d(0, ${safeClosed.toFixed(1)}px, 0)`;
         sheetEl.style.borderTopLeftRadius = '0px';
         sheetEl.style.borderTopRightRadius = '0px';
       } else {
-        sheetEl.style.visibility = 'visible';
-        sheetEl.style.pointerEvents = isFullyOpen || this.isOpenTarget ? 'auto' : 'none';
+        sheetEl.style.opacity = '1';
+        sheetEl.style.pointerEvents = isFullyOpen || (this.isOpenTarget && !this.dragging) ? 'auto' : 'none';
         const displayY = rawOffset < 0 ? rubberBand(rawOffset, 54) : rawOffset;
         sheetEl.style.transform = `translate3d(0, ${displayY.toFixed(1)}px, 0)`;
-        const showRadius = !isFullyOpen && rawOffset > 2 && rawOffset < safeClosed - 2;
-        const radius = showRadius ? '22px' : '0px';
-        sheetEl.style.borderTopLeftRadius = radius;
-        sheetEl.style.borderTopRightRadius = radius;
+        const radius = isFullyOpen ? '0px' : '20px';
+        if (sheetEl.style.borderTopLeftRadius !== radius) {
+          sheetEl.style.borderTopLeftRadius = radius;
+          sheetEl.style.borderTopRightRadius = radius;
+        }
       }
     }
 
     if (backdropEl) {
       if (isHidden || progress <= 0.002) {
-        backdropEl.style.visibility = 'hidden';
         backdropEl.style.opacity = '0';
       } else {
-        backdropEl.style.visibility = 'visible';
-        backdropEl.style.opacity = (progress * 0.82).toFixed(3);
+        backdropEl.style.opacity = (progress * 0.78).toFixed(3);
       }
     }
 
@@ -175,15 +175,11 @@ export class MobileSheetController {
       if (isHidden || progress <= 0.002 || this.reducedMotion) {
         // Clear transform completely when closed so fixed descendants (Sidebar drawer, modals) never get trapped
         shellEl.style.transform = '';
-        shellEl.style.borderRadius = '';
-        shellEl.style.overflow = '';
       } else {
-        const scale = 1 - progress * 0.055;
-        const shiftY = progress * 8;
-        const radius = Math.min(20, progress * 22);
+        // Transform-only GPU animation: zero per-frame border-radius or overflow clip-mask repaints
+        const scale = 1 - progress * 0.045;
+        const shiftY = progress * 6;
         shellEl.style.transform = `translate3d(0, ${shiftY.toFixed(1)}px, 0) scale(${scale.toFixed(4)})`;
-        shellEl.style.borderRadius = `${radius.toFixed(1)}px`;
-        shellEl.style.overflow = 'hidden';
       }
     }
 
@@ -191,7 +187,7 @@ export class MobileSheetController {
       if (isHidden || progress <= 0.002) {
         footerEl.style.opacity = '1';
       } else {
-        footerEl.style.opacity = clamp(1 - progress * 2.25, 0, 1).toFixed(3);
+        footerEl.style.opacity = clamp(1 - progress * 2.6, 0, 1).toFixed(3);
       }
     }
 
@@ -317,16 +313,14 @@ export class MobileSheetController {
       return;
     }
 
-    this.setEngaged(true);
     if (open && this.offsetPx >= this.closedY - 4) {
-      // Emerging from the top edge of the mini-player bar feels immediate and anchored
-      this.offsetPx = Math.max(0, this.closedY - this.barH);
+      this.offsetPx = this.closedY;
       this.applyVisuals();
-      this.startSpring(0, -680, 390, 36);
+      this.startSpring(0, -900, 420, 38);
     } else if (open) {
-      this.startSpring(0, this.velocityPxPerSec, 390, 36);
+      this.startSpring(0, this.velocityPxPerSec, 420, 38);
     } else {
-      this.startSpring(this.closedY, this.velocityPxPerSec, 340, 34);
+      this.startSpring(this.closedY, this.velocityPxPerSec, 360, 35);
     }
   }
 
@@ -348,15 +342,15 @@ export class MobileSheetController {
     this.dragVelocityY = 0;
 
     if (mode === 'up' && !wasSpringing && this.offsetPx >= this.closedY - 2) {
-      // Anchor the real sheet right at the top edge of the mini-player bar
-      this.dragStartOffset = Math.max(0, this.closedY - this.barH);
+      // Start strictly at closedY so the sheet tracks 1:1 from pixel zero without teleporting
+      this.dragStartOffset = this.closedY;
     } else {
       // Catch mid-air or drag seamlessly from the exact current pixel
       this.dragStartOffset = Math.max(0, this.offsetPx);
     }
 
     this.offsetPx = this.dragStartOffset;
-    this.setEngaged(true);
+    // Do NOT call setEngaged(true) here: defer React/Canvas wake-up until spring settles to keep drag 100% stutter-free
     this.applyVisuals();
   }
 

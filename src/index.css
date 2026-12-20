@@ -500,8 +500,16 @@ html[data-accent="glass"] :is(
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
 }
 
-/* Dialog modals and their form fields stay dark & clearly legible even in Cristal theme */
+/* Dialog modals, bottom sheets, and their form fields stay dark & clearly legible even in Cristal theme */
 html[data-accent="glass"] [role="dialog"]:is(
+  .bg-\[\#130F21\],
+  .bg-\[\#120C22\],
+  .bg-\[\#120B21\],
+  .bg-\[\#140E24\],
+  .bg-\[\#160F28\],
+  .bg-\[\#171029\]
+),
+html[data-accent="glass"] [role="dialog"] > :is(
   .bg-\[\#130F21\],
   .bg-\[\#120C22\],
   .bg-\[\#120B21\],

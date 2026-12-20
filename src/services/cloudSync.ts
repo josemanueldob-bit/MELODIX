@@ -414,6 +414,9 @@ export async function ensureAndLoadUserCloudData(
           name: d.name,
           description: typeof d.description === 'string' ? d.description : 'Lista personalizada',
           trackIds: d.trackIds.filter((id): id is string => typeof id === 'string'),
+          ...(typeof d.coverUrl === 'string' && d.coverUrl.trim().length > 0
+            ? { coverUrl: d.coverUrl.trim().slice(0, 600) }
+            : {}),
           createdAt: Date.now(),
         });
       }
@@ -694,13 +697,21 @@ export async function syncPlaylistUpsert(uidRaw: string, playlist: Playlist, isN
     .filter((id) => id.length > 0);
   const cleanName = clip(playlist.name.trim() || 'Lista', 100, 'Lista');
   const cleanDesc = clip((playlist.description ?? '').trim() || 'Lista personalizada', 240, 'Lista personalizada');
+  const rawCover = typeof playlist.coverUrl === 'string' ? playlist.coverUrl.trim() : '';
+  const hasRemoteCover =
+    (rawCover.startsWith('https://') || rawCover.startsWith('http://')) && rawCover.length <= 600;
 
-  const updatePayload = {
+  const updatePayload: Record<string, unknown> = {
     name: cleanName,
     description: cleanDesc,
     trackIds: boundedTrackIds,
     updatedAt: serverTimestamp(),
   };
+  if (hasRemoteCover) {
+    updatePayload.coverUrl = rawCover;
+  } else if (playlist.coverUrl === '') {
+    updatePayload.coverUrl = '';
+  }
 
   try {
     if (isNew) {

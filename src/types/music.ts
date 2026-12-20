@@ -30,6 +30,7 @@ export type NavView =
       typeLabel?: string;
     }
   | { type: 'playlist'; playlistId: string }
+  | { type: 'smartPlaylist'; smartId: 'most_played' | 'recently_added' }
   | { type: 'together'; initialTab?: 'listen' | 'playlists'; roomId?: string; playlistId?: string };
 
 export type LyricsAlign = 'right' | 'center' | 'left';
@@ -275,6 +276,7 @@ export interface Playlist {
   name: string;
   description: string;
   trackIds: string[];
+  coverUrl?: string;
   createdAt: number;
 }
 

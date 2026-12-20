@@ -15,7 +15,6 @@ import {
   Radio,
   RefreshCw,
   Repeat2,
-  Shuffle,
   Sparkles,
   ThumbsDown,
   TrendingUp,
@@ -32,7 +31,6 @@ import type {
   Track,
 } from '../types/music';
 import {
-  DISCOVERY_MOODS,
   getRelativeReleaseLabel,
   type DiscoveryFeedbackState,
 } from '../utils/discoveryFeedback';
@@ -99,12 +97,6 @@ interface HomeViewProps {
   onOpenSpanishCatalog?: () => void;
 }
 
-const VARIETY_OPTIONS: Array<{ id: QueueVarietyMode; label: string; hint: string }> = [
-  { id: 'favorites', label: 'Mis favoritos', hint: 'Prioriza canciones que ya conoces' },
-  { id: 'balanced', label: 'Equilibrado', hint: 'Mezcla favoritos con temas nuevos' },
-  { id: 'discover', label: 'Descubrir', hint: 'Prioriza música nueva parecida a ti' },
-];
-
 export function HomeView({
   feed,
   loading,
@@ -122,10 +114,7 @@ export function HomeView({
   listeningEvents = [],
   followedArtists = [],
   feedback = null,
-  queueVarietyMode = 'balanced',
   selectedMood = 'auto',
-  onChangeVarietyMode,
-  onChangeMood,
   onRetry,
   onPlayTrack,
   onStartRadio,
@@ -238,7 +227,7 @@ export function HomeView({
             {firstName ? `${greeting}, ${firstName}` : greeting}
           </h2>
           <p className="text-xs sm:text-sm text-[#A79EC4]">
-            {dateLabel} · {t.subtitleSuffix}
+            {dateLabel}
           </p>
         </div>
 
@@ -277,70 +266,6 @@ export function HomeView({
           )}
         </div>
       </div>
-
-      {/* Mood & Queue Variety Bar */}
-      {(onChangeMood || onChangeVarietyMode) && (
-        <div className="flex flex-wrap items-center justify-between gap-2.5 -mt-3">
-          {onChangeMood && (
-            <div
-              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full"
-              role="group"
-              aria-label="Estado de ánimo"
-            >
-              {DISCOVERY_MOODS.map((m) => {
-                const active = selectedMood === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => onChangeMood(m.id)}
-                    aria-pressed={active}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 border ${
-                      active
-                        ? 'bg-[#9333EA]/25 border-[#A855F7]/70 text-white'
-                        : 'bg-[#120C21]/70 border-[#281D45] text-[#A79EC4] hover:text-white hover:bg-[#1C1333]'
-                    }`}
-                  >
-                    {language === 'en' ? m.labelEn : m.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {onChangeVarietyMode && (
-            <div
-              className="inline-flex items-center gap-0.5 rounded-lg border border-[#2C204A] bg-[#110B1F] p-0.5 shrink-0"
-              role="group"
-              aria-label="Variedad de la cola"
-            >
-              <span className="px-2 text-[11px] text-[#8B7FA8] hidden sm:inline-flex items-center gap-1">
-                <Shuffle className="h-3 w-3 text-[#C084FC]" aria-hidden="true" />
-                Cola:
-              </span>
-              {VARIETY_OPTIONS.map((opt) => {
-                const active = queueVarietyMode === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    title={opt.hint}
-                    onClick={() => onChangeVarietyMode(opt.id)}
-                    aria-pressed={active}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                      active
-                        ? 'bg-[#9333EA] text-white'
-                        : 'text-[#A79EC4] hover:text-white hover:bg-[#1D1336]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Hero Spotlight + "Más para ti" */}
       {loading && !feed ? (

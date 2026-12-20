@@ -1,5 +1,22 @@
 # Historial de cambios de MeloDix
 
+## v1.9.5
+
+### Playlists y descargas sin conexión
+- **Ordena tus playlists manteniendo pulsado**: dentro de cualquier playlist, mantén pulsada una canción para arrastrarla y moverla de sitio, con vibración suave, desplazamiento automático y guardado en tu cuenta si has iniciado sesión.
+- **Descarga playlists desde la biblioteca (móvil)**: mantén pulsada la portada de una playlist (o de **Mis favoritos**) en tu biblioteca para descargarla completa y escucharla sin conexión. Verás el progreso con opción de cancelar y una marca verde cuando todas las canciones estén guardadas.
+- **Reproducción aleatoria en tus listas**: dentro de cada playlist y de **Mis favoritos** ahora tienes botones directos de **Reproducir**, **Reproducir aleatoria** y **Descargar offline**.
+
+### Nuevos Ajustes en móvil
+- **Diseño renovado por secciones**: los ajustes en móvil ahora se ven como una app nativa, con tarjeta de perfil, bloques claros (*Cuenta*, *Audio y reproducción*, *Descargas y almacenamiento*, *Preferencias* e *Información*), interruptores y menús desplegables inferiores adaptados al color de tu tema.
+- **Control real del almacenamiento**: nueva barra visual con el espacio usado por descargas offline y caché temporal, junto al botón **Borrar caché**.
+- **Tema Cristal corregido**: los menús y ventanas que se abren dentro de Ajustes y Biblioteca ya no se ven transparentes ni se superponen con el mini-reproductor.
+
+### Fluidez, reproductor y limpieza visual
+- **Adelantar y pausar sin saltos visuales**: al mover la barra de progreso (tanto en la vista de Letras como en la barra inferior) o al pausar, el tiempo y la letra ya no rebotan atrás y adelante.
+- **Subida del reproductor móvil más fluida y sin parpadeos**: el gesto sigue al dedo desde el primer momento sin tirones ni destellos al abrir el fondo animado.
+- **Inicio más limpio**: se eliminaron la barra de filtros por género, la etiqueta «Streaming completo en vivo» y los selectores de ánimo y variedad de Inicio (la variedad sigue disponible en el reproductor).
+
 ## v1.9.4
 
 ### Fluidez, batería y scroll en móvil

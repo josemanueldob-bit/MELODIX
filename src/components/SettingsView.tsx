@@ -70,6 +70,7 @@ import {
   type AudioProConfig,
 } from '../services/audioProPrefs';
 import { isElectronDesktop } from '../services/platform';
+import { MobileSettingsLayout } from './MobileSettingsLayout';
 import type {
   AppLanguage,
   AppPreferences,
@@ -409,8 +410,70 @@ export function SettingsView({
       style={backdropStyle}
       className="glass-panel-clear -mx-3 -my-4 sm:-mx-4 sm:-my-5 lg:-mx-7 lg:-my-6 min-h-[calc(100dvh-116px)] lg:min-h-[calc(100vh-116px)] px-3 py-4 sm:px-7 sm:py-6 flex flex-col gap-5"
     >
-      {/* Top Settings Search Bar matching Screenshot 2 */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Shared backup file input for both mobile and desktop */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="application/json,.json"
+        onChange={(e) => void handleFileChange(e)}
+        className="hidden"
+      />
+
+      {/* Mobile Header + Native Grouped Settings List (reference design adapted to MeloDix) */}
+      <div className="md:hidden flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-3 px-0.5">
+          <h2 className="font-display text-2xl font-bold tracking-tight text-[#F5F3FF]">
+            {t.title}
+          </h2>
+          {statusNote && (
+            <span
+              role="status"
+              className="text-[11px] font-medium text-[#E9D5FF] bg-[#9333EA]/25 border border-[#C084FC]/35 px-2.5 py-1 rounded-lg truncate max-w-[55%]"
+            >
+              {statusNote}
+            </span>
+          )}
+        </div>
+        <MobileSettingsLayout
+          volume={volume}
+          muted={muted}
+          playbackRate={playbackRate}
+          repeatMode={repeatMode}
+          shuffle={shuffle}
+          eqPreset={eqPreset}
+          preferences={preferences}
+          favoriteCount={favoriteCount}
+          playlistCount={playlistCount}
+          savedCount={savedCount}
+          listeningCount={listeningCount}
+          userEmail={userEmail}
+          userName={userName}
+          userPhotoUrl={userPhotoUrl}
+          syncing={syncing}
+          isAdmin={isAdmin}
+          appVersion={appVersion}
+          audioProConfig={audioProConfig}
+          onUpdateAudioProConfig={onUpdateAudioProConfig}
+          onUpdatePreferences={onUpdatePreferences}
+          onResetPreferences={onResetPreferences}
+          onExportBackup={onExportBackup}
+          onTriggerImportBackup={() => fileInputRef.current?.click()}
+          onClearListeningHistory={onClearListeningHistory}
+          onClearSavedCache={onClearSavedCache}
+          onOpenAuth={onOpenAuth}
+          onChangeVolume={onChangeVolume}
+          onToggleMute={onToggleMute}
+          onChangePlaybackRate={onChangePlaybackRate}
+          onCycleRepeat={onCycleRepeat}
+          onToggleShuffle={onToggleShuffle}
+          onNavigate={onNavigate}
+          onOpenFullLicense={onOpenFullLicense}
+          showToast={showToast}
+        />
+      </div>
+
+      {/* Top Settings Search Bar (Desktop) */}
+      <div className="hidden md:flex flex-wrap items-center justify-between gap-3">
         <div className="relative w-full max-w-md">
           <Search
             className="h-3.5 w-3.5 text-white/55 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -447,8 +510,8 @@ export function SettingsView({
         )}
       </div>
 
-      {/* Two-Column Desktop Settings Architecture matching Screenshot 2 */}
-      <div className="flex-1 flex flex-col md:flex-row gap-6 lg:gap-8 items-start">
+      {/* Two-Column Desktop Settings Architecture */}
+      <div className="hidden md:flex flex-1 flex-row gap-6 lg:gap-8 items-start">
         {/* Left Navigation Column */}
         <aside className="w-full md:w-60 lg:w-64 shrink-0 flex flex-col gap-3">
           <div className="px-2">
@@ -1104,13 +1167,6 @@ export function SettingsView({
                       </p>
                     </div>
                   </button>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="application/json,.json"
-                    onChange={(e) => void handleFileChange(e)}
-                    className="hidden"
-                  />
                 </div>
 
                 <div className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">

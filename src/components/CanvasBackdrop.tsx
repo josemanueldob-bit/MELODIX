@@ -90,6 +90,10 @@ export const CanvasBackdrop = memo(function CanvasBackdrop({
   const energyFnRef = useRef(getAudioEnergy);
   const playingRef = useRef(isPlaying);
   const colorsRef = useRef({ primary, secondary, accent });
+  const particlesRef = useRef<ParticleState[] | null>(null);
+  const timeRef = useRef(0);
+  const smoothEnergyRef = useRef(0);
+  const hasDrawnRef = useRef(false);
 
   energyFnRef.current = getAudioEnergy;
   playingRef.current = isPlaying;
@@ -101,11 +105,12 @@ export const CanvasBackdrop = memo(function CanvasBackdrop({
     const ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) return;
 
-    const particles = createParticles();
+    if (!particlesRef.current) {
+      particlesRef.current = createParticles();
+    }
+    const particles = particlesRef.current;
     let rafId: number | null = null;
-    let time = 0;
     let lastTs = performance.now();
-    let smoothEnergy = 0;
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
@@ -115,6 +120,7 @@ export const CanvasBackdrop = memo(function CanvasBackdrop({
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
+        hasDrawnRef.current = false;
       }
     };
 
@@ -125,13 +131,15 @@ export const CanvasBackdrop = memo(function CanvasBackdrop({
       const playing = playingRef.current;
       const speedMul = playing ? 1 : 0.25;
       if (!drawOnce) {
-        time += dt * speedMul;
+        timeRef.current += dt * speedMul;
       }
+      const time = timeRef.current;
 
       const rawEnergy = playing ? (energyFnRef.current?.() ?? 0) : 0;
       const syntheticPulse = playing ? 0.14 + Math.sin(time * 2.1) * 0.08 + Math.sin(time * 3.7) * 0.04 : 0;
       const targetEnergy = rawEnergy > 0.01 ? rawEnergy : syntheticPulse;
-      smoothEnergy += (targetEnergy - smoothEnergy) * 0.08;
+      smoothEnergyRef.current += (targetEnergy - smoothEnergyRef.current) * 0.08;
+      const smoothEnergy = smoothEnergyRef.current;
 
       const w = canvas.width;
       const h = canvas.height;
@@ -174,10 +182,13 @@ export const CanvasBackdrop = memo(function CanvasBackdrop({
         ctx.arc(p.x * w, p.y * h, p.size * (0.85 + smoothEnergy * 0.4), 0, Math.PI * 2);
         ctx.fill();
       }
+      hasDrawnRef.current = true;
     };
 
     resize();
-    drawFrame(performance.now(), reducedMotion);
+    if (!hasDrawnRef.current || reducedMotion) {
+      drawFrame(performance.now(), true);
+    }
 
     if (reducedMotion || paused) return;
 

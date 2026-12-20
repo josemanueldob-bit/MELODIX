@@ -11,6 +11,7 @@ import {
   Heart,
   Home,
   ListMusic,
+  Pencil,
   Plus,
   Settings,
   Sparkles,
@@ -33,6 +34,7 @@ interface SidebarProps {
   isAdmin?: boolean;
   expandedDesktop: boolean;
   onOpenNewPlaylist: () => void;
+  onEditPlaylist?: (playlistId: string) => void;
   onDeletePlaylist: (playlistId: string) => void;
   mobileOpen: boolean;
   onOpenMobile?: () => void;
@@ -66,6 +68,7 @@ export const Sidebar = memo(function Sidebar({
   isAdmin = false,
   expandedDesktop,
   onOpenNewPlaylist,
+  onEditPlaylist,
   onDeletePlaylist,
   mobileOpen,
   onOpenMobile,
@@ -588,14 +591,26 @@ export const Sidebar = memo(function Sidebar({
                       </span>
                     </button>
                     {(expandedDesktop || mobileOpen) && (
-                      <button
-                        type="button"
-                        onClick={() => onDeletePlaylist(pl.id)}
-                        aria-label={t.deletePlaylist(pl.name)}
-                        className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1.5 rounded-md text-[#8B7FA8] hover:text-[#F87171] transition-opacity shrink-0"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        {onEditPlaylist && (
+                          <button
+                            type="button"
+                            onClick={() => onEditPlaylist(pl.id)}
+                            aria-label={`Editar ${pl.name}`}
+                            className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1.5 rounded-md text-[#8B7FA8] hover:text-[#C084FC] transition-opacity"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onDeletePlaylist(pl.id)}
+                          aria-label={t.deletePlaylist(pl.name)}
+                          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1.5 rounded-md text-[#8B7FA8] hover:text-[#F87171] transition-opacity"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     )}
                   </div>
                 );

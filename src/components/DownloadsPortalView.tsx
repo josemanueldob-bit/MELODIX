@@ -40,7 +40,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v1.9.4',
+  version: 'v1.9.5',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -59,7 +59,22 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v1.9.4 · Versión actual',
+    version: 'v1.9.5 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Playlists más cómodas, nuevos ajustes móviles y reproductor mucho más fluido',
+    bullets: [
+      'Mantén pulsada una canción dentro de una playlist para arrastrarla y cambiarla de orden, con vibración suave y guardado automático.',
+      'En tu biblioteca del móvil, mantén pulsada la portada de una playlist (o de Mis favoritos) para descargarla entera y escucharla sin conexión, con barra de progreso y marca verde al terminar.',
+      'Nuevos botones de Reproducir, Reproducir aleatoria y Descargar offline dentro de cada playlist y en Mis favoritos.',
+      'Nuevos Ajustes en móvil organizados por secciones, con tarjeta de perfil, barra real de almacenamiento, botón de Borrar caché y menús inferiores adaptados a cada tema.',
+      'Corregidos los paneles de Ajustes y Biblioteca que se veían transparentes en el tema Cristal.',
+      'Adelantar, atrasar o pausar la canción ya no hace saltos ni parpadeos en la barra de progreso ni en la letra.',
+      'Deslizar hacia arriba para abrir el reproductor en móvil ahora es más fluido y sin parpadeos ni flashes al arrancar el fondo animado.',
+      'Inicio más limpio: se quitaron la barra de géneros, el texto «Streaming completo en vivo» y la barra de ánimos y variedad.',
+    ],
+  },
+  {
+    version: 'v1.9.4',
     date: 'Diciembre 2026',
     title: 'Más fluida en móvil, menos batería y arranque de canciones más rápido',
     bullets: [

@@ -234,10 +234,41 @@ export function LyricsView({
   const [translating, setTranslating] = useState(false);
   const [translationError, setTranslationError] = useState('');
   const [lyricOffsetSec, setLyricOffsetSec] = useState<number>(() => loadLyricOffset(track?.id));
+  const [scrubTimeSec, setScrubTimeSec] = useState<number | null>(null);
+  const scrubTimeRef = useRef<number | null>(null);
+  const isPointerScrubbingRef = useRef(false);
+  const scrubClearFrameRef = useRef<number | null>(null);
 
   useEffect(() => {
     setLyricOffsetSec(loadLyricOffset(track?.id));
+    scrubTimeRef.current = null;
+    isPointerScrubbingRef.current = false;
+    setScrubTimeSec(null);
   }, [track?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (scrubClearFrameRef.current !== null) {
+        window.cancelAnimationFrame(scrubClearFrameRef.current);
+        scrubClearFrameRef.current = null;
+      }
+    };
+  }, []);
+
+  const commitScrub = useCallback(() => {
+    isPointerScrubbingRef.current = false;
+    const target = scrubTimeRef.current;
+    if (target === null) return;
+    scrubTimeRef.current = null;
+    onSeek(target);
+    if (scrubClearFrameRef.current !== null) {
+      window.cancelAnimationFrame(scrubClearFrameRef.current);
+    }
+    scrubClearFrameRef.current = window.requestAnimationFrame(() => {
+      scrubClearFrameRef.current = null;
+      setScrubTimeSec(null);
+    });
+  }, [onSeek]);
 
   const adjustLyricOffset = useCallback(
     (deltaOrReset: number | 'reset') => {
@@ -738,7 +769,9 @@ export function LyricsView({
     () => parseLrc(payload?.syncedLyrics, track?.durationSec),
     [payload?.syncedLyrics, track?.durationSec],
   );
-  const adjustedTimeSec = Math.max(0, currentTimeSec + lyricOffsetSec);
+  const isScrubbing = scrubTimeSec !== null;
+  const displayTimeSec = isScrubbing ? scrubTimeSec : currentTimeSec;
+  const adjustedTimeSec = Math.max(0, displayTimeSec + lyricOffsetSec);
   const activeIndex = useMemo(
     () => getActiveLyricIndex(syncedLines, adjustedTimeSec),
     [syncedLines, adjustedTimeSec],
@@ -822,14 +855,14 @@ export function LyricsView({
   void canvasPrimaryHex;
 
   useEffect(() => {
-    if (activeIndex < 0) return;
+    if (activeIndex < 0 || isScrubbing) return;
     const behavior = preferences.reducedMotion ? 'auto' : 'smooth';
     if (window.innerWidth >= 1024 && desktopActiveLineRef.current) {
       desktopActiveLineRef.current.scrollIntoView({ block: 'center', behavior });
     } else if (mobileLyricsActive && mobileActiveLineRef.current) {
       mobileActiveLineRef.current.scrollIntoView({ block: 'center', behavior });
     }
-  }, [activeIndex, preferences.reducedMotion, mobileLyricsActive]);
+  }, [activeIndex, isScrubbing, preferences.reducedMotion, mobileLyricsActive]);
 
   const handleManualSearch = (e: FormEvent) => {
     e.preventDefault();
@@ -929,7 +962,7 @@ export function LyricsView({
   const midB = Math.round((b + darkerB) / 2);
 
   const duration = track.durationSec || 0;
-  const clampedTime = Math.min(currentTimeSec, duration || 1);
+  const clampedTime = Math.min(displayTimeSec, duration || 1);
   const seekPercent = duration > 0 ? Math.min(100, Math.max(0, (clampedTime / duration) * 100)) : 0;
 
   const mobileContextLabel =
@@ -1246,7 +1279,7 @@ export function LyricsView({
               className="w-full flex items-center justify-between gap-3 py-0.5 text-left group"
             >
               <span className="text-[16px] font-semibold text-white/95 group-hover:text-white truncate">
-                {proLyricsEnabled && syncedLines.length > 0 && activeIndex >= 0 ? (
+                {proLyricsEnabled && syncedLines.length > 0 && activeIndex >= 0 && !isScrubbing ? (
                   <KaraokeLyricLine
                     line={syncedLines[activeIndex]}
                     currentTimeSec={adjustedTimeSec}
@@ -1541,20 +1574,43 @@ export function LyricsView({
           </div>
 
           {/* Seek Bar */}
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-1.5" data-no-swipe="true">
             <input
               type="range"
               min={0}
               max={duration || 1}
-              step={1}
+              step={0.1}
               value={clampedTime}
-              onChange={(e) => onSeek(Number(e.target.value))}
+              data-no-swipe="true"
+              onPointerDown={() => {
+                isPointerScrubbingRef.current = true;
+              }}
+              onTouchStart={() => {
+                isPointerScrubbingRef.current = true;
+              }}
+              onChange={(e) => {
+                const nextSec = Number(e.target.value);
+                if (!isPointerScrubbingRef.current) {
+                  scrubTimeRef.current = null;
+                  setScrubTimeSec(null);
+                  onSeek(nextSec);
+                  return;
+                }
+                scrubTimeRef.current = nextSec;
+                setScrubTimeSec(nextSec);
+              }}
+              onPointerUp={commitScrub}
+              onPointerCancel={commitScrub}
+              onTouchEnd={commitScrub}
+              onTouchCancel={commitScrub}
+              onKeyUp={commitScrub}
+              onBlur={commitScrub}
               aria-label="Posición de reproducción"
               style={{ '--slider-progress': `${seekPercent}%` } as CSSProperties}
-              className="spotify-slider w-full"
+              className="spotify-slider w-full touch-none"
             />
             <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-white/75">
-              <span>{formatDuration(currentTimeSec)}</span>
+              <span>{formatDuration(displayTimeSec)}</span>
               <span>{formatDuration(duration)}</span>
             </div>
           </div>
