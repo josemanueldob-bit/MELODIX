@@ -21,6 +21,7 @@ import {
   latinCatalogStore,
   type LatinArtistRecord,
 } from './server/latinCatalog.ts';
+import { attachTogetherWebSocketServer } from './server/togetherWs.ts';
 import { normalizeMusicGenre } from './src/utils/genre.ts';
 import {
   buildCleanStreamQuery,
@@ -1927,6 +1928,47 @@ function dedupeTracks(lists: ApiTrack[][]): ApiTrack[] {
 export async function startServer() {
   const app = express();
   app.use(express.json({ limit: '64kb' }));
+
+  // Lightweight anti-bot rate limiter for metadata API routes (invisible to normal listeners)
+  const apiRateBuckets = new Map<string, { count: number; resetAt: number }>();
+  const API_RATE_WINDOW_MS = 60_000;
+  const API_RATE_MAX_REQUESTS = 180;
+  app.use('/api/music', (req: Request, res: Response, next) => {
+    if (
+      req.path === '/stream' ||
+      req.path === '/sc-stream' ||
+      req.path === '/cover' ||
+      req.path === '/warm'
+    ) {
+      next();
+      return;
+    }
+    const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0]?.trim();
+    const clientIp = forwarded || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    if (apiRateBuckets.size > 2000) {
+      for (const [k, v] of apiRateBuckets) {
+        if (v.resetAt <= now) apiRateBuckets.delete(k);
+      }
+      if (apiRateBuckets.size > 2000) {
+        const oldest = apiRateBuckets.keys().next().value;
+        if (oldest) apiRateBuckets.delete(oldest);
+      }
+    }
+    const bucket = apiRateBuckets.get(clientIp);
+    if (!bucket || bucket.resetAt <= now) {
+      apiRateBuckets.set(clientIp, { count: 1, resetAt: now + API_RATE_WINDOW_MS });
+      next();
+      return;
+    }
+    bucket.count += 1;
+    if (bucket.count > API_RATE_MAX_REQUESTS) {
+      res.setHeader('Retry-After', String(Math.ceil((bucket.resetAt - now) / 1000)));
+      res.status(429).json({ error: 'Demasiadas peticiones seguidas. Espera un momento.' });
+      return;
+    }
+    next();
+  });
 
   // Lightweight gzip compression for JSON/text/JS/SVG responses (skips binary audio/image streams)
   app.use((req: Request, res: Response, next) => {
@@ -5111,7 +5153,7 @@ export async function startServer() {
             url.searchParams.set('artist_name', track.artist);
             const lrRes = await fetch(url.toString(), {
               signal: AbortSignal.timeout(1600),
-              headers: { 'User-Agent': 'MeloDix/1.7.0 (LyricsSearch)' },
+              headers: { 'User-Agent': 'MeloDix/1.8.0 (LyricsSearch)' },
             });
             if (lrRes.ok) {
               const lrData = (await lrRes.json()) as { plainLyrics?: string; syncedLyrics?: string };
@@ -5725,7 +5767,7 @@ export async function startServer() {
             checkedAt: Date.now(),
             available: Boolean(apkAsset?.browser_download_url),
             downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-            version: release.tag_name || 'v1.7.0',
+            version: release.tag_name || 'v1.8.0',
             sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
             releasesPageUrl: release.html_url || releasesPageUrl,
             actionsPageUrl,
@@ -5750,7 +5792,7 @@ export async function startServer() {
       checkedAt: Date.now(),
       available: false,
       downloadUrl: fallbackUrl,
-      version: 'v1.7.0',
+      version: 'v1.8.0',
       sizeBytes: null,
       releasesPageUrl,
       actionsPageUrl,
@@ -5780,6 +5822,7 @@ export async function startServer() {
   app.get('/descargas', servePortalPage);
 
   const httpServer = http.createServer(app);
+  attachTogetherWebSocketServer(httpServer, APP_ROOT);
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

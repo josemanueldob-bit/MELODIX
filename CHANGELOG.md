@@ -1,5 +1,14 @@
 # Historial de cambios de MeloDix
 
+## v1.8.0
+
+### Novedades y mejoras
+- **Play/Pausa instantáneo en móvil**: respuesta táctil inmediata al soltar el botón (`pointerup` sin retardo de clic sintetizado y sin doble disparo), `touch-action: manipulation`, animaciones GPU más ligeras y aislamiento de botones (`data-no-swipe`) para que un pequeño movimiento del dedo no convierta la pulsación en arrastre.
+- **Deslizamiento hacia arriba del mini-reproductor sin parpadeos**: eliminado el redibujado de `border-radius` en cada fotograma, coordenadas subpíxel fluidas con `translate3d`, capa GPU aislada (`backface-visibility` y `contain`), precarga anticipada de la vista de Letras y entrega sincronizada con doble `requestAnimationFrame` + fundido suave para eliminar el pantallazo negro.
+- **Optimización de Firebase y seguridad**: consolidación del envío de escuchas por canción/pausa/cierre de pestaña, eliminación de lecturas redundantes en sincronización y salas **Together**, heartbeat reducido y pausado en segundo plano, reglas `firestore.rules` reforzadas y desplegadas, y limitador anti-bots en metadatos del servidor (sin afectar streams ni portadas).
+- **Catálogo español restaurado**: regenerado `data/spanish-catalog.json` con 68 artistas, 4.622 lanzamientos y 14.067 pistas únicas.
+- **Versión global v1.8.0**: actualizada en `package.json`, `vite.config.ts`, `appUpdate.ts`, `AboutView`, `DownloadsPortalView`, `standaloneApi.ts` y `server.ts`.
+
 ## v1.7.0
 
 ### Novedades y mejoras

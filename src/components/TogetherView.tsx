@@ -311,6 +311,11 @@ export function TogetherView({
     };
   }, [user]);
 
+  const roomsRef = useRef(rooms);
+  useEffect(() => {
+    roomsRef.current = rooms;
+  }, [rooms]);
+
   // Subscribe to selected room live details + presence heartbeat
   useEffect(() => {
     if (!user || !selectedRoomId) {
@@ -321,27 +326,36 @@ export function TogetherView({
       return;
     }
 
-    const unsub = subscribeRoomLive(selectedRoomId, {
-      onRoom: (r) => setLiveRoom(r),
-      onParticipants: setRoomParticipants,
-      onQueue: setRoomQueue,
-      onReactions: setRoomReactions,
-    });
+    const seedRoom = roomsRef.current.find((r) => r.id === selectedRoomId) ?? null;
+    const unsub = subscribeRoomLive(
+      selectedRoomId,
+      {
+        onRoom: (r) => setLiveRoom(r),
+        onParticipants: setRoomParticipants,
+        onQueue: setRoomQueue,
+        onReactions: setRoomReactions,
+      },
+      { user, seedRoom },
+    );
 
-    const currentRoomMeta = rooms.find((r) => r.id === selectedRoomId);
-    const role: 'host' | 'guest' = currentRoomMeta?.ownerId === user.uid ? 'host' : 'guest';
-    void updateRoomPresence(selectedRoomId, user, role, true);
+    const resolveRole = (): 'host' | 'guest' => {
+      const currentRoomMeta = roomsRef.current.find((r) => r.id === selectedRoomId);
+      return currentRoomMeta?.ownerId === user.uid ? 'host' : 'guest';
+    };
+
+    void updateRoomPresence(selectedRoomId, user, resolveRole(), true);
 
     const hb = window.setInterval(() => {
-      void updateRoomPresence(selectedRoomId, user, role, true);
-    }, 25_000);
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void updateRoomPresence(selectedRoomId, user, resolveRole(), true);
+    }, 60_000);
 
     return () => {
       window.clearInterval(hb);
-      void updateRoomPresence(selectedRoomId, user, role, false);
+      void updateRoomPresence(selectedRoomId, user, resolveRole(), false);
       unsub();
     };
-  }, [user, selectedRoomId, rooms]);
+  }, [user, selectedRoomId]);
 
   // Subscribe to selected shared playlist details
   useEffect(() => {

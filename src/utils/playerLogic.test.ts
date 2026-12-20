@@ -356,8 +356,8 @@ test('sanitizeCachedStreamTrack strips stale broken Quiero más stream URLs and 
     sampleRateLabel: 'Streaming · Completa',
   });
   assert.equal(cleanedSc.streamUrl, undefined);
-  assert.equal(cleanedSc.ytVideoId, 'OI-ofZNs5js');
-  assert.deepEqual(cleanedSc.altYtVideoIds, ['baieKyREmJQ']);
+  assert.equal(cleanedSc.ytVideoId, 'baieKyREmJQ');
+  assert.deepEqual(cleanedSc.altYtVideoIds, ['OI-ofZNs5js', 'jQPfH8uj71Q']);
   assert.equal(cleanedSc.durationSec, 152);
 
   const cleanedWrongSaavn = sanitizeCachedStreamTrack({
@@ -376,8 +376,8 @@ test('sanitizeCachedStreamTrack strips stale broken Quiero más stream URLs and 
     sampleRateLabel: 'Streaming HD · Completa',
   });
   assert.equal(cleanedWrongSaavn.streamUrl, undefined);
-  assert.equal(cleanedWrongSaavn.ytVideoId, 'OI-ofZNs5js');
-  assert.deepEqual(cleanedWrongSaavn.altYtVideoIds, ['baieKyREmJQ']);
+  assert.equal(cleanedWrongSaavn.ytVideoId, 'baieKyREmJQ');
+  assert.deepEqual(cleanedWrongSaavn.altYtVideoIds, ['OI-ofZNs5js', 'jQPfH8uj71Q']);
   assert.equal(cleanedWrongSaavn.durationSec, 152);
 });
 

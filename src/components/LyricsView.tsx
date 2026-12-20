@@ -11,6 +11,7 @@ import {
   useState,
   type CSSProperties,
   type FormEvent,
+  type PointerEvent,
 } from 'react';
 import {
   AlignCenter,
@@ -237,6 +238,35 @@ export function LyricsView({
   const desktopActiveLineRef = useRef<HTMLButtonElement | null>(null);
   const mobileActiveLineRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const touchPlayDownRef = useRef<{ id: number; x: number; y: number } | null>(null);
+  const lastTouchPlayToggleAtRef = useRef(0);
+
+  const handlePlayPointerDown = useCallback((e: PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType !== 'touch') return;
+    touchPlayDownRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  }, []);
+
+  const handlePlayPointerCancel = useCallback(() => {
+    touchPlayDownRef.current = null;
+  }, []);
+
+  const handlePlayPointerUp = useCallback(
+    (e: PointerEvent<HTMLButtonElement>) => {
+      if (e.pointerType !== 'touch') return;
+      const start = touchPlayDownRef.current;
+      touchPlayDownRef.current = null;
+      if (!start || start.id !== e.pointerId) return;
+      if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 18) return;
+      lastTouchPlayToggleAtRef.current = performance.now();
+      onTogglePlay();
+    },
+    [onTogglePlay],
+  );
+
+  const handlePlayClick = useCallback(() => {
+    if (performance.now() - lastTouchPlayToggleAtRef.current < 450) return;
+    onTogglePlay();
+  }, [onTogglePlay]);
 
   const totalListenedSec = useMemo(
     () => listeningEvents.reduce((acc, ev) => acc + (ev.listenedSec || 0), 0),
@@ -1146,7 +1176,7 @@ export function LyricsView({
               onClick={onToggleShuffle}
               aria-label={shuffle ? 'Desactivar aleatorio' : 'Activar aleatorio'}
               aria-pressed={shuffle}
-              className={`relative p-2.5 transition-colors ${
+              className={`relative p-2.5 touch-manipulation transition-colors ${
                 shuffle ? 'text-[#C084FC]' : 'text-white/75 hover:text-white'
               }`}
             >
@@ -1160,16 +1190,19 @@ export function LyricsView({
               type="button"
               onClick={onPrev}
               aria-label="Canción anterior"
-              className="p-2.5 text-white hover:scale-105 active:scale-95 transition-transform"
+              className="p-2.5 touch-manipulation text-white hover:scale-105 active:scale-95 transition-transform duration-100"
             >
               <SkipBack className="h-8 w-8 fill-current" />
             </button>
 
             <button
               type="button"
-              onClick={onTogglePlay}
+              onPointerDown={handlePlayPointerDown}
+              onPointerUp={handlePlayPointerUp}
+              onPointerCancel={handlePlayPointerCancel}
+              onClick={handlePlayClick}
               aria-label={isPlaying ? 'Pausar' : 'Reproducir'}
-              className="h-[72px] w-[72px] rounded-full bg-white text-[#0E1016] hover:scale-[1.04] active:scale-95 shadow-[0_14px_34px_rgba(0,0,0,0.48)] flex items-center justify-center transition-transform shrink-0"
+              className="h-[72px] w-[72px] rounded-full bg-white text-[#0E1016] touch-manipulation select-none hover:scale-[1.04] active:scale-95 shadow-[0_14px_34px_rgba(0,0,0,0.48)] flex items-center justify-center transition-transform duration-100 shrink-0"
             >
               {isPlaying ? (
                 <Pause className="h-8 w-8 fill-current" />
@@ -1182,7 +1215,7 @@ export function LyricsView({
               type="button"
               onClick={onNext}
               aria-label="Siguiente canción"
-              className="p-2.5 text-white hover:scale-105 active:scale-95 transition-transform"
+              className="p-2.5 touch-manipulation text-white hover:scale-105 active:scale-95 transition-transform duration-100"
             >
               <SkipForward className="h-8 w-8 fill-current" />
             </button>
@@ -1191,7 +1224,7 @@ export function LyricsView({
               type="button"
               onClick={onCycleRepeat}
               aria-label={`Repetición: ${repeatMode}`}
-              className={`relative p-2.5 transition-colors ${
+              className={`relative p-2.5 touch-manipulation transition-colors ${
                 repeatMode !== 'off' ? 'text-[#C084FC]' : 'text-white/75 hover:text-white'
               }`}
             >

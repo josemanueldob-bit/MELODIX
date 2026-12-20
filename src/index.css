@@ -827,12 +827,16 @@ body.melodix-native {
 
   button,
   a,
-  input,
   select,
-  textarea,
   [role="button"],
   [role="tab"] {
     touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  input,
+  textarea {
+    touch-action: auto;
     -webkit-tap-highlight-color: transparent;
   }
 
@@ -1598,7 +1602,8 @@ select,
 [contenteditable="true"],
 [contenteditable=""],
 .select-text {
-  -webkit-user-select: text;
-  user-select: text;
+  -webkit-user-select: text !important;
+  user-select: text !important;
+  -webkit-touch-callout: default !important;
 }
 

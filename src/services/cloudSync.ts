@@ -392,7 +392,7 @@ export async function syncUserPreferences(
   }
 }
 
-export async function syncPlaylistUpsert(uidRaw: string, playlist: Playlist, _isNew = false): Promise<void> {
+export async function syncPlaylistUpsert(uidRaw: string, playlist: Playlist, isNew = false): Promise<void> {
   const uid = safeId(uidRaw);
   const pid = safeId(playlist.id);
   const path = `users/${uid}/playlists/${pid}`;
@@ -404,25 +404,36 @@ export async function syncPlaylistUpsert(uidRaw: string, playlist: Playlist, _is
   const cleanName = clip(playlist.name.trim() || 'Lista', 100, 'Lista');
   const cleanDesc = clip((playlist.description ?? '').trim() || 'Lista personalizada', 240, 'Lista personalizada');
 
+  const updatePayload = {
+    name: cleanName,
+    description: cleanDesc,
+    trackIds: boundedTrackIds,
+    updatedAt: serverTimestamp(),
+  };
+
   try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
+    if (isNew) {
       await setDoc(ref, {
         id: pid,
         ownerId: uid,
-        name: cleanName,
-        description: cleanDesc,
-        trackIds: boundedTrackIds,
+        ...updatePayload,
         createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
-    } else {
-      await updateDoc(ref, {
-        name: cleanName,
-        description: cleanDesc,
-        trackIds: boundedTrackIds,
-        updatedAt: serverTimestamp(),
-      });
+      return;
+    }
+    try {
+      await updateDoc(ref, updatePayload);
+    } catch (updateErr) {
+      if (isMissingOrPermissionError(updateErr)) {
+        await setDoc(ref, {
+          id: pid,
+          ownerId: uid,
+          ...updatePayload,
+          createdAt: serverTimestamp(),
+        });
+        return;
+      }
+      throw updateErr;
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -661,32 +672,22 @@ export async function syncFollowedArtistUpsert(
     updatedAt: serverTimestamp(),
   };
 
-  let op: OperationType = OperationType.GET;
+  let op: OperationType = OperationType.UPDATE;
   try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      op = OperationType.CREATE;
-      try {
+    try {
+      await updateDoc(ref, updatePayload);
+    } catch (updateErr) {
+      if (isMissingOrPermissionError(updateErr)) {
+        op = OperationType.CREATE;
         await setDoc(ref, {
           id: aid,
           ownerId: uid,
           ...updatePayload,
           createdAt: serverTimestamp(),
         });
-      } catch (createErr) {
-        if (isMissingOrPermissionError(createErr)) {
-          const retrySnap = await getDoc(ref).catch(() => null);
-          if (retrySnap?.exists()) {
-            op = OperationType.UPDATE;
-            await updateDoc(ref, updatePayload);
-            return;
-          }
-        }
-        throw createErr;
+        return;
       }
-    } else {
-      op = OperationType.UPDATE;
-      await updateDoc(ref, updatePayload);
+      throw updateErr;
     }
   } catch (error) {
     handleFirestoreError(error, op, path);

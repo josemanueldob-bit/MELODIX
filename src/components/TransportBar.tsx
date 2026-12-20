@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { memo, useEffect, useRef, type CSSProperties, type MouseEvent } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import {
   ChevronDown,
   Heart,
@@ -111,10 +111,17 @@ export const TransportBar = memo(function TransportBar({
   onOpenNowPlayingRef.current = onOpenNowPlaying;
   onPrefetchNowPlayingRef.current = onPrefetchNowPlaying;
 
+  // Keeps the rising sheet mounted across the LyricsView mount commit to eliminate blank/black flashes
+  const [sheetHolding, setSheetHolding] = useState(false);
+
   const swipeOpenedRef = useRef(false);
   const snapTimerRef = useRef<number | null>(null);
+  const handoverTimerRef = useRef<number | null>(null);
+  const handoverRafRef = useRef<number | null>(null);
   const clickResetTimerRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
+  const touchPlayDownRef = useRef<{ id: number; x: number; y: number } | null>(null);
+  const lastTouchPlayToggleAtRef = useRef(0);
   const gestureRef = useRef({
     active: false,
     dragging: false,
@@ -128,6 +135,36 @@ export const TransportBar = memo(function TransportBar({
     maxLiftPx: 680,
     liftPx: 0,
   });
+
+  const handlePlayPointerDown = useCallback((e: PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType !== 'touch' || e.currentTarget.disabled) return;
+    touchPlayDownRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  }, []);
+
+  const handlePlayPointerCancel = useCallback(() => {
+    touchPlayDownRef.current = null;
+  }, []);
+
+  const handlePlayPointerUp = useCallback(
+    (e: PointerEvent<HTMLButtonElement>) => {
+      if (e.pointerType !== 'touch' || e.currentTarget.disabled) return;
+      const start = touchPlayDownRef.current;
+      touchPlayDownRef.current = null;
+      if (!start || start.id !== e.pointerId) return;
+      const moved = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+      if (moved > 18) return;
+      lastTouchPlayToggleAtRef.current = performance.now();
+      onTogglePlay();
+    },
+    [onTogglePlay],
+  );
+
+  const handlePlayClick = useCallback(() => {
+    if (performance.now() - lastTouchPlayToggleAtRef.current < 450) {
+      return;
+    }
+    onTogglePlay();
+  }, [onTogglePlay]);
 
   const applySheetStyles = (liftPx: number, maxLiftPx: number, animateMs = 0, visible = true) => {
     const backdropEl = backdropRef.current;
@@ -144,24 +181,22 @@ export const TransportBar = memo(function TransportBar({
     const isAnimated = animateMs > 0;
     const easeCurve = 'cubic-bezier(0.22, 1, 0.36, 1)';
     const transformTransition = isAnimated ? `transform ${animateMs}ms ${easeCurve}` : 'none';
-    const opacityTransition = isAnimated ? `opacity ${Math.max(140, Math.round(animateMs * 0.85))}ms ease-out` : 'none';
-    const radiusTransition = isAnimated ? `border-radius ${animateMs}ms ${easeCurve}` : 'none';
+    const opacityTransition = isAnimated ? `opacity ${Math.max(130, Math.round(animateMs * 0.8))}ms ease-out` : 'none';
 
-    const topRadius = visible ? Math.round(Math.max(0, 24 * (1 - progress * 1.08))) : 0;
-    const sheetY = Math.round(safeMax - clampedLift);
+    // Sub-pixel translate3d (no live border-radius transitions to prevent mobile GPU re-rasterization flicker)
+    const sheetY = (safeMax - clampedLift).toFixed(1);
 
     if (backdropEl) {
       backdropEl.style.visibility = visible ? 'visible' : 'hidden';
       backdropEl.style.transition = opacityTransition;
-      backdropEl.style.opacity = visible ? String((progress * 0.78).toFixed(3)) : '0';
+      backdropEl.style.opacity = visible ? (progress * 0.78).toFixed(3) : '0';
     }
 
     if (sheetEl) {
       sheetEl.style.visibility = visible ? 'visible' : 'hidden';
-      sheetEl.style.transition = `${transformTransition}, ${radiusTransition}`;
+      sheetEl.style.transition = isAnimated ? `${transformTransition}, ${opacityTransition}` : 'none';
+      sheetEl.style.opacity = visible ? '1' : '0';
       sheetEl.style.transform = `translate3d(0, ${sheetY}px, 0)`;
-      sheetEl.style.borderTopLeftRadius = `${topRadius}px`;
-      sheetEl.style.borderTopRightRadius = `${topRadius}px`;
     }
 
     if (handleEl) {
@@ -169,17 +204,17 @@ export const TransportBar = memo(function TransportBar({
         ? Math.min(1, 0.45 + progress * 2.2) * (1 - Math.max(0, (progress - 0.84) * 6.2))
         : 0;
       handleEl.style.transition = opacityTransition;
-      handleEl.style.opacity = String(Math.max(0, handleOpacity).toFixed(3));
+      handleEl.style.opacity = Math.max(0, handleOpacity).toFixed(3);
     }
 
     if (contentEl) {
       contentEl.style.transition = opacityTransition;
-      contentEl.style.opacity = visible ? String(Math.min(1, 0.18 + progress * 1.08).toFixed(3)) : '0';
+      contentEl.style.opacity = visible ? Math.min(1, 0.24 + progress * 1.05).toFixed(3) : '0';
     }
 
     if (headerEl) {
       headerEl.style.transition = opacityTransition;
-      headerEl.style.opacity = visible ? String(Math.max(0, Math.min(1, (progress - 0.06) * 1.55)).toFixed(3)) : '0';
+      headerEl.style.opacity = visible ? Math.max(0, Math.min(1, (progress - 0.05) * 1.6)).toFixed(3) : '0';
     }
 
     if (coverEl) {
@@ -189,28 +224,46 @@ export const TransportBar = memo(function TransportBar({
     }
 
     if (footerEl) {
-      footerEl.style.transition = `${transformTransition}, ${opacityTransition}, ${radiusTransition}`;
+      footerEl.style.transition = isAnimated ? `${transformTransition}, ${opacityTransition}` : 'none';
       if (visible) {
-        footerEl.style.transform = `translate3d(0, -${Math.round(clampedLift)}px, 0)`;
-        footerEl.style.opacity = String(Math.max(0, Math.min(1, 1 - progress * 2.1)).toFixed(3));
-        footerEl.style.borderTopLeftRadius = `${topRadius}px`;
-        footerEl.style.borderTopRightRadius = `${topRadius}px`;
+        footerEl.style.transform = `translate3d(0, -${clampedLift.toFixed(1)}px, 0)`;
+        footerEl.style.opacity = Math.max(0, Math.min(1, 1 - progress * 2.6)).toFixed(3);
         footerEl.style.zIndex = '40';
         footerEl.style.touchAction = 'none';
       } else {
         footerEl.style.transform = 'translate3d(0, 0, 0)';
         footerEl.style.opacity = '1';
-        footerEl.style.borderTopLeftRadius = '0px';
-        footerEl.style.borderTopRightRadius = '0px';
         footerEl.style.zIndex = '';
         footerEl.style.touchAction = 'pan-x';
       }
     }
   };
 
-  // Reset the overlay cleanly once App flips hideOnMobile to true (LyricsView mounted) or track clears
+  // Hold the completed sheet over LyricsView for 2 painted frames then fade out gently so zero flash occurs
   useEffect(() => {
-    if (hideOnMobile || !currentTrack) {
+    if (handoverTimerRef.current !== null) {
+      window.clearTimeout(handoverTimerRef.current);
+      handoverTimerRef.current = null;
+    }
+    if (handoverRafRef.current !== null) {
+      window.cancelAnimationFrame(handoverRafRef.current);
+      handoverRafRef.current = null;
+    }
+
+    if (!currentTrack) {
+      const g = gestureRef.current;
+      g.active = false;
+      g.dragging = false;
+      g.pendingOpen = false;
+      g.liftPx = 0;
+      g.velocityY = 0;
+      swipeOpenedRef.current = false;
+      setSheetHolding(false);
+      applySheetStyles(0, g.maxLiftPx, 0, false);
+      return;
+    }
+
+    if (hideOnMobile) {
       if (snapTimerRef.current !== null) {
         window.clearTimeout(snapTimerRef.current);
         snapTimerRef.current = null;
@@ -220,13 +273,54 @@ export const TransportBar = memo(function TransportBar({
         rafRef.current = null;
       }
       const g = gestureRef.current;
+      const cameFromSwipe = g.pendingOpen || swipeOpenedRef.current || sheetHolding;
       g.active = false;
       g.dragging = false;
       g.pendingOpen = false;
       g.liftPx = 0;
       g.velocityY = 0;
-      applySheetStyles(0, g.maxLiftPx, 0, false);
+
+      if (cameFromSwipe && sheetRef.current) {
+        // Keep the sheet fully covering the viewport while LyricsView paints underneath
+        applySheetStyles(g.maxLiftPx, g.maxLiftPx, 0, true);
+        handoverRafRef.current = window.requestAnimationFrame(() => {
+          handoverRafRef.current = window.requestAnimationFrame(() => {
+            handoverRafRef.current = null;
+            const sheetEl = sheetRef.current;
+            const backdropEl = backdropRef.current;
+            if (sheetEl) {
+              sheetEl.style.transition = 'opacity 140ms ease-out';
+              sheetEl.style.opacity = '0';
+            }
+            if (backdropEl) {
+              backdropEl.style.transition = 'opacity 140ms ease-out';
+              backdropEl.style.opacity = '0';
+            }
+            handoverTimerRef.current = window.setTimeout(() => {
+              handoverTimerRef.current = null;
+              applySheetStyles(0, g.maxLiftPx, 0, false);
+              setSheetHolding(false);
+            }, 150);
+          });
+        });
+      } else {
+        setSheetHolding(false);
+        applySheetStyles(0, g.maxLiftPx, 0, false);
+      }
+    } else if (sheetHolding) {
+      setSheetHolding(false);
+      applySheetStyles(0, gestureRef.current.maxLiftPx, 0, false);
     }
+    return () => {
+      if (handoverTimerRef.current !== null) {
+        window.clearTimeout(handoverTimerRef.current);
+        handoverTimerRef.current = null;
+      }
+      if (handoverRafRef.current !== null) {
+        window.cancelAnimationFrame(handoverRafRef.current);
+        handoverRafRef.current = null;
+      }
+    };
   }, [hideOnMobile, currentTrack]);
 
   // Pre-attach non-passive touch listeners so vertical finger tracking is 1:1 with zero scroll hijack or React re-renders
@@ -260,15 +354,15 @@ export const TransportBar = memo(function TransportBar({
       if (!hasTrackRef.current || hideOnMobileRef.current || !onOpenNowPlayingRef.current) return;
       if (window.innerWidth >= 1024) return;
       const target = e.target as HTMLElement | null;
-      if (target?.closest('input[type="range"]')) return;
+      if (target?.closest('[data-no-swipe="true"], input[type="range"]')) return;
       const touch = e.touches[0];
       if (!touch) return;
 
-      // Start loading LyricsView chunk right when finger touches down
+      // Ensure LyricsView chunk is loaded (usually already prefetched on track load)
       onPrefetchNowPlayingRef.current?.();
       clearTimers();
 
-      const barHeight = Math.round(el.getBoundingClientRect().height) || 68;
+      const barHeight = el.offsetHeight || 68;
       const maxLiftPx = Math.max(240, window.innerHeight - barHeight);
       const now = performance.now();
       const g = gestureRef.current;
@@ -345,13 +439,14 @@ export const TransportBar = memo(function TransportBar({
         swipeOpenedRef.current = true;
         g.pendingOpen = true;
         const remaining = Math.max(0, g.maxLiftPx - finalLift);
-        const speed = Math.max(1.2, Math.abs(g.velocityY));
-        const durationMs = Math.max(150, Math.min(260, Math.round(remaining / speed)));
+        const speed = Math.max(1.25, Math.abs(g.velocityY));
+        const durationMs = Math.max(145, Math.min(240, Math.round(remaining / speed)));
         applySheetStyles(g.maxLiftPx, g.maxLiftPx, durationMs, true);
 
         snapTimerRef.current = window.setTimeout(() => {
           snapTimerRef.current = null;
-          // Open Now Playing while keeping the sheet pinned at full height until hideOnMobile flips
+          // Hold sheet mounted seamlessly across the commit where LyricsView appears underneath
+          setSheetHolding(true);
           onOpenNowPlayingRef.current?.();
           if (clickResetTimerRef.current !== null) {
             window.clearTimeout(clickResetTimerRef.current);
@@ -359,19 +454,20 @@ export const TransportBar = memo(function TransportBar({
           clickResetTimerRef.current = window.setTimeout(() => {
             clickResetTimerRef.current = null;
             swipeOpenedRef.current = false;
-          }, 320);
+          }, 360);
           // Safety cleanup in case the view did not switch to lyrics
           snapTimerRef.current = window.setTimeout(() => {
             snapTimerRef.current = null;
             if (!hideOnMobileRef.current) {
               g.pendingOpen = false;
               g.liftPx = 0;
+              setSheetHolding(false);
               applySheetStyles(0, g.maxLiftPx, 0, false);
             }
-          }, 420);
-        }, Math.max(120, durationMs - 20));
+          }, 520);
+        }, durationMs);
       } else {
-        const durationMs = Math.max(160, Math.min(240, Math.round(140 + (finalLift / g.maxLiftPx) * 140)));
+        const durationMs = Math.max(150, Math.min(230, Math.round(130 + (finalLift / g.maxLiftPx) * 130)));
         applySheetStyles(0, g.maxLiftPx, durationMs, true);
         snapTimerRef.current = window.setTimeout(() => {
           snapTimerRef.current = null;
@@ -416,7 +512,7 @@ export const TransportBar = memo(function TransportBar({
     }
   };
 
-  const canSwipeSheet = !hideOnMobile && Boolean(currentTrack);
+  const canSwipeSheet = (!hideOnMobile || sheetHolding) && Boolean(currentTrack);
 
   return (
     <>
@@ -427,33 +523,35 @@ export const TransportBar = memo(function TransportBar({
             ref={backdropRef}
             aria-hidden="true"
             className="lg:hidden pointer-events-none fixed inset-0 z-[38] bg-[#06030C]"
-            style={{ visibility: 'hidden', opacity: 0 }}
+            style={{ visibility: 'hidden', opacity: 0, backfaceVisibility: 'hidden' }}
           />
 
           {/* Pre-mounted GPU-composited rising Now Playing sheet anchored seamlessly to the mini-player */}
           <div
             ref={sheetRef}
             aria-hidden="true"
-            className="lg:hidden pointer-events-none fixed inset-0 z-[39] overflow-hidden flex flex-col border-t border-white/15 bg-[#0E061E] shadow-[0_-18px_48px_rgba(0,0,0,0.72)] will-change-transform"
+            className="lg:hidden pointer-events-none fixed inset-0 z-[39] overflow-hidden flex flex-col rounded-t-[24px] border-t border-white/15 bg-[#120726] shadow-[0_-18px_48px_rgba(0,0,0,0.72)] will-change-transform"
             style={{
               visibility: 'hidden',
+              opacity: 0,
               transform: 'translate3d(0, 100%, 0)',
-              borderTopLeftRadius: '24px',
-              borderTopRightRadius: '24px',
+              backfaceVisibility: 'hidden',
+              contain: 'layout style paint',
             }}
           >
             {/* Lightweight ambient cover tint (no live blur filter while dragging for 60fps on mobile) */}
             <img
               src={currentTrack.coverUrl || FALLBACK_ART}
               alt=""
+              decoding="async"
               referrerPolicy="no-referrer"
-              className="absolute inset-0 h-full w-full object-cover scale-125 opacity-22"
+              className="absolute inset-0 h-full w-full object-cover scale-125 opacity-20"
             />
             <div
               className="absolute inset-0"
               style={{
                 background:
-                  'radial-gradient(circle at 22% 28%, rgba(124, 58, 237, 0.36) 0%, rgba(34, 14, 68, 0.9) 48%, rgba(14, 6, 30, 0.97) 100%)',
+                  'radial-gradient(circle at 22% 28%, rgba(124, 58, 237, 0.34) 0%, rgba(36, 14, 72, 0.92) 48%, rgba(18, 7, 38, 0.98) 100%)',
               }}
             />
 
@@ -644,6 +742,7 @@ export const TransportBar = memo(function TransportBar({
             <div className="hidden sm:flex items-center gap-1 shrink-0 pl-1">
               <button
                 type="button"
+                data-no-swipe="true"
                 onClick={onToggleFavorite}
                 aria-label={
                   isFavorite
@@ -651,7 +750,7 @@ export const TransportBar = memo(function TransportBar({
                     : bundle.home.addFav(currentTrack.title)
                 }
                 aria-pressed={isFavorite}
-                className={`p-1.5 lg:p-2 rounded-md transition-colors ${
+                className={`p-1.5 lg:p-2 rounded-md touch-manipulation transition-colors ${
                   isFavorite ? 'text-[#C084FC]' : 'text-[#9687BC] hover:text-[#F5F3FF]'
                 }`}
               >
@@ -660,9 +759,10 @@ export const TransportBar = memo(function TransportBar({
               {onOpenAddToPlaylist && (
                 <button
                   type="button"
+                  data-no-swipe="true"
                   onClick={onOpenAddToPlaylist}
                   aria-label={t.addToPlaylist(currentTrack.title)}
-                  className="p-1.5 lg:p-2 rounded-md text-[#9687BC] hover:text-[#F5F3FF] transition-colors"
+                  className="p-1.5 lg:p-2 rounded-md touch-manipulation text-[#9687BC] hover:text-[#F5F3FF] transition-colors"
                 >
                   <ListPlus className="h-4 w-4 lg:h-[18px] lg:w-[18px]" />
                 </button>
@@ -677,6 +777,7 @@ export const TransportBar = memo(function TransportBar({
             {currentTrack && (
               <button
                 type="button"
+                data-no-swipe="true"
                 onClick={onToggleFavorite}
                 aria-label={
                   isFavorite
@@ -684,7 +785,7 @@ export const TransportBar = memo(function TransportBar({
                     : bundle.home.addFav(currentTrack.title)
                 }
                 aria-pressed={isFavorite}
-                className={`sm:hidden p-2 rounded-md transition-colors ${
+                className={`sm:hidden p-2 rounded-md touch-manipulation transition-colors ${
                   isFavorite ? 'text-[#1ED760]' : 'text-[#9687BC] hover:text-[#F5F3FF]'
                 }`}
               >
@@ -694,10 +795,11 @@ export const TransportBar = memo(function TransportBar({
 
             <button
               type="button"
+              data-no-swipe="true"
               onClick={onToggleShuffle}
               aria-label={shuffle ? t.shuffleOn : t.shuffleOff}
               aria-pressed={shuffle}
-              className={`hidden sm:inline-flex p-2 lg:p-2.5 rounded-full transition-colors ${
+              className={`hidden sm:inline-flex p-2 lg:p-2.5 rounded-full touch-manipulation transition-colors ${
                 shuffle ? 'text-[#C084FC] bg-[#241842]' : 'text-[#A79EC4] hover:text-[#F5F3FF]'
               }`}
             >
@@ -706,21 +808,26 @@ export const TransportBar = memo(function TransportBar({
 
             <button
               type="button"
+              data-no-swipe="true"
               onClick={onPrev}
               disabled={!currentTrack}
               aria-label={t.prev}
-              className="hidden sm:inline-flex p-2 lg:p-2.5 rounded-full text-[#E9D5FF] hover:text-white disabled:opacity-40 transition-colors"
+              className="hidden sm:inline-flex p-2 lg:p-2.5 rounded-full touch-manipulation text-[#E9D5FF] hover:text-white disabled:opacity-40 transition-colors"
             >
               <SkipBack className="h-4 w-4 lg:h-5 lg:w-5 fill-current" />
             </button>
 
             <button
               type="button"
-              onClick={onTogglePlay}
+              data-no-swipe="true"
+              onPointerDown={handlePlayPointerDown}
+              onPointerUp={handlePlayPointerUp}
+              onPointerCancel={handlePlayPointerCancel}
+              onClick={handlePlayClick}
               disabled={!currentTrack}
               aria-label={isPlaying ? t.pause : t.play}
               data-testid="transport-play-pause"
-              className="h-9 w-14 sm:h-10 sm:w-16 lg:h-11 lg:w-[4.75rem] rounded-full bg-[#9333EA] hover:bg-[#A855F7] text-white shadow-lg shadow-black/35 flex items-center justify-center disabled:opacity-40 hover:scale-105 active:scale-95 transition-all"
+              className="h-9 w-14 sm:h-10 sm:w-16 lg:h-11 lg:w-[4.75rem] rounded-full bg-[#9333EA] hover:bg-[#A855F7] text-white shadow-lg shadow-black/35 flex items-center justify-center touch-manipulation select-none disabled:opacity-40 hover:scale-105 active:scale-95 transition-transform duration-100"
             >
               {isPlaying ? (
                 <Pause className="h-4 w-4 lg:h-5 lg:w-5 fill-current" />
@@ -731,19 +838,21 @@ export const TransportBar = memo(function TransportBar({
 
             <button
               type="button"
+              data-no-swipe="true"
               onClick={onNext}
               disabled={!currentTrack}
               aria-label={t.next}
-              className="hidden sm:inline-flex p-2 lg:p-2.5 rounded-full text-[#E9D5FF] hover:text-white disabled:opacity-40 transition-colors"
+              className="hidden sm:inline-flex p-2 lg:p-2.5 rounded-full touch-manipulation text-[#E9D5FF] hover:text-white disabled:opacity-40 transition-colors"
             >
               <SkipForward className="h-4 w-4 lg:h-5 lg:w-5 fill-current" />
             </button>
 
             <button
               type="button"
+              data-no-swipe="true"
               onClick={onCycleRepeat}
               aria-label={t.repeatLabel(repeatMode)}
-              className={`hidden sm:inline-flex p-2 lg:p-2.5 rounded-full transition-colors ${
+              className={`hidden sm:inline-flex p-2 lg:p-2.5 rounded-full touch-manipulation transition-colors ${
                 repeatMode !== 'off' ? 'text-[#C084FC] bg-[#241842]' : 'text-[#A79EC4] hover:text-[#F5F3FF]'
               }`}
             >

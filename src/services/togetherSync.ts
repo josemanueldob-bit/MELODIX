@@ -14,6 +14,7 @@ import {
   increment,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -46,6 +47,16 @@ import { createPlaylistRecord } from '../utils/playerLogic';
 import { OperationType, handleFirestoreError } from './firebase';
 import { db } from './firestoreDb';
 import { syncPlaylistUpsert, syncSavedTrack } from './cloudSync';
+import {
+  isTogetherSocketConnected,
+  sendWsPermissionsUpdate,
+  sendWsPlaybackUpdate,
+  sendWsQueueAdd,
+  sendWsQueueApprove,
+  sendWsQueueRemove,
+  sendWsReaction,
+  subscribeTogetherSocket,
+} from './togetherSocket';
 
 export const ALLOWED_ROOM_REACTIONS = ['🔥', '💜', '🎵', '👏', '🤯', '😢', '🕺', '⚡'] as const;
 
@@ -205,6 +216,8 @@ function hydrateCloudTrack(raw: unknown): Track | null {
   };
 }
 
+const FRIEND_IDENTITY_CACHE_KEY = 'melodix_friend_identity_sig_v1';
+
 export async function publishFriendIdentity(user: User): Promise<string> {
   const uid = safeId(user.uid);
   const code = await getUserFriendCode(uid);
@@ -214,12 +227,28 @@ export async function publishFriendIdentity(user: User): Promise<string> {
     'Oyente MeloDix',
   );
   const photoUrl = user.photoURL?.trim() ? clip(user.photoURL.trim(), 600) : undefined;
+  const emailLower = user.email?.trim().toLowerCase() ?? '';
+  const signature = `${uid}|${displayName}|${photoUrl ?? ''}|${emailLower}`;
 
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage.getItem(FRIEND_IDENTITY_CACHE_KEY) === signature) {
+      return code;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+
+  let ok = true;
   const codePath = `friendCodes/${code}`;
   const codeRef = doc(db, 'friendCodes', code);
   try {
-    const snap = await getDoc(codeRef);
-    if (!snap.exists()) {
+    try {
+      await updateDoc(codeRef, {
+        displayName,
+        ...(photoUrl ? { photoUrl } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
       await setDoc(codeRef, {
         code,
         uid,
@@ -227,23 +256,23 @@ export async function publishFriendIdentity(user: User): Promise<string> {
         ...(photoUrl ? { photoUrl } : {}),
         updatedAt: serverTimestamp(),
       });
-    } else {
-      await updateDoc(codeRef, {
-        displayName,
-        ...(photoUrl ? { photoUrl } : {}),
-        updatedAt: serverTimestamp(),
-      });
     }
   } catch (error) {
+    ok = false;
     console.warn(`No se pudo publicar friendCode en ${codePath}:`, error);
   }
 
-  if (user.email?.trim()) {
-    const emailHash = await sha256Hex(user.email.trim().toLowerCase());
+  if (emailLower) {
+    const emailHash = await sha256Hex(emailLower);
     const emailRef = doc(db, 'emailHandles', emailHash);
     try {
-      const snap = await getDoc(emailRef);
-      if (!snap.exists()) {
+      try {
+        await updateDoc(emailRef, {
+          displayName,
+          ...(photoUrl ? { photoUrl } : {}),
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
         await setDoc(emailRef, {
           id: emailHash,
           uid,
@@ -251,15 +280,20 @@ export async function publishFriendIdentity(user: User): Promise<string> {
           ...(photoUrl ? { photoUrl } : {}),
           updatedAt: serverTimestamp(),
         });
-      } else {
-        await updateDoc(emailRef, {
-          displayName,
-          ...(photoUrl ? { photoUrl } : {}),
-          updatedAt: serverTimestamp(),
-        });
       }
     } catch (error) {
+      ok = false;
       console.warn('No se pudo publicar emailHandle:', error);
+    }
+  }
+
+  if (ok) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(FRIEND_IDENTITY_CACHE_KEY, signature);
+      }
+    } catch {
+      // Ignore storage write errors
     }
   }
 
@@ -1286,11 +1320,29 @@ export function subscribeRoomLive(
     onReactions: (reactions: TogetherReaction[]) => void;
     onError?: (err: Error) => void;
   },
+  options?: {
+    user?: User | null;
+    seedRoom?: TogetherRoomRecord | null;
+    seedQueue?: TogetherQueueItem[];
+  },
 ): () => void {
   const rid = safeId(roomId);
-  const unsubRoom = onSnapshot(
-    doc(db, 'togetherRooms', rid),
-    (docSnap) => {
+  let firestoreUnsub: (() => void) | null = null;
+  let wsUnsub: (() => void) | null = null;
+  let disposed = false;
+
+  const stopFirestore = () => {
+    if (firestoreUnsub) {
+      firestoreUnsub();
+      firestoreUnsub = null;
+    }
+  };
+
+  const startFirestore = () => {
+    if (disposed || firestoreUnsub) return;
+    const unsubRoom = onSnapshot(
+      doc(db, 'togetherRooms', rid),
+      (docSnap) => {
       if (!docSnap.exists()) {
         callbacks.onRoom(null);
         return;
@@ -1377,7 +1429,11 @@ export function subscribeRoomLive(
   );
 
   const unsubReactions = onSnapshot(
-    query(collection(db, 'togetherRooms', rid, 'reactions'), limit(30)),
+    query(
+      collection(db, 'togetherRooms', rid, 'reactions'),
+      orderBy('createdAtMs', 'desc'),
+      limit(30),
+    ),
     (snap) => {
       const list: TogetherReaction[] = [];
       snap.forEach((docSnap) => {
@@ -1397,11 +1453,45 @@ export function subscribeRoomLive(
     (err) => callbacks.onError?.(err),
   );
 
+    firestoreUnsub = () => {
+      unsubRoom();
+      unsubParticipants();
+      unsubQueue();
+      unsubReactions();
+    };
+  };
+
+  if (options?.user) {
+    wsUnsub = subscribeTogetherSocket(
+      rid,
+      options.user,
+      {
+        onRoom: callbacks.onRoom,
+        onParticipants: callbacks.onParticipants,
+        onQueue: callbacks.onQueue,
+        onReactions: callbacks.onReactions,
+        onConnectionChange: (connected) => {
+          if (connected) {
+            stopFirestore();
+          }
+        },
+        onFallback: () => {
+          startFirestore();
+        },
+      },
+      {
+        room: options.seedRoom ?? null,
+        queue: options.seedQueue ?? [],
+      },
+    );
+  } else {
+    startFirestore();
+  }
+
   return () => {
-    unsubRoom();
-    unsubParticipants();
-    unsubQueue();
-    unsubReactions();
+    disposed = true;
+    wsUnsub?.();
+    stopFirestore();
   };
 }
 
@@ -1515,12 +1605,26 @@ export async function updateRoomPlaybackState(params: {
 }): Promise<void> {
   const rid = safeId(params.roomId);
   const uid = safeId(params.uid);
+  const positionSec = Math.max(0, Math.min(86400, Number(params.positionSec) || 0));
+
+  // Real-time fast path: broadcast through WebSocket without spending Firestore writes
+  if (
+    sendWsPlaybackUpdate({
+      roomId: rid,
+      track: params.track,
+      isPlaying: Boolean(params.isPlaying),
+      positionSec,
+    })
+  ) {
+    return;
+  }
+
   const nowMs = Date.now();
   try {
     await updateDoc(doc(db, 'togetherRooms', rid), {
       currentTrack: params.track ? serializeTrackForCloud(params.track) : null,
       isPlaying: Boolean(params.isPlaying),
-      positionSec: Math.max(0, Math.min(86400, Number(params.positionSec) || 0)),
+      positionSec,
       syncAt: serverTimestamp(),
       syncTimestampMs: nowMs,
       updatedByUid: uid,
@@ -1547,6 +1651,12 @@ export async function updateRoomPermissions(params: {
   if (params.playbackPermission) payload.playbackPermission = params.playbackPermission;
   if (params.queuePermission) payload.queuePermission = params.queuePermission;
   if (typeof params.isActive === 'boolean') payload.isActive = params.isActive;
+  sendWsPermissionsUpdate({
+    roomId: rid,
+    playbackPermission: params.playbackPermission,
+    queuePermission: params.queuePermission,
+    isActive: params.isActive,
+  });
   try {
     await updateDoc(doc(db, 'togetherRooms', rid), payload);
   } catch (error) {
@@ -1561,6 +1671,8 @@ export async function updateRoomPresence(
   isOnline: boolean,
 ): Promise<void> {
   const rid = safeId(roomId);
+  // WebSocket handles live presence automatically via socket lifecycle
+  if (isTogetherSocketConnected(rid)) return;
   const uid = safeId(user.uid);
   const displayName = clip(
     user.displayName?.trim() || user.email?.split('@')[0] || 'Oyente MeloDix',
@@ -1569,25 +1681,21 @@ export async function updateRoomPresence(
   );
   const photoUrl = user.photoURL?.trim() ? clip(user.photoURL.trim(), 600) : undefined;
   const ref = doc(db, 'togetherRooms', rid, 'participants', uid);
+  const patch = {
+    displayName,
+    ...(photoUrl ? { photoUrl } : {}),
+    isOnline,
+    lastSeen: serverTimestamp(),
+    lastSeenMs: Date.now(),
+  };
   try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
+    try {
+      await updateDoc(ref, patch);
+    } catch {
       await setDoc(ref, {
         uid,
-        displayName,
-        ...(photoUrl ? { photoUrl } : {}),
         role,
-        isOnline,
-        lastSeen: serverTimestamp(),
-        lastSeenMs: Date.now(),
-      });
-    } else {
-      await updateDoc(ref, {
-        displayName,
-        ...(photoUrl ? { photoUrl } : {}),
-        isOnline,
-        lastSeen: serverTimestamp(),
-        lastSeenMs: Date.now(),
+        ...patch,
       });
     }
   } catch {
@@ -1619,6 +1727,21 @@ export async function addTrackToRoomQueue(params: {
   );
   const photoUrl = user.photoURL?.trim() ? clip(user.photoURL.trim(), 600) : undefined;
 
+  const wsItem: TogetherQueueItem = {
+    id: itemId,
+    trackId: String(cloudTrack.id),
+    track,
+    status,
+    orderIndex: maxOrder + 1000,
+    addedByUid: uid,
+    addedByName: displayName,
+    ...(photoUrl ? { addedByPhotoUrl: photoUrl } : {}),
+    createdAtMs: Date.now(),
+  };
+  if (sendWsQueueAdd(rid, wsItem)) {
+    return status;
+  }
+
   try {
     await setDoc(doc(db, 'togetherRooms', rid, 'queue', itemId), {
       id: itemId,
@@ -1641,6 +1764,7 @@ export async function addTrackToRoomQueue(params: {
 export async function approveRoomSuggestion(roomId: string, itemId: string): Promise<void> {
   const rid = safeId(roomId);
   const qid = safeId(itemId);
+  if (sendWsQueueApprove(rid, qid)) return;
   try {
     await updateDoc(doc(db, 'togetherRooms', rid, 'queue', qid), {
       status: 'queued',
@@ -1654,6 +1778,7 @@ export async function approveRoomSuggestion(roomId: string, itemId: string): Pro
 export async function removeRoomQueueItem(roomId: string, itemId: string): Promise<void> {
   const rid = safeId(roomId);
   const qid = safeId(itemId);
+  if (sendWsQueueRemove(rid, qid)) return;
   try {
     await deleteDoc(doc(db, 'togetherRooms', rid, 'queue', qid));
   } catch (error) {
@@ -1665,6 +1790,7 @@ export async function sendRoomReaction(roomId: string, user: User, emoji: string
   const rid = safeId(roomId);
   const uid = safeId(user.uid);
   const reactionId = makeShortId('rx');
+  if (sendWsReaction(rid, reactionId, emoji)) return;
   const displayName = clip(
     user.displayName?.trim() || user.email?.split('@')[0] || 'Oyente MeloDix',
     80,

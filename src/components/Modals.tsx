@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Check,
+  ClipboardPaste,
   ExternalLink,
   FileText,
   Heart,
@@ -61,6 +62,8 @@ export function NewPlaylistModal({ open, onClose, onCreate, onImport }: NewPlayl
   const [importError, setImportError] = useState('');
   const abortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
+  const textInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   useModalEscape(open, () => {
     abortRef.current?.abort();
@@ -282,6 +285,43 @@ export function NewPlaylistModal({ open, onClose, onCreate, onImport }: NewPlayl
     reader.readAsText(file);
   };
 
+  const handlePasteFromClipboard = async (target: 'url' | 'text') => {
+    const focusTarget = () => {
+      if (target === 'url') {
+        urlInputRef.current?.focus();
+      } else {
+        textInputRef.current?.focus();
+      }
+    };
+
+    try {
+      if (!navigator.clipboard?.readText) {
+        focusTarget();
+        setImportError(
+          'Tu navegador bloquea el botón Pegar aquí. Mantén pulsado el cuadro o usa Ctrl+V para pegar.',
+        );
+        return;
+      }
+      const clipText = await navigator.clipboard.readText();
+      if (!clipText.trim()) {
+        focusTarget();
+        setImportError('El portapapeles está vacío.');
+        return;
+      }
+      setImportError('');
+      if (target === 'url') {
+        setUrlInput(clipText.trim());
+      } else {
+        setTextInput((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')}\n${clipText}` : clipText));
+      }
+    } catch {
+      focusTarget();
+      setImportError(
+        'No se pudo leer el portapapeles automáticamente. Mantén pulsado el cuadro o usa Ctrl+V.',
+      );
+    }
+  };
+
   const handleConfirmImport = () => {
     if (importTracks.length === 0) return;
     const finalName = importName.trim() || 'Lista importada';
@@ -447,20 +487,40 @@ export function NewPlaylistModal({ open, onClose, onCreate, onImport }: NewPlayl
 
             {importMethod === 'url' ? (
               <div className="flex flex-col gap-2">
-                <label htmlFor="import-url-input" className="text-xs font-medium text-[#DDD6FE]">
-                  Enlace de YouTube Music, Spotify o Apple Music
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="import-url-input" className="text-xs font-medium text-[#DDD6FE]">
+                    Enlace de YouTube Music, Spotify o Apple Music
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => void handlePasteFromClipboard('url')}
+                    disabled={importLoading}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#3A2E5E] bg-[#1A132F] hover:bg-[#241A42] disabled:opacity-50 text-[11px] font-medium text-[#E9D5FF] transition-colors shrink-0"
+                  >
+                    <ClipboardPaste className="h-3 w-3" aria-hidden="true" />
+                    <span>Pegar</span>
+                  </button>
+                </div>
                 <div className="flex gap-2">
                   <input
+                    ref={urlInputRef}
                     id="import-url-input"
-                    type="url"
+                    type="text"
+                    inputMode="url"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
                     value={urlInput}
                     onChange={(e) => {
                       setUrlInput(e.target.value);
                       if (importError) setImportError('');
                     }}
+                    onPaste={() => {
+                      if (importError) setImportError('');
+                    }}
                     placeholder="https://open.spotify.com/playlist/... o music.apple.com/..."
-                    className="flex-1 min-w-0 rounded-lg border border-[#322952] bg-[#0A0812] px-3 py-2.5 text-sm text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none"
+                    className="flex-1 min-w-0 select-text rounded-lg border border-[#322952] bg-[#0A0812] px-3 py-2.5 text-sm text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none"
                   />
                   <button
                     type="button"
@@ -480,19 +540,30 @@ export function NewPlaylistModal({ open, onClose, onCreate, onImport }: NewPlayl
               </div>
             ) : (
               <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label htmlFor="import-text-input" className="text-xs font-medium text-[#DDD6FE]">
                     Pega una canción por línea
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={importLoading}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#3A2E5E] bg-[#1A132F] hover:bg-[#241A42] text-[11px] font-medium text-[#E9D5FF] transition-colors"
-                  >
-                    <Upload className="h-3 w-3" aria-hidden="true" />
-                    <span>Subir archivo</span>
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handlePasteFromClipboard('text')}
+                      disabled={importLoading}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#3A2E5E] bg-[#1A132F] hover:bg-[#241A42] disabled:opacity-50 text-[11px] font-medium text-[#E9D5FF] transition-colors"
+                    >
+                      <ClipboardPaste className="h-3 w-3" aria-hidden="true" />
+                      <span>Pegar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={importLoading}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#3A2E5E] bg-[#1A132F] hover:bg-[#241A42] disabled:opacity-50 text-[11px] font-medium text-[#E9D5FF] transition-colors"
+                    >
+                      <Upload className="h-3 w-3" aria-hidden="true" />
+                      <span>Subir archivo</span>
+                    </button>
+                  </div>
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -502,15 +573,22 @@ export function NewPlaylistModal({ open, onClose, onCreate, onImport }: NewPlayl
                   />
                 </div>
                 <textarea
+                  ref={textInputRef}
                   id="import-text-input"
                   rows={4}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
                   value={textInput}
                   onChange={(e) => {
                     setTextInput(e.target.value);
                     if (importError) setImportError('');
                   }}
+                  onPaste={() => {
+                    if (importError) setImportError('');
+                  }}
                   placeholder={'Ej.\nBANE - Lucho RK\nLuna - Feid\nDebí Tirar Más Fotos - Bad Bunny'}
-                  className="w-full rounded-lg border border-[#322952] bg-[#0A0812] px-3 py-2 text-xs text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none resize-y"
+                  className="w-full select-text rounded-lg border border-[#322952] bg-[#0A0812] px-3 py-2 text-xs text-[#F5F3FF] placeholder:text-[#7D709E] focus:border-[#A855F7] focus:outline-none resize-y"
                 />
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-[11px] text-[#9E93BC]">

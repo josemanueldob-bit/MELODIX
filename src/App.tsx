@@ -1132,6 +1132,14 @@ export default function App() {
     persistLastPlayedTrack(currentTrack);
   }, [currentTrack, isPlaying, initialCueTrack?.id]);
 
+  useEffect(() => {
+    if (!currentTrack || lyricsPrefetchedRef.current) return;
+    const timer = window.setTimeout(() => {
+      prefetchLyricsView();
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [currentTrack, prefetchLyricsView]);
+
   const isGlassTheme = preferences.accentTheme === 'glass';
   const [glassPalette, setGlassPalette] = useState<AdaptivePalette>(DEFAULT_GLASS_PALETTE);
   const [glassArtError, setGlassArtError] = useState(false);
@@ -1558,7 +1566,8 @@ export default function App() {
       uid &&
       cloudHydratedUidRef.current === uid &&
       roundedSec >= 8 &&
-      (forceCloud || !session.createdInCloud || roundedSec - session.lastCloudSec >= 25)
+      forceCloud &&
+      roundedSec > session.lastCloudSec
     ) {
       if (session.cloudInFlight) {
         session.queuedCloudEvent = { uid, event: eventRecord };
@@ -1635,11 +1644,22 @@ export default function App() {
   }, [isPlaying, currentTrack, preferences.trackListeningStats, flushListeningSession]);
 
   useEffect(() => {
-    const onBeforeUnload = () => {
+    const flushNow = () => {
       flushListeningSession(true);
     };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushListeningSession(true);
+      }
+    };
+    window.addEventListener('beforeunload', flushNow);
+    window.addEventListener('pagehide', flushNow);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('beforeunload', flushNow);
+      window.removeEventListener('pagehide', flushNow);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [flushListeningSession]);
 
   const rememberStreamTrack = useCallback((track: Track) => {
@@ -2587,8 +2607,10 @@ export default function App() {
     }
 
     const uid = currentUser.uid;
-    const unsub = subscribeRoomLive(activeSyncedRoomId, {
-      onRoom: (room) => {
+    const unsub = subscribeRoomLive(
+      activeSyncedRoomId,
+      {
+        onRoom: (room) => {
         if (!room || !room.isActive || !room.memberUids.includes(uid)) {
           activeSyncedRoomRef.current = null;
           setActiveSyncedRoom(null);
@@ -2667,7 +2689,12 @@ export default function App() {
         }
       },
       onReactions: () => {},
-    });
+      },
+      {
+        user: currentUser,
+        seedRoom: activeSyncedRoomRef.current,
+      },
+    );
 
     return () => {
       unsub();
@@ -3769,7 +3796,16 @@ export default function App() {
           onOpenNewPlaylist={() => setNewPlaylistOpen(true)}
           onDeletePlaylist={handleDeletePlaylist}
           mobileOpen={mobileSidebarOpen}
+          onOpenMobile={() => setMobileSidebarOpen(true)}
           onCloseMobile={() => setMobileSidebarOpen(false)}
+          swipeEnabled={
+            !isMobileNowPlayingFullscreen &&
+            !newPlaylistOpen &&
+            !authModalOpen &&
+            !licenseOpen &&
+            !exitConfirmOpen &&
+            !addToPlaylistTrack
+          }
           language={preferences.language}
         />
 
@@ -3885,7 +3921,11 @@ export default function App() {
               />
               </Suspense>
             ) : activeView.type === 'lyrics' ? (
-              <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
+              <Suspense
+                fallback={
+                  <div className="h-[100dvh] w-full bg-[#120726] lg:h-[calc(100vh-116px)] lg:rounded-2xl lg:border lg:border-[#2C204A] lg:bg-[#140E24]" />
+                }
+              >
               <LyricsView
                 track={currentTrack}
                 currentTimeSec={currentTimeSec}

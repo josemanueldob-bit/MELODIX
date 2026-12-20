@@ -40,7 +40,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v1.7.0',
+  version: 'v1.8.0',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -59,7 +59,18 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v1.7.0 · Versión actual',
+    version: 'v1.8.0 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Play/Pausa instantáneo en móvil, deslizamiento fluido sin parpadeos y optimización de servidor',
+    bullets: [
+      'Botón de Play/Pausa más rápido en móvil: respuesta táctil inmediata al soltar el dedo, touch-action optimizado y bloqueo de arrastre accidental en botones de control.',
+      'Deslizamiento hacia arriba del mini-reproductor mucho más suave: precarga anticipada del reproductor completo, sin transiciones de borde que provoquen parpadeos y transición de entrega sin pantallazos en negro.',
+      'Optimización de cuotas y seguridad en Firebase Firestore (menos lecturas y escrituras, reglas reforzadas) y protección anti-bots en las rutas de catálogo del servidor.',
+      'Catálogo español completo restaurado (68 artistas, 4.622 lanzamientos y 14.067 pistas únicas).',
+    ],
+  },
+  {
+    version: 'v1.7.0',
     date: 'Diciembre 2026',
     title: 'Actualización de versión global del proyecto a v1.7.0',
     bullets: [

@@ -906,6 +906,7 @@ service cloud.firestore {
           )
           || (
             existing().fromUid == request.auth.uid
+            && existing().status == 'declined'
             && incoming().status == 'pending'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'role', 'targetTitle', 'fromName', 'fromPhotoUrl', 'updatedAt'])
           )
@@ -970,7 +971,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
           )
           || (
-            request.auth.uid in existing().memberUids
+            isPlaylistEditor(playlistId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['trackCount', 'coverUrl', 'updatedAt'])
           )
         );

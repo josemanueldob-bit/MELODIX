@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { memo } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import {
   BarChart2,
   Compass,
@@ -34,8 +34,24 @@ interface SidebarProps {
   onOpenNewPlaylist: () => void;
   onDeletePlaylist: (playlistId: string) => void;
   mobileOpen: boolean;
+  onOpenMobile?: () => void;
   onCloseMobile: () => void;
+  swipeEnabled?: boolean;
   language?: AppLanguage;
+}
+
+const DRAWER_WIDTH_PX = 256;
+
+function isInsideHorizontalScroller(el: HTMLElement | null): boolean {
+  let node: HTMLElement | null = el;
+  while (node && node !== document.body) {
+    if (node.scrollWidth > node.clientWidth + 4) {
+      const ox = window.getComputedStyle(node).overflowX;
+      if (ox === 'auto' || ox === 'scroll') return true;
+    }
+    node = node.parentElement;
+  }
+  return false;
 }
 
 export const Sidebar = memo(function Sidebar({
@@ -50,10 +66,217 @@ export const Sidebar = memo(function Sidebar({
   onOpenNewPlaylist,
   onDeletePlaylist,
   mobileOpen,
+  onOpenMobile,
   onCloseMobile,
+  swipeEnabled = true,
   language = 'es',
 }: SidebarProps) {
   const t = getTranslations(language).sidebar;
+  const asideRef = useRef<HTMLElement | null>(null);
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const mobileOpenRef = useRef(mobileOpen);
+  const swipeEnabledRef = useRef(swipeEnabled);
+  const onOpenMobileRef = useRef(onOpenMobile);
+  const onCloseMobileRef = useRef(onCloseMobile);
+  mobileOpenRef.current = mobileOpen;
+  swipeEnabledRef.current = swipeEnabled;
+  onOpenMobileRef.current = onOpenMobile;
+  onCloseMobileRef.current = onCloseMobile;
+
+  useEffect(() => {
+    const aside = asideRef.current;
+    const backdrop = backdropRef.current;
+    if (!aside) return;
+
+    // Ensure React-controlled open/close state clears any temporary inline drag styles on desktop or after snap
+    const resetInline = () => {
+      aside.style.transform = '';
+      aside.style.transition = '';
+      if (backdrop) {
+        backdrop.style.opacity = '';
+        backdrop.style.transition = '';
+        backdrop.style.visibility = '';
+      }
+    };
+
+    const g = {
+      active: false,
+      dragging: false,
+      opening: false,
+      startX: 0,
+      startY: 0,
+      lastX: 0,
+      lastTime: 0,
+      vx: 0,
+      progress: 0,
+      raf: null as number | null,
+      snapTimer: null as number | null,
+    };
+
+    const applyProgress = (p: number, animateMs = 0) => {
+      const clamped = Math.max(0, Math.min(1, p));
+      g.progress = clamped;
+      const offsetX = (-DRAWER_WIDTH_PX * (1 - clamped)).toFixed(1);
+      const trans = animateMs > 0 ? `transform ${animateMs}ms cubic-bezier(0.22, 1, 0.36, 1)` : 'none';
+      const opTrans = animateMs > 0 ? `opacity ${animateMs}ms ease-out` : 'none';
+
+      aside.style.transition = trans;
+      aside.style.transform = `translate3d(${offsetX}px, 0, 0)`;
+      if (backdrop) {
+        backdrop.style.visibility = clamped > 0.005 || mobileOpenRef.current ? 'visible' : 'hidden';
+        backdrop.style.transition = opTrans;
+        backdrop.style.opacity = (clamped * 0.7).toFixed(3);
+      }
+    };
+
+    const clearTimers = () => {
+      if (g.raf !== null) {
+        window.cancelAnimationFrame(g.raf);
+        g.raf = null;
+      }
+      if (g.snapTimer !== null) {
+        window.clearTimeout(g.snapTimer);
+        g.snapTimer = null;
+      }
+    };
+
+    const onTouchStart = (e: globalThis.TouchEvent) => {
+      if (window.innerWidth >= 1024) return;
+      if (e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      if (!touch) return;
+      const target = e.target as HTMLElement | null;
+
+      if (mobileOpenRef.current) {
+        clearTimers();
+        g.active = true;
+        g.dragging = false;
+        g.opening = false;
+      } else {
+        if (!swipeEnabledRef.current || !onOpenMobileRef.current) return;
+        if (
+          target?.closest(
+            'footer, input, textarea, select, [role="dialog"], [data-no-drawer-swipe="true"]',
+          )
+        ) {
+          return;
+        }
+        if (isInsideHorizontalScroller(target)) return;
+        clearTimers();
+        g.active = true;
+        g.dragging = false;
+        g.opening = true;
+      }
+
+      g.startX = touch.clientX;
+      g.startY = touch.clientY;
+      g.lastX = touch.clientX;
+      g.lastTime = performance.now();
+      g.vx = 0;
+    };
+
+    const onTouchMove = (e: globalThis.TouchEvent) => {
+      if (!g.active || window.innerWidth >= 1024) return;
+      const touch = e.touches[0];
+      if (!touch) return;
+
+      const dx = touch.clientX - g.startX;
+      const dy = Math.abs(touch.clientY - g.startY);
+      const now = performance.now();
+      const dt = now - g.lastTime;
+      if (dt > 0) {
+        const instantVx = (touch.clientX - g.lastX) / dt;
+        g.vx = g.vx * 0.45 + instantVx * 0.55;
+        g.lastX = touch.clientX;
+        g.lastTime = now;
+      }
+
+      if (!g.dragging) {
+        if (g.opening) {
+          if (dx > 12 && dx > dy * 1.35) {
+            g.dragging = true;
+          } else if (dy > 10 || dx < -8) {
+            g.active = false;
+            return;
+          } else {
+            return;
+          }
+        } else {
+          if (dx < -10 && Math.abs(dx) > dy * 1.25) {
+            g.dragging = true;
+          } else if (dy > 12 || dx > 10) {
+            g.active = false;
+            return;
+          } else {
+            return;
+          }
+        }
+      }
+
+      if (e.cancelable) e.preventDefault();
+      const nextProgress = g.opening
+        ? Math.max(0, Math.min(1, dx / DRAWER_WIDTH_PX))
+        : Math.max(0, Math.min(1, 1 + dx / DRAWER_WIDTH_PX));
+
+      if (g.raf === null) {
+        g.raf = window.requestAnimationFrame(() => {
+          g.raf = null;
+          if (g.dragging) {
+            applyProgress(nextProgress, 0);
+          }
+        });
+      }
+    };
+
+    const finish = (cancelled: boolean) => {
+      if (!g.active) return;
+      const wasDragging = g.dragging;
+      const wasOpening = g.opening;
+      g.active = false;
+      g.dragging = false;
+      if (g.raf !== null) {
+        window.cancelAnimationFrame(g.raf);
+        g.raf = null;
+      }
+      if (!wasDragging) return;
+
+      const shouldOpen = cancelled
+        ? !wasOpening
+        : wasOpening
+          ? g.progress > 0.34 || (g.vx > 0.32 && g.progress > 0.08)
+          : !(g.progress < 0.72 || (g.vx < -0.32 && g.progress < 0.94));
+
+      const animMs = 200;
+      applyProgress(shouldOpen ? 1 : 0, animMs);
+      g.snapTimer = window.setTimeout(() => {
+        g.snapTimer = null;
+        if (shouldOpen && !mobileOpenRef.current) {
+          onOpenMobileRef.current?.();
+        } else if (!shouldOpen && mobileOpenRef.current) {
+          onCloseMobileRef.current();
+        }
+        window.requestAnimationFrame(() => resetInline());
+      }, animMs + 10);
+    };
+
+    const onTouchEnd = () => finish(false);
+    const onTouchCancel = () => finish(true);
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchCancel, { passive: true });
+
+    return () => {
+      clearTimers();
+      resetInline();
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchCancel);
+    };
+  }, []);
+
   const handleSelect = (view: NavView) => {
     onSelectView(view);
     onCloseMobile();
@@ -121,16 +344,18 @@ export const Sidebar = memo(function Sidebar({
 
   return (
     <>
-      {mobileOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/70 lg:hidden"
-          onClick={onCloseMobile}
-          aria-hidden="true"
-        />
-      )}
+      <div
+        ref={backdropRef}
+        className={`fixed inset-0 z-40 bg-black/70 lg:hidden transition-opacity duration-200 ${
+          mobileOpen ? 'opacity-100 visible pointer-events-auto' : 'opacity-0 invisible pointer-events-none'
+        }`}
+        onClick={onCloseMobile}
+        aria-hidden="true"
+      />
       <aside
-        className={`glass-chrome fixed inset-y-0 left-0 z-50 shrink-0 bg-[#0A0713] border-r border-[#241A3D] flex flex-col transition-all duration-200 lg:static lg:translate-x-0 ${
-          mobileOpen ? 'translate-x-0 w-64' : '-translate-x-full'
+        ref={asideRef}
+        className={`glass-chrome fixed inset-y-0 left-0 z-50 w-64 shrink-0 bg-[#0A0713] border-r border-[#241A3D] flex flex-col transition-transform duration-200 will-change-transform lg:static lg:translate-x-0 lg:transition-[width] ${
+          mobileOpen ? 'translate-x-0' : '-translate-x-full'
         } ${expandedDesktop ? 'lg:w-60' : 'lg:w-[68px]'}`}
         aria-label={t.mainNavLabel}
       >
