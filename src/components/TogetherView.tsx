@@ -326,6 +326,22 @@ export function TogetherView({
       return;
     }
 
+    const resolveRole = (): 'host' | 'guest' => {
+      const currentRoomMeta = roomsRef.current.find((r) => r.id === selectedRoomId);
+      return currentRoomMeta?.ownerId === user.uid ? 'host' : 'guest';
+    };
+
+    let wsConnected = false;
+    let wroteFirestorePresence = false;
+    let initialPresenceTimer: number | null = null;
+
+    const clearInitialTimer = () => {
+      if (initialPresenceTimer !== null) {
+        window.clearTimeout(initialPresenceTimer);
+        initialPresenceTimer = null;
+      }
+    };
+
     const seedRoom = roomsRef.current.find((r) => r.id === selectedRoomId) ?? null;
     const unsub = subscribeRoomLive(
       selectedRoomId,
@@ -334,25 +350,37 @@ export function TogetherView({
         onParticipants: setRoomParticipants,
         onQueue: setRoomQueue,
         onReactions: setRoomReactions,
+        onConnectionChange: (connected) => {
+          wsConnected = connected;
+          if (connected) {
+            clearInitialTimer();
+          }
+        },
       },
       { user, seedRoom },
     );
 
-    const resolveRole = (): 'host' | 'guest' => {
-      const currentRoomMeta = roomsRef.current.find((r) => r.id === selectedRoomId);
-      return currentRoomMeta?.ownerId === user.uid ? 'host' : 'guest';
-    };
-
-    void updateRoomPresence(selectedRoomId, user, resolveRole(), true);
+    // Give WebSocket ~1.2s to finish its ~18ms handshake before falling back to Firestore presence writes
+    initialPresenceTimer = window.setTimeout(() => {
+      initialPresenceTimer = null;
+      if (wsConnected) return;
+      wroteFirestorePresence = true;
+      void updateRoomPresence(selectedRoomId, user, resolveRole(), true);
+    }, 1200);
 
     const hb = window.setInterval(() => {
+      if (wsConnected) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      wroteFirestorePresence = true;
       void updateRoomPresence(selectedRoomId, user, resolveRole(), true);
     }, 60_000);
 
     return () => {
+      clearInitialTimer();
       window.clearInterval(hb);
-      void updateRoomPresence(selectedRoomId, user, resolveRole(), false);
+      if (wroteFirestorePresence && !wsConnected) {
+        void updateRoomPresence(selectedRoomId, user, resolveRole(), false);
+      }
       unsub();
     };
   }, [user, selectedRoomId]);

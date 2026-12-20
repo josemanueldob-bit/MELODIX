@@ -24,6 +24,12 @@ export interface TogetherWsCallbacks {
   onFallback?: () => void;
 }
 
+interface ClockSample {
+  rttMs: number;
+  offsetMs: number;
+  atMs: number;
+}
+
 interface RoomSession {
   roomId: string;
   user: User;
@@ -37,11 +43,16 @@ interface RoomSession {
   ws: WebSocket | null;
   connected: boolean;
   closed: boolean;
+  permanentError: boolean;
   reconnectAttempts: number;
   reconnectTimer: number | null;
   pingTimer: number | null;
+  calibTimers: number[];
   openTimeoutTimer: number | null;
   fallbackFired: boolean;
+  clockSamples: ClockSample[];
+  clockOffsetMs: number;
+  bestRttMs: number | null;
 }
 
 const activeSessions = new Map<string, RoomSession>();
@@ -61,9 +72,51 @@ function clearTimers(session: RoomSession): void {
     window.clearInterval(session.pingTimer);
     session.pingTimer = null;
   }
+  if (session.calibTimers.length > 0) {
+    for (const tid of session.calibTimers) {
+      window.clearTimeout(tid);
+    }
+    session.calibTimers = [];
+  }
   if (session.openTimeoutTimer !== null) {
     window.clearTimeout(session.openTimeoutTimer);
     session.openTimeoutTimer = null;
+  }
+}
+
+function recordClockSample(session: RoomSession, clientTs: number, serverTs: number): void {
+  const recvMs = Date.now();
+  const rttMs = recvMs - clientTs;
+  if (!Number.isFinite(rttMs) || rttMs < 0 || rttMs > 5000) return;
+  const offsetMs = serverTs + rttMs / 2 - recvMs;
+  if (!Number.isFinite(offsetMs)) return;
+  session.clockSamples = [...session.clockSamples, { rttMs, offsetMs, atMs: recvMs }].slice(-6);
+  // Pick the lowest-RTT sample (NTP best-sample heuristic) for tightest clock estimate
+  let best = session.clockSamples[0];
+  for (let i = 1; i < session.clockSamples.length; i += 1) {
+    if (session.clockSamples[i].rttMs < best.rttMs) best = session.clockSamples[i];
+  }
+  session.clockOffsetMs = Math.round(best.offsetMs);
+  session.bestRttMs = Math.round(best.rttMs);
+}
+
+function sendClockPing(session: RoomSession): void {
+  if (session.ws && session.ws.readyState === WebSocket.OPEN) {
+    sendOnSession(session, { type: 'ping', clientTs: Date.now() });
+  }
+}
+
+function scheduleClockCalibration(session: RoomSession): void {
+  for (const tid of session.calibTimers) {
+    window.clearTimeout(tid);
+  }
+  session.calibTimers = [];
+  sendClockPing(session);
+  for (const delay of [350, 900]) {
+    const tid = window.setTimeout(() => {
+      sendClockPing(session);
+    }, delay);
+    session.calibTimers.push(tid);
   }
 }
 
@@ -164,9 +217,7 @@ function connectSession(session: RoomSession): void {
       });
 
     session.pingTimer = window.setInterval(() => {
-      if (ws.readyState === WebSocket.OPEN) {
-        sendOnSession(session, { type: 'ping' });
-      }
+      sendClockPing(session);
     }, 25_000);
   };
 
@@ -180,16 +231,30 @@ function connectSession(session: RoomSession): void {
     }
     const type = typeof msg.type === 'string' ? msg.type : '';
 
+    if (type === 'pong') {
+      if (typeof msg.clientTs === 'number' && typeof msg.ts === 'number') {
+        recordClockSample(session, msg.clientTs, msg.ts);
+      }
+      return;
+    }
+
     if (type === 'room:init') {
       session.room = (msg.room as TogetherRoomRecord | null) ?? null;
+      session.seedRoom = session.room;
       session.participants = Array.isArray(msg.participants)
         ? (msg.participants as TogetherParticipant[])
         : [];
       session.queue = Array.isArray(msg.queue) ? (msg.queue as TogetherQueueItem[]) : [];
+      session.seedQueue = session.queue;
       session.reactions = Array.isArray(msg.reactions)
         ? (msg.reactions as TogetherReaction[])
         : [];
+      if (typeof msg.serverNowMs === 'number' && session.clockSamples.length === 0) {
+        session.clockOffsetMs = Math.round(msg.serverNowMs - Date.now());
+      }
+      session.permanentError = false;
       notifyConnection(session, true);
+      scheduleClockCalibration(session);
       emitState(session, 'all');
       return;
     }
@@ -270,9 +335,23 @@ function connectSession(session: RoomSession): void {
       return;
     }
 
-    if (type === 'room:error' && msg.code === 'unauthorized') {
-      notifyConnection(session, false);
-      triggerFallback(session);
+    if (type === 'room:error') {
+      const code = typeof msg.code === 'string' ? msg.code : '';
+      if (code === 'forbidden' || code === 'not_found') {
+        session.permanentError = true;
+        notifyConnection(session, false);
+        emitState(session, 'room');
+        if (code === 'not_found') {
+          session.room = null;
+          emitState(session, 'room');
+        }
+        ws.close();
+        return;
+      }
+      if (code === 'unauthorized' || code === 'auth_unavailable') {
+        notifyConnection(session, false);
+        triggerFallback(session);
+      }
     }
   };
 
@@ -287,7 +366,7 @@ function connectSession(session: RoomSession): void {
     session.ws = null;
     clearTimers(session);
     notifyConnection(session, false);
-    if (session.closed) return;
+    if (session.closed || session.permanentError) return;
 
     triggerFallback(session);
     const delay = Math.min(8000, 1000 * 2 ** Math.min(3, session.reconnectAttempts));
@@ -320,11 +399,16 @@ export function subscribeTogetherSocket(
       ws: null,
       connected: false,
       closed: false,
+      permanentError: false,
       reconnectAttempts: 0,
       reconnectTimer: null,
       pingTimer: null,
+      calibTimers: [],
       openTimeoutTimer: null,
       fallbackFired: false,
+      clockSamples: [],
+      clockOffsetMs: 0,
+      bestRttMs: null,
     };
     activeSessions.set(roomId, session);
     session.subscribers.add(callbacks);
@@ -366,6 +450,24 @@ export function subscribeTogetherSocket(
 export function isTogetherSocketConnected(roomId: string): boolean {
   const s = activeSessions.get(roomId);
   return Boolean(s && s.connected && s.ws && s.ws.readyState === WebSocket.OPEN);
+}
+
+export function getTogetherServerNowMs(roomId: string): number {
+  const s = activeSessions.get(roomId);
+  if (!s || !s.connected) return Date.now();
+  return Date.now() + s.clockOffsetMs;
+}
+
+export function getTogetherClockStats(
+  roomId: string,
+): { offsetMs: number; rttMs: number | null; connected: boolean } {
+  const s = activeSessions.get(roomId);
+  if (!s) return { offsetMs: 0, rttMs: null, connected: false };
+  return {
+    offsetMs: s.clockOffsetMs,
+    rttMs: s.bestRttMs,
+    connected: s.connected,
+  };
 }
 
 export function sendWsPlaybackUpdate(params: {

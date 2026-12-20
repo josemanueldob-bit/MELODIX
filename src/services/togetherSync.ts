@@ -48,6 +48,8 @@ import { OperationType, handleFirestoreError } from './firebase';
 import { db } from './firestoreDb';
 import { syncPlaylistUpsert, syncSavedTrack } from './cloudSync';
 import {
+  getTogetherClockStats,
+  getTogetherServerNowMs,
   isTogetherSocketConnected,
   sendWsPermissionsUpdate,
   sendWsPlaybackUpdate,
@@ -57,6 +59,46 @@ import {
   sendWsReaction,
   subscribeTogetherSocket,
 } from './togetherSocket';
+
+export { getTogetherClockStats, getTogetherServerNowMs };
+
+const playbackCheckpointTimers = new Map<string, number>();
+const lastCheckpointedTrackId = new Map<string, string>();
+
+function scheduleTrackCheckpoint(params: {
+  roomId: string;
+  uid: string;
+  track: Track | null;
+  isPlaying: boolean;
+  positionSec: number;
+}): void {
+  const { roomId, uid, track, isPlaying, positionSec } = params;
+  const trackKey = track?.id ?? '__none__';
+  if (lastCheckpointedTrackId.get(roomId) === trackKey) return;
+
+  const existingTimer = playbackCheckpointTimers.get(roomId);
+  if (existingTimer !== undefined) {
+    window.clearTimeout(existingTimer);
+  }
+  const timerId = window.setTimeout(() => {
+    playbackCheckpointTimers.delete(roomId);
+    if (lastCheckpointedTrackId.get(roomId) === trackKey) return;
+    lastCheckpointedTrackId.set(roomId, trackKey);
+    void updateDoc(doc(db, 'togetherRooms', roomId), {
+      currentTrack: track ? serializeTrackForCloud(track) : null,
+      isPlaying: Boolean(isPlaying),
+      positionSec: Math.max(0, Math.min(86400, Number(positionSec) || 0)),
+      syncAt: serverTimestamp(),
+      syncTimestampMs: Date.now(),
+      updatedByUid: uid,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {
+      // Best-effort restart checkpoint; live WS remains authoritative
+      lastCheckpointedTrackId.delete(roomId);
+    });
+  }, 2500);
+  playbackCheckpointTimers.set(roomId, timerId);
+}
 
 export const ALLOWED_ROOM_REACTIONS = ['🔥', '💜', '🎵', '👏', '🤯', '😢', '🕺', '⚡'] as const;
 
@@ -1318,6 +1360,7 @@ export function subscribeRoomLive(
     onParticipants: (participants: TogetherParticipant[]) => void;
     onQueue: (items: TogetherQueueItem[]) => void;
     onReactions: (reactions: TogetherReaction[]) => void;
+    onConnectionChange?: (connected: boolean) => void;
     onError?: (err: Error) => void;
   },
   options?: {
@@ -1474,6 +1517,7 @@ export function subscribeRoomLive(
           if (connected) {
             stopFirestore();
           }
+          callbacks.onConnectionChange?.(connected);
         },
         onFallback: () => {
           startFirestore();
@@ -1490,6 +1534,11 @@ export function subscribeRoomLive(
 
   return () => {
     disposed = true;
+    const pendingCheckpoint = playbackCheckpointTimers.get(rid);
+    if (pendingCheckpoint !== undefined) {
+      window.clearTimeout(pendingCheckpoint);
+      playbackCheckpointTimers.delete(rid);
+    }
     wsUnsub?.();
     stopFirestore();
   };
@@ -1616,6 +1665,14 @@ export async function updateRoomPlaybackState(params: {
       positionSec,
     })
   ) {
+    // Only persist a debounced checkpoint when the track itself changes (survives server restarts)
+    scheduleTrackCheckpoint({
+      roomId: rid,
+      uid,
+      track: params.track,
+      isPlaying: Boolean(params.isPlaying),
+      positionSec,
+    });
     return;
   }
 
@@ -1738,12 +1795,8 @@ export async function addTrackToRoomQueue(params: {
     ...(photoUrl ? { addedByPhotoUrl: photoUrl } : {}),
     createdAtMs: Date.now(),
   };
-  if (sendWsQueueAdd(rid, wsItem)) {
-    return status;
-  }
-
-  try {
-    await setDoc(doc(db, 'togetherRooms', rid, 'queue', itemId), {
+  const persistQueueDoc = () =>
+    setDoc(doc(db, 'togetherRooms', rid, 'queue', itemId), {
       id: itemId,
       trackId: String(cloudTrack.id),
       track: cloudTrack,
@@ -1755,6 +1808,15 @@ export async function addTrackToRoomQueue(params: {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+
+  if (sendWsQueueAdd(rid, wsItem)) {
+    // Keep a best-effort durable copy in Firestore so queue survives server restarts
+    void persistQueueDoc().catch(() => {});
+    return status;
+  }
+
+  try {
+    await persistQueueDoc();
     return status;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `togetherRooms/${rid}/queue/${itemId}`);
@@ -1764,12 +1826,17 @@ export async function addTrackToRoomQueue(params: {
 export async function approveRoomSuggestion(roomId: string, itemId: string): Promise<void> {
   const rid = safeId(roomId);
   const qid = safeId(itemId);
-  if (sendWsQueueApprove(rid, qid)) return;
-  try {
-    await updateDoc(doc(db, 'togetherRooms', rid, 'queue', qid), {
+  const persist = () =>
+    updateDoc(doc(db, 'togetherRooms', rid, 'queue', qid), {
       status: 'queued',
       updatedAt: serverTimestamp(),
     });
+  if (sendWsQueueApprove(rid, qid)) {
+    void persist().catch(() => {});
+    return;
+  }
+  try {
+    await persist();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `togetherRooms/${rid}/queue/${qid}`);
   }
@@ -1778,9 +1845,13 @@ export async function approveRoomSuggestion(roomId: string, itemId: string): Pro
 export async function removeRoomQueueItem(roomId: string, itemId: string): Promise<void> {
   const rid = safeId(roomId);
   const qid = safeId(itemId);
-  if (sendWsQueueRemove(rid, qid)) return;
+  const persist = () => deleteDoc(doc(db, 'togetherRooms', rid, 'queue', qid));
+  if (sendWsQueueRemove(rid, qid)) {
+    void persist().catch(() => {});
+    return;
+  }
   try {
-    await deleteDoc(doc(db, 'togetherRooms', rid, 'queue', qid));
+    await persist();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `togetherRooms/${rid}/queue/${qid}`);
   }

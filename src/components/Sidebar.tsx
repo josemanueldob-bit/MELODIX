@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AppLanguage, NavView, Playlist } from '../types/music';
+import { triggerHaptic } from '../utils/haptics';
 import { getTranslations } from '../utils/i18n';
 import { getActiveWrappedYear, isWrappedSeasonActive } from '../utils/wrappedStats';
 
@@ -193,18 +194,18 @@ export const Sidebar = memo(function Sidebar({
 
       if (!g.dragging) {
         if (g.opening) {
-          if (dx > 12 && dx > dy * 1.35) {
+          if (dx > 16 && dx > dy * 1.5) {
             g.dragging = true;
-          } else if (dy > 10 || dx < -8) {
+          } else if (dy > 9 || dx < -8) {
             g.active = false;
             return;
           } else {
             return;
           }
         } else {
-          if (dx < -10 && Math.abs(dx) > dy * 1.25) {
+          if (dx < -14 && Math.abs(dx) > dy * 1.4) {
             g.dragging = true;
-          } else if (dy > 12 || dx > 10) {
+          } else if (dy > 11 || dx > 10) {
             g.active = false;
             return;
           } else {
@@ -243,8 +244,12 @@ export const Sidebar = memo(function Sidebar({
       const shouldOpen = cancelled
         ? !wasOpening
         : wasOpening
-          ? g.progress > 0.34 || (g.vx > 0.32 && g.progress > 0.08)
-          : !(g.progress < 0.72 || (g.vx < -0.32 && g.progress < 0.94));
+          ? g.progress > 0.32 || (g.vx > 0.28 && g.progress > 0.08)
+          : !(g.progress < 0.72 || (g.vx < -0.28 && g.progress < 0.94));
+
+      if (!cancelled && shouldOpen !== mobileOpenRef.current) {
+        triggerHaptic(shouldOpen ? 10 : 7);
+      }
 
       const animMs = 200;
       applyProgress(shouldOpen ? 1 : 0, animMs);

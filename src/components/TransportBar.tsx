@@ -22,6 +22,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { AppLanguage, RepeatMode, Track } from '../types/music';
+import { triggerHaptic } from '../utils/haptics';
 import { getTranslations } from '../utils/i18n';
 import { formatDuration } from '../utils/playerLogic';
 
@@ -154,6 +155,7 @@ export const TransportBar = memo(function TransportBar({
       const moved = Math.hypot(e.clientX - start.x, e.clientY - start.y);
       if (moved > 18) return;
       lastTouchPlayToggleAtRef.current = performance.now();
+      triggerHaptic(8);
       onTogglePlay();
     },
     [onTogglePlay],

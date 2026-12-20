@@ -66,6 +66,7 @@ import {
   type AdaptivePalette,
   type AdaptiveRgb,
 } from '../utils/coverColor';
+import { triggerHaptic } from '../utils/haptics';
 import { formatHumanTimeSpan } from '../utils/listeningStats';
 import {
   getActiveLyricIndex,
@@ -258,6 +259,7 @@ export function LyricsView({
       if (!start || start.id !== e.pointerId) return;
       if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 18) return;
       lastTouchPlayToggleAtRef.current = performance.now();
+      triggerHaptic(8);
       onTogglePlay();
     },
     [onTogglePlay],

@@ -115,26 +115,160 @@ interface CachedCerts {
   expiresAtMs: number;
 }
 
-let certCache: CachedCerts | null = null;
-let cachedProjectId: string | null = null;
+interface FirebaseServerConfig {
+  projectId: string;
+  databaseId: string;
+}
 
-function resolveFirebaseProjectId(appRoot: string): string {
-  if (cachedProjectId) return cachedProjectId;
-  if (process.env.FIREBASE_PROJECT_ID?.trim()) {
-    cachedProjectId = process.env.FIREBASE_PROJECT_ID.trim();
-    return cachedProjectId;
-  }
-  try {
-    const raw = fs.readFileSync(path.resolve(appRoot, 'firebase-applet-config.json'), 'utf8');
-    const parsed = JSON.parse(raw) as { projectId?: string };
-    if (typeof parsed.projectId === 'string' && parsed.projectId.trim()) {
-      cachedProjectId = parsed.projectId.trim();
-      return cachedProjectId;
+let certCache: CachedCerts | null = null;
+let cachedFirebaseConfig: FirebaseServerConfig | null = null;
+
+function resolveFirebaseConfig(appRoot: string): FirebaseServerConfig {
+  if (cachedFirebaseConfig) return cachedFirebaseConfig;
+  let projectId = process.env.FIREBASE_PROJECT_ID?.trim() || '';
+  let databaseId = process.env.FIREBASE_DATABASE_ID?.trim() || '';
+  if (!projectId || !databaseId) {
+    try {
+      const raw = fs.readFileSync(path.resolve(appRoot, 'firebase-applet-config.json'), 'utf8');
+      const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
+      if (!projectId && typeof parsed.projectId === 'string' && parsed.projectId.trim()) {
+        projectId = parsed.projectId.trim();
+      }
+      if (
+        !databaseId &&
+        typeof parsed.firestoreDatabaseId === 'string' &&
+        parsed.firestoreDatabaseId.trim()
+      ) {
+        databaseId = parsed.firestoreDatabaseId.trim();
+      }
+    } catch {
+      // Fallback below
     }
-  } catch {
-    // Fallback to empty
   }
-  return '';
+  cachedFirebaseConfig = { projectId, databaseId: databaseId || '(default)' };
+  return cachedFirebaseConfig;
+}
+
+function fromFirestoreValue(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object') return null;
+  const v = raw as Record<string, unknown>;
+  if ('nullValue' in v) return null;
+  if ('booleanValue' in v) return Boolean(v.booleanValue);
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('stringValue' in v) return String(v.stringValue);
+  if ('timestampValue' in v) {
+    const ms = Date.parse(String(v.timestampValue));
+    return Number.isFinite(ms) ? ms : Date.now();
+  }
+  if ('arrayValue' in v) {
+    const arr = (v.arrayValue as { values?: unknown[] } | undefined)?.values;
+    return Array.isArray(arr) ? arr.map(fromFirestoreValue) : [];
+  }
+  if ('mapValue' in v) {
+    const fields = (v.mapValue as { fields?: Record<string, unknown> } | undefined)?.fields;
+    if (!fields || typeof fields !== 'object') return {};
+    const out: Record<string, unknown> = {};
+    for (const [k, fv] of Object.entries(fields)) {
+      out[k] = fromFirestoreValue(fv);
+    }
+    return out;
+  }
+  return null;
+}
+
+function decodeFirestoreFields(fields: unknown): Record<string, unknown> {
+  if (!fields || typeof fields !== 'object') return {};
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(fields as Record<string, unknown>)) {
+    out[k] = fromFirestoreValue(v);
+  }
+  return out;
+}
+
+type RoomAuthResult =
+  | { status: 'ok'; roomMeta: WsRoomMeta }
+  | { status: 'forbidden' }
+  | { status: 'unauthorized' }
+  | { status: 'not_found' }
+  | { status: 'unavailable' };
+
+async function authorizeAndFetchRoom(
+  config: FirebaseServerConfig,
+  roomId: string,
+  idToken: string,
+  uid: string,
+  fallbackName: string,
+): Promise<RoomAuthResult> {
+  if (!config.projectId || !idToken) return { status: 'unavailable' };
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    config.projectId,
+  )}/databases/${encodeURIComponent(config.databaseId)}/documents/togetherRooms/${encodeURIComponent(roomId)}`;
+  try {
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${idToken}` },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (res.status === 401) return { status: 'unauthorized' };
+    if (res.status === 403) return { status: 'forbidden' };
+    if (res.status === 404) return { status: 'not_found' };
+    if (!res.ok) return { status: 'unavailable' };
+    const json = (await res.json()) as { fields?: Record<string, unknown> };
+    const data = decodeFirestoreFields(json.fields);
+    if (typeof data.createdAt === 'number') data.createdAtMs = data.createdAt;
+    if (typeof data.updatedAt === 'number') data.updatedAtMs = data.updatedAt;
+    if (typeof data.syncTimestampMs !== 'number' && typeof data.syncAt === 'number') {
+      data.syncTimestampMs = data.syncAt;
+    }
+    const roomMeta = sanitizeRoomSeed(roomId, data, String(data.ownerId || ''), fallbackName);
+    if (roomMeta.ownerId !== uid && !roomMeta.memberUids.includes(uid)) {
+      return { status: 'forbidden' };
+    }
+    return { status: 'ok', roomMeta };
+  } catch {
+    return { status: 'unavailable' };
+  }
+}
+
+async function fetchRoomQueueFromFirestore(
+  config: FirebaseServerConfig,
+  roomId: string,
+  idToken: string,
+): Promise<WsQueueItem[]> {
+  if (!config.projectId || !idToken) return [];
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    config.projectId,
+  )}/databases/${encodeURIComponent(config.databaseId)}/documents/togetherRooms/${encodeURIComponent(
+    roomId,
+  )}/queue?pageSize=120`;
+  try {
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${idToken}` },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      documents?: Array<{ name?: string; fields?: Record<string, unknown> }>;
+    };
+    const docs = Array.isArray(json.documents) ? json.documents : [];
+    const out: WsQueueItem[] = [];
+    const seen = new Set<string>();
+    for (const d of docs.slice(0, MAX_ROOM_QUEUE)) {
+      const data = decodeFirestoreFields(d.fields);
+      const docId = typeof d.name === 'string' ? d.name.split('/').pop() : undefined;
+      if (!data.id && docId) data.id = docId;
+      if (typeof data.createdAt === 'number') data.createdAtMs = data.createdAt;
+      const item = sanitizeQueueItem(data, 'host', 'Oyente MeloDix');
+      if (item && !seen.has(item.id)) {
+        seen.add(item.id);
+        out.push(item);
+      }
+    }
+    out.sort((a, b) => a.orderIndex - b.orderIndex || a.createdAtMs - b.createdAtMs);
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 function base64UrlDecode(input: string): Buffer {
@@ -387,8 +521,11 @@ function sortedParticipants(room: RoomState): WsParticipant[] {
 }
 
 export function attachTogetherWebSocketServer(httpServer: http.Server, appRoot: string): WebSocketServer {
-  const projectId = resolveFirebaseProjectId(appRoot);
+  const firebaseConfig = resolveFirebaseConfig(appRoot);
+  const projectId = firebaseConfig.projectId;
   const rooms = new Map<string, RoomState>();
+  const authCache = new Map<string, number>(); // key `${roomId}:${uid}` -> expiresAtMs
+  const AUTH_CACHE_TTL_MS = 60_000;
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: 32 * 1024,
@@ -476,7 +613,15 @@ export function attachTogetherWebSocketServer(httpServer: http.Server, appRoot: 
       const type = typeof msg.type === 'string' ? msg.type : '';
 
       if (type === 'ping') {
-        sendJson(ws, { type: 'pong', ts: now });
+        const clientTs =
+          typeof msg.clientTs === 'number' && Number.isFinite(msg.clientTs)
+            ? msg.clientTs
+            : undefined;
+        sendJson(ws, {
+          type: 'pong',
+          ts: now,
+          ...(clientTs !== undefined ? { clientTs } : {}),
+        });
         return;
       }
 
@@ -512,6 +657,70 @@ export function attachTogetherWebSocketServer(httpServer: http.Server, appRoot: 
             ? clip(userMeta.photoUrl, 600)
             : undefined);
 
+        // Verify room membership authoritatively via Firestore REST API using the user's own Bearer token
+        let room = rooms.get(roomId);
+        const cacheKey = `${roomId}:${verified.uid}`;
+        const cachedExp = authCache.get(cacheKey) ?? 0;
+        const alreadyTrustedInRoom = Boolean(
+          room &&
+            cachedExp > now &&
+            (room.meta.ownerId === verified.uid || room.meta.memberUids.includes(verified.uid)),
+        );
+
+        let authResult: RoomAuthResult | null = null;
+        if (!alreadyTrustedInRoom) {
+          authResult = await authorizeAndFetchRoom(
+            firebaseConfig,
+            roomId,
+            idToken,
+            verified.uid,
+            displayName,
+          );
+          if (authResult.status === 'forbidden') {
+            authCache.delete(cacheKey);
+            sendJson(ws, {
+              type: 'room:error',
+              code: 'forbidden',
+              message: 'No tienes permiso para entrar en esta sala privada.',
+            });
+            return;
+          }
+          if (authResult.status === 'unauthorized') {
+            authCache.delete(cacheKey);
+            sendJson(ws, {
+              type: 'room:error',
+              code: 'unauthorized',
+              message: 'Sesión caducada o no válida.',
+            });
+            return;
+          }
+          if (authResult.status === 'not_found') {
+            authCache.delete(cacheKey);
+            sendJson(ws, {
+              type: 'room:error',
+              code: 'not_found',
+              message: 'La sala ya no existe.',
+            });
+            return;
+          }
+          if (authResult.status === 'unavailable') {
+            const inExistingRoom = Boolean(
+              room &&
+                (room.meta.ownerId === verified.uid || room.meta.memberUids.includes(verified.uid)),
+            );
+            if (!inExistingRoom) {
+              sendJson(ws, {
+                type: 'room:error',
+                code: 'auth_unavailable',
+                message: 'No se pudo comprobar el acceso a la sala ahora mismo.',
+              });
+              return;
+            }
+          } else {
+            authCache.set(cacheKey, now + AUTH_CACHE_TTL_MS);
+          }
+        }
+
         // Leave previous room cleanly if switching
         if (ws.roomId && ws.roomId !== roomId) {
           detachFromRoom(ws);
@@ -522,38 +731,38 @@ export function attachTogetherWebSocketServer(httpServer: http.Server, appRoot: 
         ws.userPhotoUrl = photoUrl;
         ws.roomId = roomId;
 
-        let room = rooms.get(roomId);
         if (!room) {
-          const seedMeta = sanitizeRoomSeed(roomId, msg.seedRoom, verified.uid, displayName);
-          const seedQueue: WsQueueItem[] = [];
-          if (Array.isArray(msg.seedQueue)) {
-            const seenQ = new Set<string>();
-            for (const qItem of msg.seedQueue.slice(0, MAX_ROOM_QUEUE)) {
-              const sanitized = sanitizeQueueItem(qItem, verified.uid, displayName);
-              if (sanitized && !seenQ.has(sanitized.id)) {
-                seenQ.add(sanitized.id);
-                seedQueue.push(sanitized);
-              }
-            }
+          const authMeta =
+            authResult && authResult.status === 'ok'
+              ? authResult.roomMeta
+              : sanitizeRoomSeed(roomId, msg.seedRoom, verified.uid, displayName);
+          const remoteQueue = await fetchRoomQueueFromFirestore(firebaseConfig, roomId, idToken);
+          // Re-check in case another socket created the room while awaiting Firestore
+          room = rooms.get(roomId);
+          if (!room) {
+            room = {
+              meta: authMeta,
+              participants: new Map(),
+              queue: remoteQueue,
+              reactions: [],
+              sockets: new Set(),
+              lastActiveAtMs: Date.now(),
+            };
+            rooms.set(roomId, room);
           }
-          room = {
-            meta: seedMeta,
-            participants: new Map(),
-            queue: seedQueue,
-            reactions: [],
-            sockets: new Set(),
-            lastActiveAtMs: now,
-          };
-          rooms.set(roomId, room);
-        } else {
-          // Ensure memberUid recorded if newly invited user joins
-          if (!room.meta.memberUids.includes(verified.uid) && room.meta.memberUids.length < MAX_ROOM_PARTICIPANTS) {
-            room.meta.memberUids.push(verified.uid);
-          }
+        } else if (authResult && authResult.status === 'ok') {
+          // Refresh authoritative membership and metadata from Firestore without overwriting fresher live playback
+          room.meta.memberUids = authResult.roomMeta.memberUids;
+          room.meta.name = authResult.roomMeta.name;
+          room.meta.ownerId = authResult.roomMeta.ownerId;
+          room.meta.playbackPermission = authResult.roomMeta.playbackPermission;
+          room.meta.queuePermission = authResult.roomMeta.queuePermission;
+          room.meta.isActive = authResult.roomMeta.isActive;
         }
 
+        const joinNowMs = Date.now();
         room.sockets.add(ws);
-        room.lastActiveAtMs = now;
+        room.lastActiveAtMs = joinNowMs;
         const role: 'host' | 'guest' = room.meta.ownerId === verified.uid ? 'host' : 'guest';
         room.participants.set(verified.uid, {
           uid: verified.uid,
@@ -561,12 +770,13 @@ export function attachTogetherWebSocketServer(httpServer: http.Server, appRoot: 
           ...(photoUrl ? { photoUrl } : {}),
           role,
           isOnline: true,
-          lastSeenMs: now,
+          lastSeenMs: joinNowMs,
         });
 
         sendJson(ws, {
           type: 'room:init',
           roomId,
+          serverNowMs: joinNowMs,
           room: room.meta,
           participants: sortedParticipants(room),
           queue: room.queue,
@@ -614,6 +824,7 @@ export function attachTogetherWebSocketServer(httpServer: http.Server, appRoot: 
         broadcastRoom(room, {
           type: 'playback:state',
           roomId,
+          serverNowMs: now,
           currentTrack: room.meta.currentTrack,
           isPlaying: room.meta.isPlaying,
           positionSec: room.meta.positionSec,
@@ -733,11 +944,14 @@ export function attachTogetherWebSocketServer(httpServer: http.Server, appRoot: 
       client.isAlive = false;
       client.ping();
     }
-    // Sweep idle empty rooms
+    // Sweep idle empty rooms and expired auth cache entries
     for (const [rid, room] of rooms.entries()) {
       if (room.sockets.size === 0 && now - room.lastActiveAtMs > ROOM_IDLE_TTL_MS) {
         rooms.delete(rid);
       }
+    }
+    for (const [key, exp] of authCache.entries()) {
+      if (exp <= now) authCache.delete(key);
     }
   }, HEARTBEAT_INTERVAL_MS);
   heartbeatTimer.unref?.();

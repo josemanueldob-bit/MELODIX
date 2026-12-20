@@ -63,7 +63,16 @@ jobs:
       - name: Install dependencies and build web + server bundle
         shell: bash
         run: |
-          npm install --legacy-peer-deps
+          for attempt in 1 2 3; do
+            if npm install --legacy-peer-deps --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000 --no-audit --no-fund; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "npm install failed (attempt $attempt), retrying in 10s..."
+            sleep 10
+          done
           npm run build
           node scripts/buildDesktopServer.mjs
 

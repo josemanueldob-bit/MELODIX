@@ -78,14 +78,33 @@ jobs:
 
       - name: Install web dependencies and build dist
         run: |
-          npm install --legacy-peer-deps
+          for attempt in 1 2 3; do
+            if npm install --legacy-peer-deps --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000 --no-audit --no-fund; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "npm install failed (attempt $attempt), retrying in 10s..."
+            sleep 10
+          done
           mkdir -p public/catalog-data
           if [ -f data/spanish-catalog.json ]; then cp data/spanish-catalog.json public/catalog-data/spanish-catalog.json; fi
           if [ -f data/latin-catalog.json ]; then cp data/latin-catalog.json public/catalog-data/latin-catalog.json; fi
           npm run build
 
       - name: Install Capacitor Android tooling
-        run: npm install --no-save --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
+        run: |
+          for attempt in 1 2 3; do
+            if npm install --no-save --legacy-peer-deps --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000 --no-audit --no-fund @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "npm install Capacitor failed (attempt $attempt), retrying in 10s..."
+            sleep 10
+          done
 
       - name: Generate Android project & sync assets
         env:

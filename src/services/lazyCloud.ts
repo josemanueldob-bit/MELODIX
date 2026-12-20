@@ -8,6 +8,7 @@ import type * as TogetherSyncModule from './togetherSync';
 
 let cloudSyncPromise: Promise<typeof CloudSyncModule> | null = null;
 let togetherSyncPromise: Promise<typeof TogetherSyncModule> | null = null;
+let loadedTogetherSync: typeof TogetherSyncModule | null = null;
 
 function loadCloudSync(): Promise<typeof CloudSyncModule> {
   if (!cloudSyncPromise) {
@@ -18,9 +19,16 @@ function loadCloudSync(): Promise<typeof CloudSyncModule> {
 
 function loadTogetherSync(): Promise<typeof TogetherSyncModule> {
   if (!togetherSyncPromise) {
-    togetherSyncPromise = import('./togetherSync');
+    togetherSyncPromise = import('./togetherSync').then((mod) => {
+      loadedTogetherSync = mod;
+      return mod;
+    });
   }
   return togetherSyncPromise;
+}
+
+export function getTogetherServerNowMs(roomId: string): number {
+  return loadedTogetherSync ? loadedTogetherSync.getTogetherServerNowMs(roomId) : Date.now();
 }
 
 export async function ensureAndLoadUserCloudData(

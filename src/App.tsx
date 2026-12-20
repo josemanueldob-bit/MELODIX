@@ -80,6 +80,7 @@ import {
   publishFriendIdentity,
   subscribeIncomingFriendRequests,
   subscribeIncomingInvites,
+  getTogetherServerNowMs,
   subscribeRoomLive,
   syncFollowedArtistDelete,
   syncFollowedArtistUpsert,
@@ -2630,12 +2631,13 @@ export default function App() {
           prev.some((t) => t.id === remoteTrack.id) ? prev : [remoteTrack, ...prev],
         );
 
+        const serverNowMs = getTogetherServerNowMs(room.id);
         const elapsedSec = room.isPlaying
-          ? Math.max(0, (Date.now() - room.syncTimestampMs) / 1000)
+          ? Math.max(0, (serverNowMs - room.syncTimestampMs) / 1000)
           : 0;
         const targetPos = Math.max(0, room.positionSec + elapsedSec);
         const isRecentSelfWrite =
-          room.updatedByUid === uid && Date.now() - room.syncTimestampMs < 1400;
+          room.updatedByUid === uid && serverNowMs - room.syncTimestampMs < 1400;
 
         isApplyingRemoteSyncRef.current = true;
         window.setTimeout(() => {
@@ -2648,10 +2650,13 @@ export default function App() {
           setCurrentTimeSec(targetPos);
           resolveAndLoadTrack(remoteTrack, room.isPlaying);
           setIsPlaying(room.isPlaying);
-          if (targetPos > 2) {
+          if (targetPos > 1) {
             window.setTimeout(() => {
               if (currentTrackIdRef.current === remoteTrack.id) {
-                engineRef.current?.seek(targetPos);
+                const liveElapsed = room.isPlaying
+                  ? Math.max(0, (getTogetherServerNowMs(room.id) - room.syncTimestampMs) / 1000)
+                  : 0;
+                engineRef.current?.seek(Math.max(0, room.positionSec + liveElapsed));
               }
             }, 650);
           }
@@ -2669,7 +2674,7 @@ export default function App() {
 
         if (!isRecentSelfWrite) {
           const drift = Math.abs(currentTimeSecRef.current - targetPos);
-          if (drift > 2.2) {
+          if (drift > 1.1) {
             engineRef.current?.seek(targetPos);
             setCurrentTimeSec(targetPos);
           }
