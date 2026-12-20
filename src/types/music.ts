@@ -31,7 +31,8 @@ export type NavView =
     }
   | { type: 'playlist'; playlistId: string }
   | { type: 'smartPlaylist'; smartId: 'most_played' | 'recently_added' }
-  | { type: 'together'; initialTab?: 'listen' | 'playlists'; roomId?: string; playlistId?: string };
+  | { type: 'together'; initialTab?: 'listen' | 'playlists'; roomId?: string; playlistId?: string }
+  | { type: 'tv' };
 
 export type LyricsAlign = 'right' | 'center' | 'left';
 export type LyricsFontSize = 'normal' | 'large' | 'cinema';

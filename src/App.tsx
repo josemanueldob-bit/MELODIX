@@ -36,6 +36,7 @@ import {
   Plus,
   Search,
   Shuffle,
+  Tv,
   User as UserIcon,
   WifiOff,
   X,
@@ -81,12 +82,17 @@ const StatsView = lazy(() => loadStatsView().then((m) => ({ default: m.StatsView
 const TogetherView = lazy(() => import('./components/TogetherView').then((m) => ({ default: m.TogetherView })));
 const loadWrappedView = () => import('./components/WrappedView');
 const WrappedView = lazy(() => loadWrappedView().then((m) => ({ default: m.WrappedView })));
+const TvModeView = lazy(() => import('./components/TvModeView').then((m) => ({ default: m.TvModeView })));
+const TvPairMobileModal = lazy(() =>
+  import('./components/TvPairMobileModal').then((m) => ({ default: m.TvPairMobileModal })),
+);
 import { MobileSheetController } from './utils/mobileSheetController';
 import {
   FIREBASE_DATABASE_ID,
   FIREBASE_PROJECT_ID,
   auth,
   isAdminUser,
+  logoutAccount,
 } from './services/firebase';
 import {
   ensureAndLoadUserCloudData,
@@ -149,6 +155,7 @@ import {
   isCapacitorNative,
   isDesktopPointerDevice,
   isElectronDesktop,
+  isSmartTvDevice,
   quitDesktopApp,
 } from './services/platform';
 import type {
@@ -730,6 +737,19 @@ export default function App() {
   const [viewHistory, setViewHistory] = useState<NavView[]>(() => {
     if (typeof window !== 'undefined') {
       const p = window.location.pathname.toLowerCase();
+      const params = new URLSearchParams(window.location.search);
+      const hash = window.location.hash.toLowerCase();
+      if (
+        p === '/tv' ||
+        p === '/tv/' ||
+        params.get('tv') === '1' ||
+        params.get('mode') === 'tv' ||
+        hash === '#/tv' ||
+        hash === '#tv' ||
+        isSmartTvDevice()
+      ) {
+        return [{ type: 'tv' }];
+      }
       if (p === '/descargas' || p === '/web' || p === '/descargas.html') {
         return [{ type: 'portal' }];
       }
@@ -846,6 +866,19 @@ export default function App() {
   const [addToPlaylistTrack, setAddToPlaylistTrack] = useState<Track | null>(null);
 
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [tvPairRequest, setTvPairRequest] = useState<{ sessionId: string; shortCode: string } | null>(
+    () => {
+      if (typeof window === 'undefined') return null;
+      const params = new URLSearchParams(window.location.search);
+      const sessionId = params.get('tvpair') || '';
+      const shortCode = params.get('c') || '';
+      if (/^[a-f0-9]{32}$/.test(sessionId) && /^[A-Za-z0-9]{6}$/.test(shortCode)) {
+        return { sessionId, shortCode: shortCode.toUpperCase() };
+      }
+      return null;
+    },
+  );
   const [avatarLoadError, setAvatarLoadError] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
@@ -1076,9 +1109,23 @@ export default function App() {
     prevViewTypeRef.current = activeView.type;
     activeViewTypeRef.current = activeView.type;
 
-    if (activeView.type !== 'lyrics') {
+    if (activeView.type !== 'lyrics' && activeView.type !== 'tv') {
       lastNonLyricsViewRef.current = activeView;
       lastNonLyricsIndexRef.current = historyIndex;
+    }
+
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (activeView.type === 'tv') {
+        if (url.searchParams.get('tv') !== '1' && !url.pathname.toLowerCase().startsWith('/tv')) {
+          url.searchParams.set('tv', '1');
+          window.history.replaceState(null, '', url.toString());
+        }
+      } else if (url.searchParams.get('tv') === '1' || url.searchParams.get('mode') === 'tv') {
+        url.searchParams.delete('tv');
+        url.searchParams.delete('mode');
+        window.history.replaceState(null, '', url.toString());
+      }
     }
 
     if (!isMobileViewport && prevType === 'lyrics' && activeView.type !== 'lyrics') {
@@ -1397,7 +1444,8 @@ export default function App() {
         Boolean(addToPlaylistTrack) ||
         mobileSidebarOpen ||
         topSearchFocused ||
-        activeView.type === 'wrapped'
+        activeView.type === 'wrapped' ||
+        activeView.type === 'tv'
       ) {
         return;
       }
@@ -1730,6 +1778,7 @@ export default function App() {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
+      setAuthReady(true);
       if (!user) {
         cloudHydratedUidRef.current = null;
         setCloudSyncing(false);
@@ -4557,11 +4606,11 @@ export default function App() {
     navigateTo({ type: 'explore' });
   };
 
-  if (activeView.type !== 'lyrics') {
+  if (activeView.type !== 'lyrics' && activeView.type !== 'tv') {
     lastNonLyricsViewRef.current = activeView;
   }
   const renderedMainView: NavView =
-    isMobileViewport && activeView.type === 'lyrics'
+    (isMobileViewport && activeView.type === 'lyrics') || activeView.type === 'tv'
       ? lastNonLyricsViewRef.current
       : activeView;
 
@@ -4748,6 +4797,18 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => navigateTo({ type: 'tv' })}
+              title={preferences.language === 'en' ? 'Open TV Mode (Admin)' : 'Abrir Modo TV (Admin)'}
+              aria-label={preferences.language === 'en' ? 'Open TV Mode' : 'Abrir Modo TV'}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#3B2A68] bg-[#19112E] hover:bg-[#241842] text-xs font-medium text-[#E9D5FF] transition-colors whitespace-nowrap shrink-0"
+            >
+              <Tv className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+              <span className="hidden sm:inline">TV</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setAuthModalOpen(true)}
@@ -6456,6 +6517,85 @@ export default function App() {
             </button>
           )}
         </div>
+      )}
+      {activeView.type === 'tv' && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-[150] bg-[#090611] flex items-center justify-center">
+              <Loader2 className="h-10 w-10 animate-spin text-[#C084FC]" aria-hidden="true" />
+            </div>
+          }
+        >
+          <TvModeView
+            feed={homeFeed}
+            feedLoading={feedLoading}
+            allTracks={allKnownTracks}
+            playlists={playlists}
+            favoriteIds={favoriteIds}
+            currentTrack={currentTrack}
+            isPlaying={isPlaying}
+            muted={muted}
+            volume={volume}
+            shuffle={shuffle}
+            repeatMode={repeatMode}
+            playbackRate={playbackRate}
+            engine={engineRef.current}
+            preferences={preferences}
+            onPlayTrack={playSpecificTrack}
+            onTogglePlay={handleTogglePlay}
+            onPrev={() => handleStepTrack('prev')}
+            onNext={() => handleStepTrack('next')}
+            onSeek={handleSeek}
+            onChangeVolume={handleChangeVolume}
+            onToggleMute={handleToggleMute}
+            onToggleShuffle={() => setShuffle((prev) => !prev)}
+            onCycleRepeat={handleCycleRepeat}
+            onToggleFavorite={handleToggleFavoriteTrack}
+            onUpdatePreferences={updatePreferences}
+            onOpenFullSettings={() => {
+              if (typeof document !== 'undefined' && document.fullscreenElement) {
+                void document.exitFullscreen().catch(() => {});
+              }
+              navigateTo({ type: 'settings' });
+            }}
+            currentUser={currentUser}
+            authReady={authReady}
+            onLogout={() => {
+              void logoutAccount();
+            }}
+            onExitTvMode={() => {
+              if (typeof document !== 'undefined' && document.fullscreenElement) {
+                void document.exitFullscreen().catch(() => {});
+              }
+              navigateTo({ type: 'home' });
+            }}
+            onRetryFeed={loadFeed}
+          />
+        </Suspense>
+      )}
+      {tvPairRequest && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-[220] bg-[#07050C] flex items-center justify-center">
+              <Loader2 className="h-9 w-9 animate-spin text-white" aria-hidden="true" />
+            </div>
+          }
+        >
+          <TvPairMobileModal
+            sessionId={tvPairRequest.sessionId}
+            shortCode={tvPairRequest.shortCode}
+            language={preferences.language}
+            onDone={() => {
+              setTvPairRequest(null);
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('tvpair');
+                url.searchParams.delete('c');
+                window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+              }
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

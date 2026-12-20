@@ -35,6 +35,12 @@ export function isDesktopPointerDevice(): boolean {
   }
 }
 
+export function isSmartTvDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /MeloDixTV|Android TV|GoogleTV|SMART-TV|SmartTV|Tizen|Web0S|BRAVIA|AFT[A-Z0-9]+|CrKey/i.test(ua);
+}
+
 export function quitDesktopApp(): boolean {
   if (typeof window === 'undefined') return false;
   const desktop = (window as unknown as { melodixDesktop?: MeloDixDesktopBridge }).melodixDesktop;

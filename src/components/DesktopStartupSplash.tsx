@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ArrowRight, Volume2 } from 'lucide-react';
 import { createIntroSoundController, type IntroSoundHandle } from '../audio/introSound';
-import { isCapacitorNative } from '../services/platform';
+import { isCapacitorNative, isSmartTvDevice } from '../services/platform';
 
 interface DesktopStartupSplashProps {
   reducedMotion?: boolean;
@@ -29,8 +29,9 @@ export function DesktopStartupSplash({
   reducedMotion = false,
   isReady = false,
 }: DesktopStartupSplashProps) {
+  const isTv = typeof window !== 'undefined' && isSmartTvDevice();
   const isMobileOrNative =
-    typeof window !== 'undefined' && (isCapacitorNative() || window.innerWidth < 1024);
+    typeof window !== 'undefined' && !isTv && (isCapacitorNative() || window.innerWidth < 1024);
   const [mounted, setMounted] = useState(true);
   const [manualExiting, setManualExiting] = useState(false);
   const [audioHintVisible, setAudioHintVisible] = useState(false);
@@ -148,7 +149,7 @@ export function DesktopStartupSplash({
       aria-label="Entrada de MeloDix"
       onPointerDown={unlockAudio}
       style={{ '--splash-duration': splashDuration, contain: 'layout style paint' } as CSSProperties}
-      className={`fixed inset-0 z-[100] flex items-center justify-center overflow-hidden bg-[#05020B] select-none transition-opacity duration-200 ${
+      className={`fixed inset-0 z-[200] flex items-center justify-center overflow-hidden bg-[#05020B] select-none transition-opacity duration-200 ${
         manualExiting
           ? 'opacity-0 pointer-events-none'
           : reducedMotion

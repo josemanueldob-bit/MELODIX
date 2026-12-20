@@ -170,6 +170,34 @@ export async function loginWithGoogle(): Promise<User> {
   return cred.user;
 }
 
+export async function loginWithGoogleReturningCredential(): Promise<{
+  user: User;
+  googleIdToken: string | null;
+}> {
+  if (isCapacitorNative()) {
+    if (!hasNativeGoogleSignIn()) {
+      const err = new Error('Actualiza el APK para usar Google en el móvil.') as Error & { code?: string };
+      err.code = 'auth/native-google-update-required';
+      throw err;
+    }
+    const idToken = await nativeSignInWithGoogle(firebaseConfig.oAuthClientId);
+    const credential = GoogleAuthProvider.credential(idToken);
+    const cred = await signInWithCredential(auth, credential);
+    return { user: cred.user, googleIdToken: idToken || null };
+  }
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  const cred = await signInWithPopup(auth, provider);
+  const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
+  return { user: cred.user, googleIdToken: oauthCred?.idToken ?? null };
+}
+
+export async function loginWithGoogleIdToken(googleIdToken: string): Promise<User> {
+  const credential = GoogleAuthProvider.credential(googleIdToken);
+  const cred = await signInWithCredential(auth, credential);
+  return cred.user;
+}
+
 export async function logoutAccount(): Promise<void> {
   if (isCapacitorNative()) {
     nativeGoogleSignOut();

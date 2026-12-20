@@ -1,0 +1,370 @@
+name: Build Android TV APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'capacitor.config.json'
+      - 'package.json'
+      - '.github/workflows/build-android-tv-apk.yml'
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'Optional remote server URL (leave empty to bundle MeloDix natively inside the TV APK)'
+        required: false
+        default: ''
+      app_version:
+        description: 'Optional version override (e.g. 1.9.6). Leave empty to use package.json version.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-tv-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Resolve MeloDix TV version
+        id: app_version
+        env:
+          VERSION_OVERRIDE: ${{ github.event.inputs.app_version || '' }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            const raw = (process.env.VERSION_OVERRIDE || pkg.version || '1.9.6').trim().replace(/^v/i, '');
+            const parts = raw.split('.').map((n) => parseInt(n, 10) || 0);
+            const major = parts[0] || 1;
+            const minor = parts[1] || 0;
+            const patch = parts[2] || 0;
+            const code = Math.max(2, major * 10000 + minor * 100 + patch);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + raw + '\n');
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'version_code=' + code + '\n');
+            console.log('Resolved MeloDix TV version:', raw, 'versionCode:', code);
+          "
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Configure Android SDK licenses
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          mkdir -p "$SDK_ROOT/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" > "$SDK_ROOT/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd" > "$SDK_ROOT/licenses/android-sdk-preview-license"
+          if command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          fi
+
+      - name: Install web dependencies and build dist
+        run: |
+          for attempt in 1 2 3; do
+            if npm install --legacy-peer-deps --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000 --no-audit --no-fund; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep 10
+          done
+          mkdir -p public/catalog-data
+          if [ -f data/spanish-catalog.json ]; then cp data/spanish-catalog.json public/catalog-data/spanish-catalog.json; fi
+          if [ -f data/latin-catalog.json ]; then cp data/latin-catalog.json public/catalog-data/latin-catalog.json; fi
+          npm run build
+
+      - name: Install Capacitor Android tooling
+        run: |
+          for attempt in 1 2 3; do
+            if npm install --no-save --legacy-peer-deps --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000 --no-audit --no-fund @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep 10
+          done
+
+      - name: Generate Android TV Capacitor project
+        env:
+          MELODIX_SERVER_URL: ${{ github.event.inputs.server_url || '' }}
+          APP_VERSION_NAME: ${{ steps.app_version.outputs.version }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const cfg = JSON.parse(fs.readFileSync('capacitor.config.json', 'utf8'));
+            cfg.appId = 'com.melodix.tv';
+            cfg.appName = 'MeloDix TV';
+            cfg.appendUserAgent = 'MeloDixTV/' + process.env.APP_VERSION_NAME;
+            const url = (process.env.MELODIX_SERVER_URL || '').trim();
+            if (url) {
+              const tvUrl = url.includes('?') ? (url + '&tv=1') : (url + '?tv=1');
+              cfg.server = {
+                url: tvUrl,
+                cleartext: url.startsWith('http://'),
+                androidScheme: 'https'
+              };
+            } else {
+              cfg.server = {
+                androidScheme: 'https'
+              };
+            }
+            fs.writeFileSync('capacitor.config.json', JSON.stringify(cfg, null, 2) + '\n');
+          "
+          rm -rf android
+          npx cap add android
+          npx cap sync android
+
+      - name: Generate Leanback TV banners and configure AndroidManifest & Gradle
+        env:
+          APP_VERSION_NAME: ${{ steps.app_version.outputs.version }}
+          APP_VERSION_CODE: ${{ steps.app_version.outputs.version_code }}
+        run: |
+          python3 -m pip install --quiet pillow || true
+          python3 - <<'PY'
+          import os, re, shutil, xml.etree.ElementTree as ET
+
+          version_name = os.environ["APP_VERSION_NAME"]
+          version_code = os.environ["APP_VERSION_CODE"]
+          res_dir = "android/app/src/main/res"
+
+          # 1. Update versionCode & versionName
+          gradle_path = "android/app/build.gradle"
+          if os.path.exists(gradle_path):
+              with open(gradle_path, "r", encoding="utf-8") as f:
+                  gradle = f.read()
+              gradle = re.sub(r'versionCode\s+\d+', f'versionCode {version_code}', gradle, count=1)
+              gradle = re.sub(r'versionName\s+"[^"]+"', f'versionName "{version_name}"', gradle, count=1)
+              with open(gradle_path, "w", encoding="utf-8") as f:
+                  f.write(gradle)
+
+          # 2. Dark TV window theme (no white flash on startup)
+          values_dir = os.path.join(res_dir, "values")
+          os.makedirs(values_dir, exist_ok=True)
+          styles_path = os.path.join(values_dir, "styles.xml")
+          if os.path.exists(styles_path):
+              tree = ET.parse(styles_path)
+              root = tree.getroot()
+              for style_el in root.findall("style"):
+                  existing = {item.get("name"): item for item in style_el.findall("item")}
+                  for k, v in {
+                      "android:windowBackground": "#090611",
+                      "android:colorPrimary": "#9333EA",
+                      "android:colorPrimaryDark": "#090611",
+                      "android:colorAccent": "#C084FC",
+                      "android:statusBarColor": "#090611",
+                      "android:navigationBarColor": "#090611",
+                  }.items():
+                      if k in existing:
+                          existing[k].text = v
+                      else:
+                          item = ET.SubElement(style_el, "item")
+                          item.set("name", k)
+                          item.text = v
+              tree.write(styles_path, encoding="utf-8", xml_declaration=True)
+
+          # 3. Copy app launcher icons
+          icon_src = "public/pwa-512x512.png"
+          icon_maskable = "public/pwa-maskable-512x512.png"
+          if os.path.exists(icon_src):
+              for dpi in ["mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"]:
+                  target_dir = os.path.join(res_dir, dpi)
+                  os.makedirs(target_dir, exist_ok=True)
+                  shutil.copyfile(icon_src, os.path.join(target_dir, "ic_launcher.png"))
+                  shutil.copyfile(icon_src, os.path.join(target_dir, "ic_launcher_round.png"))
+                  fg = icon_maskable if os.path.exists(icon_maskable) else icon_src
+                  shutil.copyfile(fg, os.path.join(target_dir, "ic_launcher_foreground.png"))
+
+          # 4. Generate Android TV Leanback banner (320x180 xhdpi, 480x270 xxhdpi, 640x360 xxxhdpi)
+          banner_src = "public/tv-banner.jpg"
+          banner_sizes = {
+              "drawable-xhdpi": (320, 180),
+              "drawable-xxhdpi": (480, 270),
+              "drawable-xxxhdpi": (640, 360),
+          }
+          if os.path.exists(banner_src):
+              try:
+                  from PIL import Image
+                  img = Image.open(banner_src).convert("RGB")
+                  w, h = img.size
+                  crop_box = (int(w * 0.12), int(h * 0.08), int(w * 0.88), int(h * 0.92))
+                  cropped = img.crop(crop_box)
+                  for folder, size in banner_sizes.items():
+                      out_dir = os.path.join(res_dir, folder)
+                      os.makedirs(out_dir, exist_ok=True)
+                      cropped.resize(size, Image.LANCZOS).save(os.path.join(out_dir, "tv_banner.png"), "PNG")
+              except Exception as exc:
+                  print(f"Pillow unavailable ({exc}); copying fallback banner")
+                  out_dir = os.path.join(res_dir, "drawable-xhdpi")
+                  os.makedirs(out_dir, exist_ok=True)
+                  shutil.copyfile(banner_src, os.path.join(out_dir, "tv_banner.jpg"))
+          elif os.path.exists(icon_src):
+              out_dir = os.path.join(res_dir, "drawable-xhdpi")
+              os.makedirs(out_dir, exist_ok=True)
+              shutil.copyfile(icon_src, os.path.join(out_dir, "tv_banner.png"))
+
+          # 5. Patch AndroidManifest.xml for Android TV / Google TV Leanback launcher
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          if os.path.exists(manifest_path):
+              ns = "{http://schemas.android.com/apk/res/android}"
+              ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
+              tree = ET.parse(manifest_path)
+              root = tree.getroot()
+
+              # Permissions
+              existing_perms = {el.get(ns + "name") for el in root.findall("uses-permission")}
+              for perm in [
+                  "android.permission.INTERNET",
+                  "android.permission.WAKE_LOCK",
+                  "android.permission.FOREGROUND_SERVICE",
+                  "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+              ]:
+                  if perm not in existing_perms:
+                      el = ET.Element("uses-permission")
+                      el.set(ns + "name", perm)
+                      root.insert(0, el)
+
+              # Android TV uses-feature flags (required="false" so both TV & tablets/boxes install cleanly)
+              existing_features = {el.get(ns + "name") for el in root.findall("uses-feature")}
+              for feat in ["android.software.leanback", "android.hardware.touchscreen"]:
+                  if feat not in existing_features:
+                      el = ET.Element("uses-feature")
+                      el.set(ns + "name", feat)
+                      el.set(ns + "required", "false")
+                      root.insert(0, el)
+
+              app_el = root.find("application")
+              if app_el is not None:
+                  app_el.set(ns + "banner", "@drawable/tv_banner")
+                  app_el.set(ns + "usesCleartextTraffic", "false")
+                  for activity in app_el.findall("activity"):
+                      act_name = activity.get(ns + "name") or ""
+                      if act_name.endswith("MainActivity"):
+                          activity.set(ns + "screenOrientation", "landscape")
+                          activity.set(ns + "banner", "@drawable/tv_banner")
+                          has_leanback = False
+                          for intent_filter in activity.findall("intent-filter"):
+                              cats = {c.get(ns + "name") for c in intent_filter.findall("category")}
+                              if "android.intent.category.LEANBACK_LAUNCHER" in cats:
+                                  has_leanback = True
+                                  break
+                          if not has_leanback:
+                              for intent_filter in activity.findall("intent-filter"):
+                                  actions = {a.get(ns + "name") for a in intent_filter.findall("action")}
+                                  if "android.intent.action.MAIN" in actions:
+                                      cat = ET.SubElement(intent_filter, "category")
+                                      cat.set(ns + "name", "android.intent.category.LEANBACK_LAUNCHER")
+                                      has_leanback = True
+                                      break
+                          if not has_leanback:
+                              f = ET.SubElement(activity, "intent-filter")
+                              act = ET.SubElement(f, "action")
+                              act.set(ns + "name", "android.intent.action.MAIN")
+                              cat = ET.SubElement(f, "category")
+                              cat.set(ns + "name", "android.intent.category.LEANBACK_LAUNCHER")
+
+              tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
+          PY
+
+      - name: Configure persistent Android signing keystore (if secrets are set)
+        run: |
+          if [ -z "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ] || [ -z "${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" ] || [ -z "${{ secrets.ANDROID_KEY_ALIAS }}" ] || [ -z "${{ secrets.ANDROID_KEY_PASSWORD }}" ]; then
+            echo "No signing secrets configured; building debug-signed TV APK."
+            echo "SIGNING_MODE=debug" >> "$GITHUB_ENV"
+            echo "APK_PATH=android/app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          KEYSTORE_PATH="$PWD/android/app/melodix-tv-release.keystore"
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | tr -d ' \r\n' | base64 --decode > "$KEYSTORE_PATH"
+          python3 - <<'PY'
+          import re
+          gradle_path = "android/app/build.gradle"
+          with open(gradle_path, "r", encoding="utf-8") as f:
+              gradle = f.read()
+          signing_block = """    signingConfigs {
+                  melodixTvRelease {
+                      storeFile file(System.getenv('MELODIX_KEYSTORE_FILE'))
+                      storePassword System.getenv('MELODIX_KEYSTORE_PASSWORD')
+                      keyAlias System.getenv('MELODIX_KEY_ALIAS')
+                      keyPassword System.getenv('MELODIX_KEY_PASSWORD')
+                  }
+              }
+          """
+          gradle = re.sub(r'(\n\s*buildTypes\s*\{)', "\n" + signing_block + r'\1', gradle, count=1)
+          gradle = re.sub(r'(buildTypes\s*\{\s*release\s*\{)', r'\1\n            signingConfig signingConfigs.melodixTvRelease', gradle, count=1)
+          with open(gradle_path, "w", encoding="utf-8") as f:
+              f.write(gradle)
+          PY
+          echo "SIGNING_MODE=release" >> "$GITHUB_ENV"
+          echo "APK_PATH=android/app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_ENV"
+          echo "MELODIX_KEYSTORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
+      - name: Build Android TV APK with Gradle
+        working-directory: android
+        env:
+          GRADLE_OPTS: -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=60000 -Dorg.gradle.workers.max=2
+          MELODIX_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MELODIX_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          MELODIX_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          GRADLE_TASK="assembleDebug"
+          if [ "${SIGNING_MODE:-debug}" = "release" ]; then
+            GRADLE_TASK="assembleRelease"
+          fi
+          for attempt in 1 2 3; do
+            if ./gradlew "${GRADLE_TASK}" --no-parallel; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep $((attempt * 20))
+            fi
+          done
+          exit 1
+
+      - name: Clean up decoded signing keystore
+        if: always()
+        run: rm -f android/app/melodix-tv-release.keystore
+
+      - name: Prepare TV APK release filenames
+        env:
+          APP_VERSION_NAME: ${{ steps.app_version.outputs.version }}
+        run: |
+          TARGET_APK="${APK_PATH:-android/app/build/outputs/apk/debug/app-debug.apk}"
+          mkdir -p release-artifacts
+          cp "$TARGET_APK" release-artifacts/MeloDix-TV.apk
+          cp "$TARGET_APK" "release-artifacts/MeloDix-TV-v${APP_VERSION_NAME}.apk"
+
+      - name: Upload TV APK build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: MeloDix-Android-TV-APK
+          path: release-artifacts/MeloDix-TV.apk
+
+      - name: Publish TV APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.app_version.outputs.version }}
+          name: MeloDix v${{ steps.app_version.outputs.version }}
+          make_latest: true
+          files: |
+            release-artifacts/MeloDix-TV.apk
+            release-artifacts/MeloDix-TV-v${{ steps.app_version.outputs.version }}.apk

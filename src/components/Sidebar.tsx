@@ -16,6 +16,7 @@ import {
   Settings,
   Sparkles,
   Trash2,
+  Tv,
   Users,
   X,
 } from 'lucide-react';
@@ -619,12 +620,37 @@ export const Sidebar = memo(function Sidebar({
           </div>
         </div>
 
-        {/* Settings pinned at the bottom on both mobile (above nav buttons) and desktop */}
+        {/* TV Mode + Settings pinned at the bottom on both mobile (above nav buttons) and desktop */}
         <div
-          className={`shrink-0 border-t border-[#241A3D] px-3 pt-3 pb-[calc(1.5rem+var(--safe-bottom))] lg:pb-3 ${
+          className={`shrink-0 border-t border-[#241A3D] px-3 pt-3 pb-[calc(1.5rem+var(--safe-bottom))] lg:pb-3 flex flex-col gap-1.5 ${
             expandedDesktop ? 'lg:p-4' : 'lg:p-3'
           }`}
         >
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => handleSelect({ type: 'tv' })}
+              title={language === 'en' ? 'TV Mode (Admin)' : 'Modo TV (Admin)'}
+              aria-label={language === 'en' ? 'TV Mode' : 'Modo TV'}
+              aria-current={activeView.type === 'tv' ? 'page' : undefined}
+              className={`w-full flex items-center rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
+                expandedDesktop || mobileOpen
+                  ? 'justify-between px-3 py-2.5'
+                  : 'lg:h-10 lg:w-10 lg:mx-auto lg:justify-center'
+              } ${
+                activeView.type === 'tv'
+                  ? 'bg-[#21153D] text-[#F5F3FF] border border-[#432D75]'
+                  : 'text-[#B6A9D6] hover:text-[#F5F3FF] hover:bg-[#160F28] border border-transparent'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Tv className="h-[18px] w-[18px] text-[#C084FC] shrink-0" aria-hidden="true" />
+                <span className={expandedDesktop ? 'inline' : 'lg:hidden'}>
+                  {language === 'en' ? 'TV Mode' : 'Modo TV'}
+                </span>
+              </span>
+            </button>
+          )}
           {settingsButton}
         </div>
       </aside>

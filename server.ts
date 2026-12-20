@@ -22,6 +22,8 @@ import {
   type LatinArtistRecord,
 } from './server/latinCatalog.ts';
 import { attachTogetherWebSocketServer } from './server/togetherWs.ts';
+import { registerTvAuthPairingRoutes } from './server/tvAuthPairing.ts';
+import { registerVideoClipRoutes } from './server/videoClipLookup.ts';
 import { normalizeMusicGenre } from './src/utils/genre.ts';
 import {
   buildCleanStreamQuery,
@@ -6384,6 +6386,9 @@ export async function startServer() {
   };
   app.get('/web', servePortalPage);
   app.get('/descargas', servePortalPage);
+
+  registerTvAuthPairingRoutes(app);
+  registerVideoClipRoutes(app);
 
   const httpServer = http.createServer(app);
   attachTogetherWebSocketServer(httpServer, APP_ROOT);

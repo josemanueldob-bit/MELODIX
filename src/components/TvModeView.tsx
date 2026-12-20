@@ -1,0 +1,2811 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Colaboradores de MeloDix
+ */
+
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
+import type { User } from 'firebase/auth';
+import {
+  ArrowLeft,
+  Compass,
+  Delete,
+  Disc3,
+  Film,
+  Heart,
+  Home,
+  Image as ImageIcon,
+  ListMusic,
+  Loader2,
+  LogOut,
+  Maximize2,
+  MicVocal,
+  Minimize2,
+  Monitor,
+  Music,
+  Pause,
+  Play,
+  QrCode,
+  Repeat,
+  Repeat1,
+  Search,
+  Settings,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  Volume2,
+  VolumeX,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import type { SonataAudioEngine } from '../audio/engine';
+import type { HomeFeedData } from './HomeView';
+import { KaraokeLyricLine } from './KaraokeLyricLine';
+import { TvQrLoginScreen } from './TvQrLoginScreen';
+import {
+  formatBytes,
+  getOfflineTracksList,
+  subscribeOfflineCache,
+} from '../services/offlineCache';
+import type {
+  AppPreferences,
+  ArtistSummary,
+  LyricsPayload,
+  Playlist,
+  RepeatMode,
+  Track,
+} from '../types/music';
+import {
+  DEFAULT_LYRICS_RGB,
+  extractDominantColor,
+  getCachedDominantColor,
+  type AdaptiveRgb,
+} from '../utils/coverColor';
+import {
+  fetchLyricsCached,
+  getActiveLyricIndex,
+  getCachedLyrics,
+  parseLrc,
+} from '../utils/lyrics';
+import { usePlaybackTimeSec } from '../utils/playbackClock';
+import { formatDuration } from '../utils/playerLogic';
+import {
+  getPlaylistMosaicCovers,
+  loadAllLocalPlaylistCovers,
+} from '../utils/playlistCovers';
+
+type TvTab = 'home' | 'search' | 'library' | 'nowplaying';
+
+const KEYBOARD_ROWS = [
+  ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
+  ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
+  ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 'Ñ'],
+  ['Z', 'X', 'C', 'V', 'B', 'N', 'M'],
+];
+
+const QUICK_SEARCH_TERMS_ES = ['Bad Bunny', 'Quevedo', 'Rosalía', 'Feid', 'Karol G', 'Bizarrap', 'Daft Punk', 'Lo-fi'];
+const QUICK_SEARCH_TERMS_EN = ['Daft Punk', 'The Weeknd', 'Billie Eilish', 'SZA', 'Fred again..', 'Lo-fi', 'Jazz', 'Indie'];
+
+interface TvModeViewProps {
+  feed: HomeFeedData | null;
+  feedLoading: boolean;
+  allTracks: Track[];
+  playlists: Playlist[];
+  favoriteIds: string[];
+  currentTrack: Track | null;
+  isPlaying: boolean;
+  muted: boolean;
+  volume: number;
+  shuffle: boolean;
+  repeatMode: RepeatMode;
+  playbackRate: number;
+  engine: SonataAudioEngine | null;
+  preferences: AppPreferences;
+  onPlayTrack: (track: Track, queue?: Track[], openLyrics?: boolean) => void;
+  onTogglePlay: () => void;
+  onPrev: () => void;
+  onNext: () => void;
+  onSeek: (sec: number) => void;
+  onChangeVolume: (vol: number) => void;
+  onToggleMute: () => void;
+  onToggleShuffle: () => void;
+  onCycleRepeat: () => void;
+  onToggleFavorite: (track: Track) => void;
+  onUpdatePreferences: (patch: Partial<AppPreferences>) => void;
+  onOpenFullSettings: () => void;
+  currentUser: User | null;
+  authReady: boolean;
+  onLogout: () => void;
+  onExitTvMode: () => void;
+  onRetryFeed: () => void;
+}
+
+function getTvCopy(lang: 'es' | 'en') {
+  if (lang === 'en') {
+    return {
+      home: 'Home',
+      search: 'Search',
+      library: 'Library',
+      nowPlaying: 'Now Playing',
+      exit: 'Exit TV',
+      fullscreen: 'Fullscreen',
+      exitFullscreen: 'Exit fullscreen',
+      play: 'Play',
+      pause: 'Pause',
+      openStage: 'Open stage',
+      recommended: 'Recommended for you',
+      mixes: 'Mixes & discoveries',
+      trending: 'Trending now',
+      favorites: 'Liked songs',
+      offline: 'Offline downloads',
+      yourPlaylists: 'Your playlists',
+      yourLibrary: 'Your library',
+      collections: 'collections',
+      recent: 'Recently available',
+      searchPlaceholder: 'Search songs, artists or albums...',
+      searchAction: 'Search',
+      space: 'Space',
+      backspace: 'Delete',
+      clear: 'Clear',
+      searching: 'Searching catalog...',
+      noResults: 'No tracks found for this search.',
+      quickSuggestions: 'Quick picks',
+      exploreNow: 'Discover right now',
+      topArtist: 'Artist',
+      songs: 'tracks',
+      playlistLabel: 'Playlist',
+      albumLabel: 'Collection',
+      playAll: 'Play all',
+      shufflePlay: 'Shuffle',
+      backToLibrary: 'Back to library',
+      emptyLibrary: 'No songs in this collection yet.',
+      lyrics: 'Lyrics',
+      hideLyrics: 'Hide lyrics',
+      loadingLyrics: 'Loading synced lyrics...',
+      instrumental: 'Instrumental track',
+      noLyrics: 'No lyrics available for this track.',
+      nothingPlaying: 'Pick a song from Home or Search to start playing.',
+      loadingFeed: 'Loading your TV catalog...',
+      retry: 'Retry',
+      resume: 'Resume',
+      upNext: 'Now playing',
+      settings: 'Settings',
+      tvSettingsTitle: 'TV Settings',
+      close: 'Close',
+      language: 'Language',
+      adaptiveColor: 'Adaptive lyrics color',
+      reducedMotion: 'Reduced motion',
+      lyricsSize: 'Lyrics size',
+      sizeSm: 'Normal',
+      sizeMd: 'Large',
+      sizeLg: 'Cinema',
+      allSettings: 'Open full settings',
+      on: 'On',
+      off: 'Off',
+    };
+  }
+  return {
+    home: 'Inicio',
+    search: 'Buscar',
+    library: 'Biblioteca',
+    nowPlaying: 'Reproduciendo',
+    exit: 'Salir TV',
+    fullscreen: 'Pantalla completa',
+    exitFullscreen: 'Salir pantalla completa',
+    play: 'Reproducir',
+    pause: 'Pausar',
+    openStage: 'Pantalla completa',
+    recommended: 'Recomendado para ti',
+    mixes: 'Mixes y descubrimientos',
+    trending: 'Tendencias del momento',
+    favorites: 'Mis favoritos',
+    offline: 'Descargadas offline',
+    yourPlaylists: 'Tus playlists',
+    yourLibrary: 'Tu biblioteca',
+    collections: 'colecciones',
+    recent: 'Recientes',
+    searchPlaceholder: 'Busca canciones, artistas o álbumes...',
+    searchAction: 'Buscar',
+    space: 'Espacio',
+    backspace: 'Borrar',
+    clear: 'Limpiar',
+    searching: 'Buscando en el catálogo...',
+    noResults: 'No encontramos canciones para esta búsqueda.',
+    quickSuggestions: 'Búsquedas rápidas',
+    exploreNow: 'Para descubrir ahora',
+    topArtist: 'Artista',
+    songs: 'pistas',
+    playlistLabel: 'Lista',
+    albumLabel: 'Colección',
+    playAll: 'Reproducir todo',
+    shufflePlay: 'Aleatorio',
+    backToLibrary: 'Volver a biblioteca',
+    emptyLibrary: 'Aún no hay canciones en esta colección.',
+    lyrics: 'Letra',
+    hideLyrics: 'Ocultar letra',
+    loadingLyrics: 'Cargando letra sincronizada...',
+    instrumental: 'Pista instrumental',
+    noLyrics: 'No hay letra disponible para esta canción.',
+    nothingPlaying: 'Elige una canción desde Inicio o Buscar para empezar.',
+    loadingFeed: 'Cargando tu catálogo para TV...',
+    retry: 'Reintentar',
+    resume: 'Continuar',
+    upNext: 'Sonando ahora',
+    settings: 'Ajustes',
+    tvSettingsTitle: 'Ajustes de TV',
+    close: 'Cerrar',
+    language: 'Idioma',
+    adaptiveColor: 'Color adaptativo de letra',
+    reducedMotion: 'Movimiento reducido',
+    lyricsSize: 'Tamaño de letra',
+    sizeSm: 'Normal',
+    sizeMd: 'Grande',
+    sizeLg: 'Cine',
+    allSettings: 'Abrir ajustes completos',
+    on: 'Sí',
+    off: 'No',
+  };
+}
+
+function upgradeTvCoverUrl(src?: string): string | undefined {
+  if (!src) return undefined;
+  try {
+    // YouTube Music / Googleusercontent thumbnails -> crisp 1200px HD
+    if (src.includes('googleusercontent.com') || src.includes('ggpht.com')) {
+      return src
+        .replace(/=w\d+-h\d+[^&?]*/i, '=w1200-h1200-l90-rj')
+        .replace(/=s\d+[^&?]*/i, '=s1200');
+    }
+    // YouTube video thumbnails -> maxresdefault HD
+    if (src.includes('i.ytimg.com/vi/')) {
+      return src.replace(/\/(default|mqdefault|hqdefault|sddefault)\.jpg/i, '/maxresdefault.jpg');
+    }
+    // Deezer album covers -> 1000x1000 HD
+    if (src.includes('cdn-images.dzcdn.net')) {
+      return src.replace(/\/\d+x\d+-\d+-\d+-\d+-\d+\./, '/1000x1000-000000-80-0-0.');
+    }
+    // Apple / iTunes artwork -> 1200x1200 HD
+    if (src.includes('mzstatic.com')) {
+      return src.replace(/\/\d+x\d+bb\./i, '/1200x1200bb.');
+    }
+    // JioSaavn -> 500x500 HD
+    if (src.includes('saavncdn.com')) {
+      return src.replace(/_(50|150|250)x\1\./i, '_500x500.');
+    }
+    return src;
+  } catch {
+    return src;
+  }
+}
+
+const TvCoverArt = memo(function TvCoverArt({
+  src,
+  alt,
+  className = '',
+  hd = false,
+}: {
+  src?: string;
+  alt: string;
+  className?: string;
+  hd?: boolean;
+}) {
+  const hdSrc = useMemo(() => (hd ? upgradeTvCoverUrl(src) : src), [hd, src]);
+  const [useFallbackSrc, setUseFallbackSrc] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setUseFallbackSrc(false);
+    setFailed(false);
+  }, [src]);
+
+  const activeSrc = useFallbackSrc ? src : hdSrc;
+
+  if (!activeSrc || failed) {
+    return (
+      <div
+        className={`flex items-center justify-center bg-gradient-to-br from-[#231936] via-[#140E21] to-[#0B0812] text-white/40 ${className}`}
+        aria-label={alt}
+      >
+        <Music className="h-1/3 w-1/3 opacity-75" aria-hidden="true" />
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={activeSrc}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      onError={() => {
+        if (!useFallbackSrc && hdSrc !== src && src) {
+          setUseFallbackSrc(true);
+        } else {
+          setFailed(true);
+        }
+      }}
+      className={`object-cover ${className}`}
+    />
+  );
+});
+
+const TvTrackCard = memo(function TvTrackCard({
+  track,
+  isActive,
+  isPlaying,
+  onSelect,
+  fluid = false,
+}: {
+  track: Track;
+  isActive: boolean;
+  isPlaying: boolean;
+  onSelect: () => void;
+  fluid?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      data-tv-focusable="true"
+      onClick={onSelect}
+      className={`tv-focus group ${
+        fluid ? 'w-full' : 'w-[196px] sm:w-[216px] xl:w-[240px] shrink-0'
+      } text-left rounded-2xl p-3 transition-all duration-150 ${
+        isActive
+          ? 'bg-white/[0.13] ring-1 ring-white/40'
+          : 'bg-white/[0.045] hover:bg-white/[0.1]'
+      }`}
+    >
+      <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-[#0D0914]">
+        <TvCoverArt src={track.coverUrl} alt={track.title} className="h-full w-full" />
+        <div
+          className={`absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-transparent flex items-end justify-end p-3 transition-opacity duration-150 ${
+            isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus:opacity-100'
+          }`}
+        >
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-[#090611] shadow-xl shadow-black/50">
+            {isActive && isPlaying ? (
+              <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
+            ) : (
+              <Play className="h-5 w-5 fill-current ml-0.5" aria-hidden="true" />
+            )}
+          </span>
+        </div>
+      </div>
+      <div className="mt-3 min-w-0">
+        <p className="truncate text-base font-semibold text-white leading-snug">
+          {track.title}
+        </p>
+        <p className="truncate text-sm text-white/60 mt-0.5">
+          {track.artist}
+        </p>
+      </div>
+    </button>
+  );
+});
+
+const TvPlaylistMosaic = memo(function TvPlaylistMosaic({
+  mosaic,
+  alt,
+}: {
+  mosaic: string[];
+  alt: string;
+}) {
+  if (mosaic.length === 0) {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#271C3F] via-[#150F24] to-[#0B0812] text-white/55">
+        <ListMusic className="h-14 w-14" aria-hidden="true" />
+      </div>
+    );
+  }
+  if (mosaic.length < 4) {
+    return <TvCoverArt src={mosaic[0]} alt={alt} className="h-full w-full" />;
+  }
+  return (
+    <div className="grid h-full w-full grid-cols-2 grid-rows-2">
+      {mosaic.slice(0, 4).map((url, idx) => (
+        <TvCoverArt key={`${url}-${idx}`} src={url} alt="" className="h-full w-full" />
+      ))}
+    </div>
+  );
+});
+
+/** Spatial D-Pad navigation helper: finds the best next focusable element in a direction. */
+function findNextSpatialElement(
+  container: HTMLElement,
+  current: HTMLElement,
+  direction: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight',
+): HTMLElement | null {
+  const candidates = Array.from(
+    container.querySelectorAll<HTMLElement>('[data-tv-focusable="true"]:not([disabled])'),
+  ).filter((el) => el !== current && el.offsetParent !== null);
+
+  if (candidates.length === 0) return null;
+
+  const from = current.getBoundingClientRect();
+  const fromCx = from.left + from.width / 2;
+  const fromCy = from.top + from.height / 2;
+
+  let best: HTMLElement | null = null;
+  let bestScore = Infinity;
+
+  for (const el of candidates) {
+    const rect = el.getBoundingClientRect();
+    const toCx = rect.left + rect.width / 2;
+    const toCy = rect.top + rect.height / 2;
+    const dx = toCx - fromCx;
+    const dy = toCy - fromCy;
+
+    let isInDirection = false;
+    let primaryDist = 0;
+    let orthoDist = 0;
+
+    if (direction === 'ArrowRight') {
+      isInDirection = dx > 12;
+      primaryDist = dx;
+      orthoDist = Math.abs(dy);
+    } else if (direction === 'ArrowLeft') {
+      isInDirection = dx < -12;
+      primaryDist = -dx;
+      orthoDist = Math.abs(dy);
+    } else if (direction === 'ArrowDown') {
+      isInDirection = dy > 12;
+      primaryDist = dy;
+      orthoDist = Math.abs(dx);
+    } else if (direction === 'ArrowUp') {
+      isInDirection = dy < -12;
+      primaryDist = -dy;
+      orthoDist = Math.abs(dx);
+    }
+
+    if (!isInDirection) continue;
+
+    const overlapPenalty =
+      direction === 'ArrowLeft' || direction === 'ArrowRight'
+        ? Math.max(0, Math.abs(dy) - Math.max(from.height, rect.height) * 0.45) * 2.4
+        : Math.max(0, Math.abs(dx) - Math.max(from.width, rect.width) * 0.35) * 1.4;
+
+    const score = primaryDist + orthoDist * 1.85 + overlapPenalty;
+    if (score < bestScore) {
+      bestScore = score;
+      best = el;
+    }
+  }
+
+  return best;
+}
+
+export function TvModeView({
+  feed,
+  feedLoading,
+  allTracks,
+  playlists,
+  favoriteIds,
+  currentTrack,
+  isPlaying,
+  muted,
+  volume,
+  shuffle,
+  repeatMode,
+  playbackRate,
+  engine: _engine,
+  preferences,
+  onPlayTrack,
+  onTogglePlay,
+  onPrev,
+  onNext,
+  onSeek,
+  onChangeVolume,
+  onToggleMute,
+  onToggleShuffle,
+  onCycleRepeat,
+  onToggleFavorite,
+  onUpdatePreferences,
+  onOpenFullSettings,
+  currentUser,
+  authReady,
+  onLogout,
+  onExitTvMode,
+  onRetryFeed,
+}: TvModeViewProps) {
+  const copy = getTvCopy(preferences.language);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const activeLyricRef = useRef<HTMLButtonElement | null>(null);
+  const idleTimerRef = useRef<number | null>(null);
+
+  const [tab, setTab] = useState<TvTab>('home');
+  // null = big cards grid ("Tu biblioteca"), string = open collection detail
+  const [openCollectionId, setOpenCollectionId] = useState<string | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(
+    () => typeof document !== 'undefined' && Boolean(document.fullscreenElement),
+  );
+  // Controls auto-hide on Now Playing after inactivity so it settles into pure full-bleed stage (like reference)
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [qrDismissed, setQrDismissed] = useState(false);
+  const [forceQrOpen, setForceQrOpen] = useState(false);
+  const [showLyricsOnStage, setShowLyricsOnStage] = useState(false);
+
+  // Reset QR dismissal once authenticated so signing out shows QR login again
+  useEffect(() => {
+    if (currentUser) {
+      setQrDismissed(false);
+      setForceQrOpen(false);
+    }
+  }, [currentUser]);
+
+  const showQrGate = (!currentUser && authReady && !qrDismissed) || (!currentUser && forceQrOpen);
+  const [backdropError, setBackdropError] = useState(false);
+  const [backdropUseOriginal, setBackdropUseOriginal] = useState(false);
+  const [videoClipId, setVideoClipId] = useState<string | null>(null);
+  const [videoClipEnabled, setVideoClipEnabled] = useState(true);
+  const [clipFrameVisible, setClipFrameVisible] = useState(false);
+  const videoIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const clipReadyTimerRef = useRef<number | null>(null);
+  const clipPlayerStateRef = useRef<number>(-1);
+  const shouldShowClip = Boolean(
+    tab === 'nowplaying' &&
+      videoClipId &&
+      videoClipEnabled &&
+      isPlaying,
+  );
+  const isClipActiveOnStage = Boolean(shouldShowClip && clipFrameVisible);
+
+  const stageHdCoverUrl = useMemo(
+    () => (backdropUseOriginal ? currentTrack?.coverUrl : upgradeTvCoverUrl(currentTrack?.coverUrl)),
+    [backdropUseOriginal, currentTrack?.coverUrl],
+  );
+
+  // Reset HD cover fallback on track change
+  useEffect(() => {
+    setBackdropUseOriginal(false);
+    setBackdropError(false);
+  }, [currentTrack?.coverUrl]);
+
+  // Lookup official music video clip when on TV Now Playing (cached on server, 0 Firestore usage)
+  useEffect(() => {
+    if (tab !== 'nowplaying' || !currentTrack?.title || !currentTrack?.artist) {
+      return;
+    }
+    let cancelled = false;
+    setVideoClipId(null);
+    setClipFrameVisible(false);
+    clipPlayerStateRef.current = -1;
+    if (clipReadyTimerRef.current !== null) {
+      window.clearTimeout(clipReadyTimerRef.current);
+      clipReadyTimerRef.current = null;
+    }
+    const params = new URLSearchParams({
+      title: currentTrack.title,
+      artist: currentTrack.artist,
+      durationSec: String(Math.round(currentTrack.durationSec || 0)),
+    });
+    fetch(`/api/music/video-clip?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { found?: boolean; ytVideoId?: string | null } | null) => {
+        if (cancelled) return;
+        if (data?.found && data.ytVideoId) {
+          setVideoClipId(data.ytVideoId);
+        }
+      })
+      .catch(() => {
+        // Silent fallback to sharp HD cover art
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.durationSec]);
+
+  // Clear clip visibility immediately whenever paused, hidden, lyrics open, or clip unavailable
+  useEffect(() => {
+    if (!shouldShowClip) {
+      if (clipReadyTimerRef.current !== null) {
+        window.clearTimeout(clipReadyTimerRef.current);
+        clipReadyTimerRef.current = null;
+      }
+      clipPlayerStateRef.current = -1;
+      setClipFrameVisible(false);
+    }
+  }, [shouldShowClip]);
+
+  // Listen strictly to YouTube iframe postMessage state so startup/buffering/loop/pause controls never appear
+  useEffect(() => {
+    if (!shouldShowClip) return;
+
+    const clearRevealTimer = () => {
+      if (clipReadyTimerRef.current !== null) {
+        window.clearTimeout(clipReadyTimerRef.current);
+        clipReadyTimerRef.current = null;
+      }
+    };
+
+    const enforceClipQualityAndNoCaptions = () => {
+      const iframeWin = videoIframeRef.current?.contentWindow;
+      if (!iframeWin) return;
+      const cmds = [
+        { event: 'command', func: 'unloadModule', args: ['captions'] },
+        { event: 'command', func: 'unloadModule', args: ['cc'] },
+        { event: 'command', func: 'setOption', args: ['captions', 'track', {}] },
+        { event: 'command', func: 'setOption', args: ['cc', 'track', {}] },
+        { event: 'command', func: 'setPlaybackQuality', args: ['hd1080'] },
+        { event: 'command', func: 'setPlaybackQualityRange', args: ['hd1080', 'highres'] },
+      ];
+      for (const cmd of cmds) {
+        try {
+          iframeWin.postMessage(JSON.stringify(cmd), 'https://www.youtube-nocookie.com');
+        } catch {
+          // Ignore cross-origin postMessage hiccups
+        }
+      }
+    };
+
+    const scheduleReveal = () => {
+      if (clipReadyTimerRef.current !== null) return;
+      enforceClipQualityAndNoCaptions();
+      clipReadyTimerRef.current = window.setTimeout(() => {
+        clipReadyTimerRef.current = null;
+        if (clipPlayerStateRef.current === 1) {
+          enforceClipQualityAndNoCaptions();
+          setClipFrameVisible(true);
+        }
+      }, 2400);
+    };
+
+    const handleMessage = (event: MessageEvent) => {
+      if (
+        event.origin !== 'https://www.youtube-nocookie.com' &&
+        event.origin !== 'https://www.youtube.com'
+      ) {
+        return;
+      }
+      const iframeWin = videoIframeRef.current?.contentWindow;
+      if (!iframeWin || event.source !== iframeWin) return;
+
+      let payload: {
+        event?: string;
+        info?: number | { playerState?: number; currentTime?: number; duration?: number };
+      } | null = null;
+
+      if (typeof event.data === 'string') {
+        try {
+          payload = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+      } else if (event.data && typeof event.data === 'object') {
+        payload = event.data as typeof payload;
+      }
+      if (!payload) return;
+
+      // Hide just before loop restart so YouTube never flashes controls at the loop seam
+      if (
+        payload.event === 'infoDelivery' &&
+        payload.info &&
+        typeof payload.info === 'object'
+      ) {
+        const { playerState, currentTime, duration } = payload.info;
+        if (
+          typeof duration === 'number' &&
+          duration > 10 &&
+          typeof currentTime === 'number' &&
+          currentTime >= duration - 1.5
+        ) {
+          clearRevealTimer();
+          setClipFrameVisible(false);
+          return;
+        }
+        if (typeof playerState === 'number') {
+          clipPlayerStateRef.current = playerState;
+          if (playerState === 1) {
+            scheduleReveal();
+          } else {
+            clearRevealTimer();
+            setClipFrameVisible(false);
+          }
+        }
+      } else if (payload.event === 'onStateChange' && typeof payload.info === 'number') {
+        clipPlayerStateRef.current = payload.info;
+        if (payload.info === 1) {
+          scheduleReveal();
+        } else {
+          clearRevealTimer();
+          setClipFrameVisible(false);
+        }
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    return () => {
+      window.removeEventListener('message', handleMessage);
+      clearRevealTimer();
+    };
+  }, [shouldShowClip, videoClipId]);
+
+  const [clockText, setClockText] = useState(() =>
+    new Date().toLocaleTimeString(preferences.language === 'en' ? 'en-US' : 'es-ES', {
+      hour: '2-digit',
+      minute: '2-digit',
+    }),
+  );
+
+  // Offline tracks snapshot for Biblioteca card
+  const [offlineTracks, setOfflineTracks] = useState(() => getOfflineTracksList());
+  useEffect(() => {
+    const sync = () => setOfflineTracks(getOfflineTracksList());
+    sync();
+    return subscribeOfflineCache(sync);
+  }, []);
+
+  const localCovers = useMemo(() => loadAllLocalPlaylistCovers(), [playlists]);
+
+  // Search state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchResults, setSearchResults] = useState<Track[]>([]);
+  const [searchArtist, setSearchArtist] = useState<ArtistSummary | null>(null);
+  const [searchAttempted, setSearchAttempted] = useState(false);
+
+  // Lyrics state
+  const [lyricsPayload, setLyricsPayload] = useState<LyricsPayload | null>(() =>
+    currentTrack ? getCachedLyrics(currentTrack.title, currentTrack.artist, currentTrack.album) : null,
+  );
+  const [lyricsLoading, setLyricsLoading] = useState(false);
+  const [dominantRgb, setDominantRgb] = useState<AdaptiveRgb>(() => {
+    if (!currentTrack?.coverUrl) return DEFAULT_LYRICS_RGB;
+    return getCachedDominantColor(currentTrack.coverUrl) ?? DEFAULT_LYRICS_RGB;
+  });
+
+  const liveTimeSec = usePlaybackTimeSec('exact', true);
+  const durationSec = Math.max(1, currentTrack?.durationSec || 1);
+  const progressPct = Math.max(0, Math.min(100, (liveTimeSec / durationSec) * 100));
+  const isFavorite = currentTrack ? favoriteIds.includes(currentTrack.id) : false;
+
+  useEffect(() => {
+    setBackdropError(false);
+  }, [currentTrack?.coverUrl]);
+
+  // Live clock
+  useEffect(() => {
+    const updateClock = () => {
+      setClockText(
+        new Date().toLocaleTimeString(preferences.language === 'en' ? 'en-US' : 'es-ES', {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+      );
+    };
+    updateClock();
+    const id = window.setInterval(updateClock, 20_000);
+    return () => window.clearInterval(id);
+  }, [preferences.language]);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    } else {
+      void document.documentElement.requestFullscreen?.().catch(() => {});
+    }
+  }, []);
+
+  // Adaptive dominant color
+  useEffect(() => {
+    const url = currentTrack?.coverUrl;
+    if (!url) {
+      setDominantRgb(DEFAULT_LYRICS_RGB);
+      return;
+    }
+    const cached = getCachedDominantColor(url);
+    if (cached) {
+      setDominantRgb(cached);
+      return;
+    }
+    let cancelled = false;
+    void extractDominantColor(url).then((rgb) => {
+      if (!cancelled) setDominantRgb(rgb);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.coverUrl]);
+
+  // Fetch synced lyrics for active song
+  useEffect(() => {
+    if (!currentTrack) {
+      setLyricsPayload(null);
+      setLyricsLoading(false);
+      return;
+    }
+    const cached = getCachedLyrics(currentTrack.title, currentTrack.artist, currentTrack.album);
+    if (cached) {
+      setLyricsPayload(cached);
+      setLyricsLoading(false);
+    } else {
+      setLyricsPayload(null);
+      setLyricsLoading(true);
+    }
+
+    let cancelled = false;
+    void fetchLyricsCached(
+      currentTrack.title,
+      currentTrack.artist,
+      currentTrack.album,
+      currentTrack.durationSec,
+    )
+      .then((res) => {
+        if (!cancelled) {
+          setLyricsPayload(res);
+          setLyricsLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLyricsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.album, currentTrack?.durationSec]);
+
+  const parsedLines = useMemo(() => {
+    if (!lyricsPayload?.syncedLyrics) return [];
+    return parseLrc(lyricsPayload.syncedLyrics);
+  }, [lyricsPayload?.syncedLyrics]);
+
+  const plainLines = useMemo(() => {
+    if (!lyricsPayload?.plainLyrics || parsedLines.length > 0) return [];
+    return lyricsPayload.plainLyrics
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }, [lyricsPayload?.plainLyrics, parsedLines.length]);
+
+  const activeLyricIndex = useMemo(() => {
+    if (parsedLines.length === 0) return -1;
+    return getActiveLyricIndex(parsedLines, liveTimeSec);
+  }, [parsedLines, liveTimeSec]);
+
+  useEffect(() => {
+    if (tab !== 'nowplaying' || !showLyricsOnStage || activeLyricIndex < 0) return;
+    activeLyricRef.current?.scrollIntoView({
+      behavior: preferences.reducedMotion ? 'auto' : 'smooth',
+      block: 'center',
+    });
+  }, [activeLyricIndex, tab, showLyricsOnStage, preferences.reducedMotion]);
+
+  // Real search against /api/music/search
+  const runSearch = useCallback(async (raw: string) => {
+    const q = raw.trim();
+    if (!q) {
+      setSearchResults([]);
+      setSearchArtist(null);
+      setSearchAttempted(false);
+      setSearchLoading(false);
+      return;
+    }
+    setSearchLoading(true);
+    setSearchAttempted(true);
+    try {
+      const params = new URLSearchParams({ q, source: 'all' });
+      const res = await fetch(`/api/music/search?${params.toString()}`);
+      if (!res.ok) throw new Error('search failed');
+      const data = (await res.json()) as {
+        artist?: ArtistSummary | null;
+        tracks?: Track[];
+      };
+      setSearchArtist(data.artist ?? null);
+      setSearchResults(Array.isArray(data.tracks) ? data.tracks : []);
+    } catch {
+      setSearchResults([]);
+      setSearchArtist(null);
+    } finally {
+      setSearchLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab !== 'search') return;
+    const q = searchQuery.trim();
+    if (!q) {
+      setSearchResults([]);
+      setSearchArtist(null);
+      setSearchAttempted(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void runSearch(q);
+    }, 360);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, tab, runSearch]);
+
+  // Auto-hide controls on Now Playing after 4.5s of no movement while playing
+  const wakeControls = useCallback(() => {
+    setControlsVisible(true);
+    if (idleTimerRef.current !== null) {
+      window.clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+    }
+    if (tab === 'nowplaying' && currentTrack && isPlaying && !settingsOpen) {
+      idleTimerRef.current = window.setTimeout(() => {
+        setControlsVisible(false);
+      }, 4500);
+    }
+  }, [tab, currentTrack, isPlaying, settingsOpen]);
+
+  useEffect(() => {
+    if (tab !== 'nowplaying' || !currentTrack || !isPlaying || settingsOpen) {
+      setControlsVisible(true);
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+      return;
+    }
+    wakeControls();
+    return () => {
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+    };
+  }, [tab, currentTrack, isPlaying, settingsOpen, wakeControls]);
+
+  // Library collections
+  const trackMap = useMemo(() => new Map(allTracks.map((t) => [t.id, t])), [allTracks]);
+
+  const favoriteTracks = useMemo(
+    () => favoriteIds.map((id) => trackMap.get(id)).filter((t): t is Track => Boolean(t)),
+    [favoriteIds, trackMap],
+  );
+
+  const offlineTrackItems = useMemo(
+    () => offlineTracks.map((m) => m.track).filter((t): t is Track => Boolean(t)),
+    [offlineTracks],
+  );
+
+  const offlineTotalBytes = useMemo(
+    () =>
+      offlineTracks.reduce(
+        (sum, item) => sum + (item.audioSizeBytes || 0) + (item.coverSizeBytes || 0),
+        0,
+      ),
+    [offlineTracks],
+  );
+
+  const discoverTracks = useMemo(() => {
+    const raw = [...(feed?.charts ?? []), ...(feed?.moreForYou ?? []), ...(feed?.mixes ?? [])];
+    const seen = new Set<string>();
+    const out: Track[] = [];
+    for (const tr of raw) {
+      if (seen.has(tr.id)) continue;
+      seen.add(tr.id);
+      out.push(tr);
+      if (out.length >= 12) break;
+    }
+    return out;
+  }, [feed]);
+
+  const activeCollection = useMemo(() => {
+    if (!openCollectionId) return null;
+    if (openCollectionId === 'favorites') {
+      return {
+        id: 'favorites',
+        title: copy.favorites,
+        subtitle: `${copy.albumLabel} · ${favoriteTracks.length} ${copy.songs}`,
+        tracks: favoriteTracks,
+        kind: 'favorites' as const,
+        mosaic: [] as string[],
+      };
+    }
+    if (openCollectionId === 'offline') {
+      return {
+        id: 'offline',
+        title: copy.offline,
+        subtitle: `${offlineTrackItems.length} ${copy.songs} · ${formatBytes(offlineTotalBytes)}`,
+        tracks: offlineTrackItems,
+        kind: 'offline' as const,
+        mosaic: [] as string[],
+      };
+    }
+    if (openCollectionId === 'recent') {
+      const rec = allTracks.slice(0, 40);
+      return {
+        id: 'recent',
+        title: copy.recent,
+        subtitle: `${copy.albumLabel} · ${rec.length} ${copy.songs}`,
+        tracks: rec,
+        kind: 'recent' as const,
+        mosaic: [] as string[],
+      };
+    }
+    const pl = playlists.find((p) => p.id === openCollectionId);
+    if (!pl) return null;
+    const tracks = pl.trackIds.map((id) => trackMap.get(id)).filter((t): t is Track => Boolean(t));
+    const { mosaic } = getPlaylistMosaicCovers(pl, tracks, localCovers);
+    return {
+      id: pl.id,
+      title: pl.name,
+      subtitle: `${copy.playlistLabel} · ${tracks.length} ${copy.songs}`,
+      tracks,
+      kind: 'playlist' as const,
+      mosaic,
+    };
+  }, [
+    openCollectionId,
+    favoriteTracks,
+    offlineTrackItems,
+    offlineTotalBytes,
+    allTracks,
+    playlists,
+    trackMap,
+    localCovers,
+    copy,
+  ]);
+
+  const heroTrack = currentTrack ?? feed?.featured ?? feed?.moreForYou?.[0] ?? allTracks[0] ?? null;
+
+  // Focus first control when switching tabs
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    if (showQrGate || (tab === 'nowplaying' && !controlsVisible)) return;
+    const timer = window.setTimeout(() => {
+      const target =
+        root.querySelector<HTMLElement>(`[data-tv-initial="${tab}"]`) ??
+        root.querySelector<HTMLElement>(`[data-tv-tab="${tab}"]`);
+      target?.focus();
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [tab, openCollectionId, showQrGate]);
+
+  // Global D-pad / TV remote handler
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (showQrGate) {
+        if (
+          e.key === 'ArrowUp' ||
+          e.key === 'ArrowDown' ||
+          e.key === 'ArrowLeft' ||
+          e.key === 'ArrowRight'
+        ) {
+          const target = e.target as HTMLElement | null;
+          const isInput =
+            target &&
+            (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+          if (isInput && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
+          const root = rootRef.current;
+          if (!root) return;
+          const active = (document.activeElement as HTMLElement | null) ?? null;
+          if (active && root.contains(active)) {
+            const next = findNextSpatialElement(root, active, e.key);
+            if (next) {
+              e.preventDefault();
+              next.focus();
+            }
+          }
+        }
+        return;
+      }
+      // On quiet Now Playing stage, any directional/confirm key gently wakes the controls first
+      if (tab === 'nowplaying' && !controlsVisible && currentTrack) {
+        if (e.key === 'MediaPlayPause' || e.code === 'Space') {
+          e.preventDefault();
+          onTogglePlay();
+          wakeControls();
+          return;
+        }
+        if (e.key === 'MediaTrackNext') {
+          e.preventDefault();
+          onNext();
+          wakeControls();
+          return;
+        }
+        if (e.key === 'MediaTrackPrevious') {
+          e.preventDefault();
+          onPrev();
+          wakeControls();
+          return;
+        }
+        if (e.key.toLowerCase() === 'l') {
+          e.preventDefault();
+          setShowLyricsOnStage((prev) => !prev);
+          wakeControls();
+          return;
+        }
+        e.preventDefault();
+        wakeControls();
+        return;
+      }
+
+      wakeControls();
+
+      const target = e.target as HTMLElement | null;
+      const isTextInput =
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+
+      if (e.key === 'MediaPlayPause') {
+        e.preventDefault();
+        onTogglePlay();
+        return;
+      }
+      if (e.key === 'MediaTrackNext') {
+        e.preventDefault();
+        onNext();
+        return;
+      }
+      if (e.key === 'MediaTrackPrevious') {
+        e.preventDefault();
+        onPrev();
+        return;
+      }
+      if (!isTextInput && e.code === 'Space') {
+        e.preventDefault();
+        onTogglePlay();
+        return;
+      }
+      if (!isTextInput && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        toggleFullscreen();
+        return;
+      }
+      if (!isTextInput && e.key.toLowerCase() === 'l' && tab === 'nowplaying') {
+        e.preventDefault();
+        setShowLyricsOnStage((prev) => !prev);
+        return;
+      }
+
+      if (e.key === 'Escape' || (e.key === 'Backspace' && !isTextInput)) {
+        e.preventDefault();
+        if (settingsOpen) {
+          setSettingsOpen(false);
+        } else if (tab === 'library' && openCollectionId) {
+          setOpenCollectionId(null);
+        } else if (tab === 'nowplaying' || tab === 'search' || tab === 'library') {
+          setTab('home');
+        } else {
+          onExitTvMode();
+        }
+        return;
+      }
+
+      if (
+        e.key === 'ArrowUp' ||
+        e.key === 'ArrowDown' ||
+        e.key === 'ArrowLeft' ||
+        e.key === 'ArrowRight'
+      ) {
+        if (isTextInput && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+          return;
+        }
+        const root = rootRef.current;
+        if (!root) return;
+        const active = (document.activeElement as HTMLElement | null) ?? null;
+        if (!active || !root.contains(active)) {
+          e.preventDefault();
+          root.querySelector<HTMLElement>('[data-tv-focusable="true"]')?.focus();
+          return;
+        }
+        const next = findNextSpatialElement(root, active, e.key);
+        if (next) {
+          e.preventDefault();
+          next.focus();
+          next.scrollIntoView({
+            behavior: preferences.reducedMotion ? 'auto' : 'smooth',
+            block: 'nearest',
+            inline: 'nearest',
+          });
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    tab,
+    controlsVisible,
+    settingsOpen,
+    showQrGate,
+    currentTrack,
+    openCollectionId,
+    onTogglePlay,
+    onNext,
+    onPrev,
+    onExitTvMode,
+    toggleFullscreen,
+    wakeControls,
+    preferences.reducedMotion,
+  ]);
+
+  const handlePlayFromTv = useCallback(
+    (track: Track, queue?: Track[], openStage = false) => {
+      onPlayTrack(track, queue, false);
+      if (openStage) setTab('nowplaying');
+    },
+    [onPlayTrack],
+  );
+
+  const handleKeyPress = (char: string) => {
+    setSearchQuery((prev) => `${prev}${char.toLowerCase()}`);
+  };
+
+  const handleSearchSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void runSearch(searchQuery);
+  };
+
+  const quickTerms = preferences.language === 'en' ? QUICK_SEARCH_TERMS_EN : QUICK_SEARCH_TERMS_ES;
+
+  const isStageIdle =
+    tab === 'nowplaying' && Boolean(currentTrack) && !controlsVisible && !settingsOpen;
+
+  const ambientBgStyle = {
+    background: `
+      radial-gradient(circle at 18% 20%, rgba(${dominantRgb.r}, ${dominantRgb.g}, ${dominantRgb.b}, 0.38) 0%, transparent 56%),
+      radial-gradient(circle at 82% 80%, rgba(${dominantRgb.r}, ${dominantRgb.g}, ${dominantRgb.b}, 0.24) 0%, transparent 58%),
+      #08060D
+    `,
+  };
+
+  return (
+    <div
+      ref={rootRef}
+      style={ambientBgStyle}
+      onPointerMove={wakeControls}
+      onPointerDown={wakeControls}
+      className={`fixed inset-0 z-[150] flex flex-col text-white overflow-hidden select-none transition-[background] duration-700 ${
+        isStageIdle ? 'cursor-none' : ''
+      }`}
+    >
+      {/* Crisp universal TV focus ring — works across all accent themes */}
+      <style>{`
+        [data-tv-focusable="true"]:focus {
+          outline: 2.5px solid rgba(255, 255, 255, 0.94);
+          outline-offset: 2px;
+          box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+          z-index: 10;
+        }
+        [data-tv-focusable="true"][type="text"]:focus,
+        [data-tv-focusable="true"][type="search"]:focus {
+          outline: 2px solid rgba(255, 255, 255, 0.85);
+          outline-offset: 0px;
+        }
+        .tv-no-scrollbar {
+          scrollbar-width: none;
+          -ms-overflow-style: none;
+        }
+        .tv-no-scrollbar::-webkit-scrollbar {
+          display: none;
+        }
+        .tv-lyrics-mask {
+          -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 18%, black 80%, transparent 100%);
+          mask-image: linear-gradient(to bottom, transparent 0%, black 18%, black 80%, transparent 100%);
+        }
+      `}</style>
+
+      {/* Cinematic Now Playing backdrop: silky HD ambient glow + muted official video clip OR crisp unstretched HD artwork */}
+      {tab === 'nowplaying' && currentTrack && (
+        <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#060409]">
+          {/* Layer 1: ultra-smooth ambient blur wash (never pixelated) */}
+          {stageHdCoverUrl && !backdropError && (
+            <img
+              key={`ambient-${stageHdCoverUrl}`}
+              src={stageHdCoverUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+              onError={() => {
+                if (!backdropUseOriginal && currentTrack.coverUrl && stageHdCoverUrl !== currentTrack.coverUrl) {
+                  setBackdropUseOriginal(true);
+                } else {
+                  setBackdropError(true);
+                }
+              }}
+              className="h-full w-full object-cover object-center scale-125 blur-[68px] brightness-[0.38] saturate-[1.35] transition-all duration-700"
+            />
+          )}
+
+          {/* Layer 2A: Muted looping official music video clip (stays live behind pro lyrics, crops burned-in bottom subtitles, forces HD & disables CC) */}
+          {shouldShowClip && videoClipId && (
+            <div
+              className={`absolute inset-0 overflow-hidden transition-opacity ${
+                clipFrameVisible ? 'opacity-100 duration-700' : 'opacity-0 duration-75'
+              }`}
+            >
+              <iframe
+                ref={videoIframeRef}
+                key={`clip-${videoClipId}`}
+                onLoad={() => {
+                  const win = videoIframeRef.current?.contentWindow;
+                  if (!win) return;
+                  const initCmds = [
+                    { event: 'listening', id: 'tvclip', channel: 'widget' },
+                    { event: 'command', func: 'addEventListener', args: ['onStateChange'] },
+                    { event: 'command', func: 'unloadModule', args: ['captions'] },
+                    { event: 'command', func: 'unloadModule', args: ['cc'] },
+                    { event: 'command', func: 'setOption', args: ['captions', 'track', {}] },
+                    { event: 'command', func: 'setOption', args: ['cc', 'track', {}] },
+                    { event: 'command', func: 'setPlaybackQuality', args: ['hd1080'] },
+                    { event: 'command', func: 'setPlaybackQualityRange', args: ['hd1080', 'highres'] },
+                  ];
+                  for (const cmd of initCmds) {
+                    try {
+                      win.postMessage(JSON.stringify(cmd), 'https://www.youtube-nocookie.com');
+                    } catch {
+                      // Ignore cross-origin postMessage hiccups
+                    }
+                  }
+                }}
+                src={`https://www.youtube-nocookie.com/embed/${videoClipId}?autoplay=1&mute=1&controls=0&loop=1&playlist=${videoClipId}&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&cc_load_policy=0&cc_lang_pref=none&hl=und&fs=0&vq=hd1080&disablekb=1&enablejsapi=1&widgetid=1&origin=${encodeURIComponent(
+                  typeof window !== 'undefined' ? window.location.origin : '',
+                )}`}
+                title="Video clip"
+                allow="autoplay; encrypted-media; picture-in-picture"
+                tabIndex={-1}
+                className="pointer-events-none absolute top-[55%] left-1/2 -translate-x-1/2 -translate-y-1/2 w-[122vw] h-[122vh] min-w-[216.89vh] min-h-[68.625vw] border-0 brightness-[0.95] contrast-[1.05] saturate-[1.08]"
+              />
+            </div>
+          )}
+
+          {/* Layer 2B: Razor-sharp unstretched HD cover floating cleanly on the right (shown when no clip, clip disabled, loading, or paused) */}
+          {(!shouldShowClip || !clipFrameVisible) && !showLyricsOnStage && stageHdCoverUrl && !backdropError && (
+            <div className="absolute inset-y-0 right-[6vw] lg:right-[8vw] flex items-center justify-end py-16 transition-opacity duration-500">
+              <div className="relative h-[52vh] w-[52vh] lg:h-[62vh] lg:w-[62vh] max-w-[44vw] max-h-[44vw] rounded-[28px] overflow-hidden shadow-[0_32px_96px_rgba(0,0,0,0.75)] ring-1 ring-white/15 transition-all duration-700">
+                <img
+                  key={`hero-hd-${stageHdCoverUrl}`}
+                  src={stageHdCoverUrl}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Legibility vignette scrims (clean bottom gradient also masks any burned-in original clip subtitles) */}
+          <div
+            className="absolute inset-0 transition-all duration-500"
+            style={{
+              background: showLyricsOnStage && isClipActiveOnStage
+                ? 'linear-gradient(180deg, rgba(6,4,10,0.22) 0%, rgba(6,4,10,0.02) 38%, rgba(6,4,10,0.68) 72%, rgba(6,4,10,0.96) 100%)'
+                : showLyricsOnStage
+                  ? 'linear-gradient(180deg, rgba(6,4,10,0.52) 0%, rgba(6,4,10,0.28) 45%, rgba(6,4,10,0.88) 100%)'
+                  : isClipActiveOnStage
+                    ? 'linear-gradient(180deg, rgba(6,4,10,0.24) 0%, rgba(6,4,10,0) 40%, rgba(6,4,10,0.34) 74%, rgba(6,4,10,0.92) 100%)'
+                    : 'linear-gradient(180deg, rgba(6,4,10,0.34) 0%, rgba(6,4,10,0.08) 42%, rgba(6,4,10,0.78) 82%, rgba(6,4,10,0.95) 100%)',
+            }}
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(ellipse at 18% 88%, rgba(0,0,0,0.68) 0%, transparent 58%)',
+            }}
+          />
+        </div>
+      )}
+
+      {/* Clean 3-Zone Top TV Navigation Rail (fades out completely when Now Playing is idle) */}
+      <header
+        className={`relative z-30 shrink-0 flex items-center justify-between gap-8 px-8 lg:px-14 pt-6 pb-4 transition-opacity duration-500 ${
+          isStageIdle ? 'opacity-0 pointer-events-none' : 'opacity-100'
+        }`}
+      >
+        <div className="flex items-center gap-3 shrink-0">
+          <img
+            src="/icon.svg"
+            alt="Logo de MeloDix"
+            className="h-9 w-9 rounded-xl object-cover border border-white/20 shadow-md shadow-black/40"
+          />
+          <span className="font-display text-xl lg:text-2xl font-bold tracking-tight text-white whitespace-nowrap shrink-0">
+            MeloDix TV
+          </span>
+        </div>
+
+        <nav className="flex items-center gap-2 lg:gap-3" aria-label="Navegación TV">
+          {(
+            [
+              { id: 'home', label: copy.home, icon: Home },
+              { id: 'search', label: copy.search, icon: Search },
+              { id: 'library', label: copy.library, icon: Disc3 },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-tv-focusable="true"
+                data-tv-tab={item.id}
+                aria-current={active ? 'page' : undefined}
+                onClick={() => {
+                  setTab(item.id);
+                  if (item.id === 'library') setOpenCollectionId(null);
+                }}
+                className={`flex items-center gap-2.5 px-5 py-2.5 rounded-xl text-base font-medium whitespace-nowrap shrink-0 transition-colors duration-150 ${
+                  active
+                    ? 'bg-white text-[#090611]'
+                    : 'text-white/75 hover:text-white hover:bg-white/12'
+                }`}
+              >
+                <Icon className="h-4 w-4 lg:h-5 lg:w-5 shrink-0" aria-hidden="true" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          <span className="hidden xl:inline font-mono text-base tabular-nums text-white/75 pr-2">
+            {clockText}
+          </span>
+          {tab === 'nowplaying' ? (
+            <button
+              type="button"
+              data-tv-focusable="true"
+              onClick={() => setTab('home')}
+              title={preferences.language === 'en' ? 'Close' : 'Cerrar'}
+              aria-label={preferences.language === 'en' ? 'Close Now Playing' : 'Cerrar reproducción'}
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-white/14 hover:bg-white/26 text-white backdrop-blur-md transition-colors shrink-0"
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                data-tv-focusable="true"
+                onClick={() => setSettingsOpen(true)}
+                title={copy.settings}
+                aria-label={copy.settings}
+                aria-expanded={settingsOpen}
+                className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors shrink-0"
+              >
+                <Settings className="h-4 w-4 lg:h-5 lg:w-5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                data-tv-focusable="true"
+                onClick={toggleFullscreen}
+                title={isFullscreen ? copy.exitFullscreen : copy.fullscreen}
+                aria-label={isFullscreen ? copy.exitFullscreen : copy.fullscreen}
+                className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors shrink-0"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Maximize2 className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                data-tv-focusable="true"
+                onClick={onExitTvMode}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-sm lg:text-base font-medium text-white whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Monitor className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{copy.exit}</span>
+              </button>
+            </>
+          )}
+        </div>
+      </header>
+
+      {/* Main TV Viewport */}
+      <main
+        className={`relative z-20 flex-1 min-h-0 transition-[padding] duration-500 ${
+          tab === 'nowplaying'
+            ? isStageIdle
+              ? 'px-6 lg:px-10 pb-6 lg:pb-8 overflow-hidden'
+              : 'px-8 lg:px-14 pb-9 lg:pb-12 overflow-hidden'
+            : 'px-8 lg:px-14 pb-28 overflow-y-auto tv-no-scrollbar'
+        }`}
+      >
+        {/* HOME TAB */}
+        {tab === 'home' && (
+          <div className="flex flex-col gap-10 max-w-[1800px] mx-auto pt-2">
+            {heroTrack && (
+              <section className="relative overflow-hidden rounded-3xl bg-white/[0.05] border border-white/10 p-6 lg:p-10 flex flex-col md:flex-row items-center gap-8 lg:gap-12">
+                <div className="w-[180px] h-[180px] lg:w-[232px] lg:h-[232px] shrink-0 overflow-hidden rounded-2xl shadow-2xl shadow-black/60">
+                  <TvCoverArt src={heroTrack.coverUrl} alt={heroTrack.title} className="h-full w-full" />
+                </div>
+                <div className="min-w-0 flex-1 text-center md:text-left">
+                  <p className="text-sm font-medium text-white/65">
+                    {currentTrack ? copy.upNext : copy.recommended}
+                  </p>
+                  <h1 className="mt-2 font-display text-3xl lg:text-5xl font-bold tracking-tight text-white leading-tight text-balance">
+                    {heroTrack.title}
+                  </h1>
+                  <p className="mt-2 text-lg lg:text-2xl text-white/70 truncate">
+                    {heroTrack.artist}
+                    {heroTrack.album ? ` · ${heroTrack.album}` : ''}
+                    {heroTrack.year ? ` · ${heroTrack.year}` : ''}
+                  </p>
+                  <div className="mt-6 flex flex-wrap items-center justify-center md:justify-start gap-3">
+                    <button
+                      type="button"
+                      data-tv-focusable="true"
+                      data-tv-initial="home"
+                      onClick={() => {
+                        if (currentTrack?.id === heroTrack.id) {
+                          onTogglePlay();
+                        } else {
+                          handlePlayFromTv(heroTrack, [heroTrack, ...(feed?.moreForYou ?? [])], false);
+                        }
+                      }}
+                      className="flex items-center gap-2.5 px-7 py-3 rounded-xl bg-white hover:bg-white/90 text-[#090611] text-base lg:text-lg font-semibold transition-colors whitespace-nowrap"
+                    >
+                      {currentTrack?.id === heroTrack.id && isPlaying ? (
+                        <>
+                          <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
+                          <span>{copy.pause}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-5 w-5 fill-current" aria-hidden="true" />
+                          <span>{currentTrack?.id === heroTrack.id ? copy.resume : copy.play}</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      data-tv-focusable="true"
+                      onClick={() => {
+                        if (!currentTrack) {
+                          handlePlayFromTv(heroTrack, [heroTrack, ...(feed?.moreForYou ?? [])], true);
+                        } else {
+                          setTab('nowplaying');
+                        }
+                      }}
+                      className="flex items-center gap-2.5 px-6 py-3 rounded-xl bg-white/12 hover:bg-white/20 text-white text-base lg:text-lg font-medium transition-colors whitespace-nowrap"
+                    >
+                      <Maximize2 className="h-4 w-4" aria-hidden="true" />
+                      <span>{copy.openStage}</span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {feedLoading && !feed && (
+              <div className="flex items-center gap-4 py-12 text-white/75 text-xl">
+                <Loader2 className="h-7 w-7 animate-spin text-white" aria-hidden="true" />
+                <span>{copy.loadingFeed}</span>
+              </div>
+            )}
+
+            {!feedLoading && !feed && allTracks.length === 0 && (
+              <div className="py-10">
+                <button
+                  type="button"
+                  data-tv-focusable="true"
+                  onClick={onRetryFeed}
+                  className="px-6 py-3 rounded-xl bg-white text-[#090611] text-base font-semibold"
+                >
+                  {copy.retry}
+                </button>
+              </div>
+            )}
+
+            {feed?.moreForYou && feed.moreForYou.length > 0 && (
+              <section className="space-y-4">
+                <h2 className="font-display text-2xl lg:text-3xl font-semibold text-white">
+                  {copy.recommended}
+                </h2>
+                <div className="flex gap-5 overflow-x-auto pb-4 pt-1 -mx-2 px-2 tv-no-scrollbar">
+                  {feed.moreForYou.slice(0, 14).map((track) => (
+                    <TvTrackCard
+                      key={track.id}
+                      track={track}
+                      isActive={currentTrack?.id === track.id}
+                      isPlaying={isPlaying}
+                      onSelect={() => handlePlayFromTv(track, feed.moreForYou)}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {feed?.mixes && feed.mixes.length > 0 && (
+              <section className="space-y-4">
+                <h2 className="font-display text-2xl lg:text-3xl font-semibold text-white">
+                  {copy.mixes}
+                </h2>
+                <div className="flex gap-5 overflow-x-auto pb-4 pt-1 -mx-2 px-2 tv-no-scrollbar">
+                  {feed.mixes.slice(0, 14).map((track) => (
+                    <TvTrackCard
+                      key={track.id}
+                      track={track}
+                      isActive={currentTrack?.id === track.id}
+                      isPlaying={isPlaying}
+                      onSelect={() => handlePlayFromTv(track, feed.mixes)}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {feed?.charts && feed.charts.length > 0 && (
+              <section className="space-y-4">
+                <h2 className="font-display text-2xl lg:text-3xl font-semibold text-white">
+                  {copy.trending}
+                </h2>
+                <div className="flex gap-5 overflow-x-auto pb-4 pt-1 -mx-2 px-2 tv-no-scrollbar">
+                  {feed.charts.slice(0, 14).map((track) => (
+                    <TvTrackCard
+                      key={track.id}
+                      track={track}
+                      isActive={currentTrack?.id === track.id}
+                      isPlaying={isPlaying}
+                      onSelect={() => handlePlayFromTv(track, feed.charts)}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+        )}
+
+        {/* SEARCH TAB — Balanced, spacious Smart TV search with live discovery grid */}
+        {tab === 'search' && (
+          <div className="max-w-[1800px] mx-auto pt-3 flex flex-col gap-7">
+            <form onSubmit={handleSearchSubmit} className="relative max-w-3xl">
+              <Search
+                className="h-6 w-6 text-white/55 absolute left-5 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                ref={searchInputRef}
+                data-tv-focusable="true"
+                data-tv-initial="search"
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={copy.searchPlaceholder}
+                className="w-full rounded-2xl bg-white/[0.08] border border-white/15 pl-14 pr-14 py-4 text-xl lg:text-2xl text-white placeholder:text-white/45 transition-colors"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  data-tv-focusable="true"
+                  onClick={() => setSearchQuery('')}
+                  aria-label={copy.clear}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-2.5 rounded-xl text-white/65 hover:text-white hover:bg-white/10"
+                >
+                  <X className="h-5 w-5" aria-hidden="true" />
+                </button>
+              )}
+            </form>
+
+            <div className="grid grid-cols-1 lg:grid-cols-[430px_1fr] gap-8 lg:gap-12 items-start">
+              {/* Left: Clean uniform on-screen TV remote keyboard */}
+              <section className="flex flex-col gap-5">
+                <div className="rounded-2xl bg-white/[0.045] border border-white/10 p-4 flex flex-col gap-2">
+                  {KEYBOARD_ROWS.map((row, rowIdx) => (
+                    <div key={`row-${rowIdx}`} className="flex justify-center gap-1.5">
+                      {row.map((key) => (
+                        <button
+                          key={key}
+                          type="button"
+                          data-tv-focusable="true"
+                          onClick={() => handleKeyPress(key)}
+                          className="h-11 flex-1 min-w-[32px] rounded-xl bg-white/[0.08] hover:bg-white/[0.18] text-base font-medium text-white transition-colors"
+                        >
+                          {key}
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                  <div className="grid grid-cols-[1.2fr_1fr_1fr] gap-2 pt-1.5">
+                    <button
+                      type="button"
+                      data-tv-focusable="true"
+                      onClick={() => setSearchQuery((prev) => `${prev} `)}
+                      className="h-11 rounded-xl bg-white/[0.08] hover:bg-white/[0.18] text-sm font-medium text-white/90"
+                    >
+                      {copy.space}
+                    </button>
+                    <button
+                      type="button"
+                      data-tv-focusable="true"
+                      onClick={() => setSearchQuery((prev) => prev.slice(0, -1))}
+                      className="h-11 rounded-xl bg-white/[0.08] hover:bg-white/[0.18] text-sm font-medium text-white/90 flex items-center justify-center gap-1.5"
+                    >
+                      <Delete className="h-4 w-4" aria-hidden="true" />
+                      <span>{copy.backspace}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-tv-focusable="true"
+                      onClick={() => void runSearch(searchQuery)}
+                      className="h-11 rounded-xl bg-white hover:bg-white/90 text-sm font-semibold text-[#090611]"
+                    >
+                      {copy.searchAction}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Quick search terms */}
+                <div className="space-y-3">
+                  <p className="text-sm font-medium text-white/55">{copy.quickSuggestions}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {quickTerms.map((term) => (
+                      <button
+                        key={term}
+                        type="button"
+                        data-tv-focusable="true"
+                        onClick={() => setSearchQuery(term)}
+                        className="px-4 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.18] text-sm font-medium text-white/90 transition-colors"
+                      >
+                        {term}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </section>
+
+              {/* Right: Live results OR rich Discovery grid so there is NEVER a dead empty void */}
+              <section className="min-w-0 flex flex-col gap-6 pb-8">
+                {searchLoading && (
+                  <div className="flex items-center gap-3 text-lg text-white/75 py-10">
+                    <Loader2 className="h-6 w-6 animate-spin text-white" aria-hidden="true" />
+                    <span>{copy.searching}</span>
+                  </div>
+                )}
+
+                {!searchLoading && !searchAttempted && discoverTracks.length > 0 && (
+                  <>
+                    <h2 className="font-display text-2xl font-semibold text-white">
+                      {copy.exploreNow}
+                    </h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-4">
+                      {discoverTracks.slice(0, 8).map((track) => (
+                        <TvTrackCard
+                          key={`disc-${track.id}`}
+                          track={track}
+                          isActive={currentTrack?.id === track.id}
+                          isPlaying={isPlaying}
+                          fluid
+                          onSelect={() => handlePlayFromTv(track, discoverTracks, false)}
+                        />
+                      ))}
+                    </div>
+                  </>
+                )}
+
+                {!searchLoading && searchArtist && (
+                  <div className="flex items-center gap-5 rounded-2xl bg-white/[0.06] border border-white/10 p-5">
+                    <TvCoverArt
+                      src={searchArtist.avatarUrl}
+                      alt={searchArtist.name}
+                      className="h-20 w-20 rounded-full shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-white/55">{copy.topArtist}</p>
+                      <h2 className="font-display text-2xl font-bold text-white truncate">
+                        {searchArtist.name}
+                      </h2>
+                      <p className="text-sm text-white/60 truncate">{searchArtist.subtitle}</p>
+                    </div>
+                  </div>
+                )}
+
+                {!searchLoading && searchResults.length > 0 && (
+                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+                    {searchResults.slice(0, 16).map((track) => {
+                      const active = currentTrack?.id === track.id;
+                      return (
+                        <button
+                          key={track.id}
+                          type="button"
+                          data-tv-focusable="true"
+                          onClick={() => handlePlayFromTv(track, searchResults, false)}
+                          className={`flex items-center gap-4 rounded-2xl p-3 text-left transition-colors ${
+                            active
+                              ? 'bg-white/[0.14] ring-1 ring-white/40'
+                              : 'bg-white/[0.045] hover:bg-white/[0.1]'
+                          }`}
+                        >
+                          <TvCoverArt
+                            src={track.coverUrl}
+                            alt={track.title}
+                            className="h-16 w-16 rounded-xl shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-lg font-semibold text-white">{track.title}</p>
+                            <p className="truncate text-sm text-white/60">
+                              {track.artist}
+                              {track.album ? ` · ${track.album}` : ''}
+                            </p>
+                          </div>
+                          <span className="font-mono text-sm tabular-nums text-white/50 shrink-0 pr-2">
+                            {formatDuration(track.durationSec)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {!searchLoading && searchAttempted && searchResults.length === 0 && (
+                  <div className="flex flex-col items-start gap-3 py-12 text-white/60">
+                    <Compass className="h-10 w-10 text-white/40" aria-hidden="true" />
+                    <p className="text-xl">{copy.noResults}</p>
+                  </div>
+                )}
+              </section>
+            </div>
+          </div>
+        )}
+
+        {/* LIBRARY TAB — Big collection cards grid (like reference photo 3) + detail view */}
+        {tab === 'library' && (
+          <div className="max-w-[1800px] mx-auto pt-3 flex flex-col gap-7">
+            {!activeCollection ? (
+              <>
+                <div className="flex items-baseline gap-4">
+                  <h1 className="font-display text-3xl lg:text-4xl font-bold text-white">
+                    {copy.yourLibrary}
+                  </h1>
+                  <span className="font-mono text-sm tabular-nums text-white/55">
+                    {playlists.length + 2} {copy.collections}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-6">
+                  {/* Mis favoritos big card */}
+                  <button
+                    type="button"
+                    data-tv-focusable="true"
+                    data-tv-initial="library"
+                    onClick={() => setOpenCollectionId('favorites')}
+                    className="group text-left rounded-3xl bg-white/[0.045] hover:bg-white/[0.09] border border-white/10 p-4 transition-all duration-150"
+                  >
+                    <div className="relative aspect-square w-full overflow-hidden rounded-2xl bg-gradient-to-br from-[#2B1F4C] via-[#1C1433] to-[#120D22] flex items-center justify-center">
+                      <Heart
+                        className="h-1/3 w-1/3 text-[#FB7185] fill-current drop-shadow-xl"
+                        aria-hidden="true"
+                      />
+                      <span className="absolute bottom-3.5 right-3.5 flex h-12 w-12 items-center justify-center rounded-full bg-white text-[#090611] shadow-xl shadow-black/50 opacity-0 group-hover:opacity-100 group-focus:opacity-100 transition-opacity">
+                        <Play className="h-5 w-5 fill-current ml-0.5" aria-hidden="true" />
+                      </span>
+                    </div>
+                    <p className="mt-4 text-xl font-bold text-white truncate">{copy.favorites}</p>
+                    <p className="mt-0.5 text-sm text-white/60 font-mono tabular-nums">
+                      {copy.albumLabel} · {favoriteTracks.length} {copy.songs}
+                    </p>
+                  </button>
+
+                  {/* Descargadas offline big card */}
+                  <button
+                    type="button"
+                    data-tv-focusable="true"
+                    onClick={() => setOpenCollectionId('offline')}
+                    className="group text-left rounded-3xl bg-white/[0.045] hover:bg-white/[0.09] border border-white/10 p-4 transition-all duration-150"
+                  >
+                    <div className="relative aspect-square w-full overflow-hidden rounded-2xl bg-gradient-to-br from-[#0F2B28] via-[#0B1E1D] to-[#081314] flex items-center justify-center">
+                      <WifiOff className="h-1/3 w-1/3 text-[#34D399]" aria-hidden="true" />
+                      <span className="absolute bottom-3.5 right-3.5 flex h-12 w-12 items-center justify-center rounded-full bg-white text-[#090611] shadow-xl shadow-black/50 opacity-0 group-hover:opacity-100 group-focus:opacity-100 transition-opacity">
+                        <Play className="h-5 w-5 fill-current ml-0.5" aria-hidden="true" />
+                      </span>
+                    </div>
+                    <p className="mt-4 text-xl font-bold text-white truncate">{copy.offline}</p>
+                    <p className="mt-0.5 text-sm text-white/60 font-mono tabular-nums">
+                      {offlineTrackItems.length} {copy.songs} · {formatBytes(offlineTotalBytes)}
+                    </p>
+                  </button>
+
+                  {/* User Playlists big cards with 2x2 album mosaic */}
+                  {playlists.map((pl) => {
+                    const plTracks = pl.trackIds
+                      .map((id) => trackMap.get(id))
+                      .filter((t): t is Track => Boolean(t));
+                    const { mosaic } = getPlaylistMosaicCovers(pl, plTracks, localCovers);
+                    return (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        data-tv-focusable="true"
+                        onClick={() => setOpenCollectionId(pl.id)}
+                        className="group text-left rounded-3xl bg-white/[0.045] hover:bg-white/[0.09] border border-white/10 p-4 transition-all duration-150"
+                      >
+                        <div className="relative aspect-square w-full overflow-hidden rounded-2xl bg-[#130E1F]">
+                          <TvPlaylistMosaic mosaic={mosaic} alt={pl.name} />
+                          <span className="absolute bottom-3.5 right-3.5 flex h-12 w-12 items-center justify-center rounded-full bg-white text-[#090611] shadow-xl shadow-black/50 opacity-0 group-hover:opacity-100 group-focus:opacity-100 transition-opacity">
+                            <Play className="h-5 w-5 fill-current ml-0.5" aria-hidden="true" />
+                          </span>
+                        </div>
+                        <p className="mt-4 text-xl font-bold text-white truncate">{pl.name}</p>
+                        <p className="mt-0.5 text-sm text-white/60 font-mono tabular-nums">
+                          {copy.playlistLabel} · {pl.trackIds.length} {copy.songs}
+                        </p>
+                      </button>
+                    );
+                  })}
+
+                  {/* Recientes del catálogo card */}
+                  <button
+                    type="button"
+                    data-tv-focusable="true"
+                    onClick={() => setOpenCollectionId('recent')}
+                    className="group text-left rounded-3xl bg-white/[0.045] hover:bg-white/[0.09] border border-white/10 p-4 transition-all duration-150"
+                  >
+                    <div className="relative aspect-square w-full overflow-hidden rounded-2xl bg-gradient-to-br from-[#232042] via-[#16142B] to-[#0D0C1A] flex items-center justify-center">
+                      <Disc3 className="h-1/3 w-1/3 text-[#C4B5FD]" aria-hidden="true" />
+                      <span className="absolute bottom-3.5 right-3.5 flex h-12 w-12 items-center justify-center rounded-full bg-white text-[#090611] shadow-xl shadow-black/50 opacity-0 group-hover:opacity-100 group-focus:opacity-100 transition-opacity">
+                        <Play className="h-5 w-5 fill-current ml-0.5" aria-hidden="true" />
+                      </span>
+                    </div>
+                    <p className="mt-4 text-xl font-bold text-white truncate">{copy.recent}</p>
+                    <p className="mt-0.5 text-sm text-white/60 font-mono tabular-nums">
+                      {copy.albumLabel} · {Math.min(40, allTracks.length)} {copy.songs}
+                    </p>
+                  </button>
+                </div>
+              </>
+            ) : (
+              /* Opened Collection Detail View */
+              <div className="flex flex-col gap-7">
+                <button
+                  type="button"
+                  data-tv-focusable="true"
+                  data-tv-initial="library"
+                  onClick={() => setOpenCollectionId(null)}
+                  className="self-start flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-base font-medium text-white transition-colors"
+                >
+                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  <span>{copy.backToLibrary}</span>
+                </button>
+
+                <div className="flex flex-col sm:flex-row items-center sm:items-end gap-7">
+                  <div className="h-40 w-40 lg:h-48 lg:w-48 shrink-0 overflow-hidden rounded-2xl shadow-2xl shadow-black/60 border border-white/10">
+                    {activeCollection.kind === 'favorites' ? (
+                      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#2B1F4C] via-[#1C1433] to-[#120D22]">
+                        <Heart className="h-16 w-16 text-[#FB7185] fill-current" aria-hidden="true" />
+                      </div>
+                    ) : activeCollection.kind === 'offline' ? (
+                      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0F2B28] via-[#0B1E1D] to-[#081314]">
+                        <WifiOff className="h-16 w-16 text-[#34D399]" aria-hidden="true" />
+                      </div>
+                    ) : activeCollection.kind === 'recent' ? (
+                      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#232042] via-[#16142B] to-[#0D0C1A]">
+                        <Disc3 className="h-16 w-16 text-[#C4B5FD]" aria-hidden="true" />
+                      </div>
+                    ) : (
+                      <TvPlaylistMosaic mosaic={activeCollection.mosaic} alt={activeCollection.title} />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 text-center sm:text-left">
+                    <h1 className="font-display text-3xl lg:text-5xl font-bold text-white truncate">
+                      {activeCollection.title}
+                    </h1>
+                    <p className="mt-2 text-base text-white/65 font-mono tabular-nums">
+                      {activeCollection.subtitle}
+                    </p>
+                    {activeCollection.tracks.length > 0 && (
+                      <div className="mt-5 flex flex-wrap items-center justify-center sm:justify-start gap-3">
+                        <button
+                          type="button"
+                          data-tv-focusable="true"
+                          onClick={() =>
+                            handlePlayFromTv(activeCollection.tracks[0], activeCollection.tracks, false)
+                          }
+                          className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-white hover:bg-white/90 text-[#090611] text-base font-semibold whitespace-nowrap"
+                        >
+                          <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                          <span>{copy.playAll}</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-tv-focusable="true"
+                          onClick={() => {
+                            const pick =
+                              activeCollection.tracks[
+                                Math.floor(Math.random() * activeCollection.tracks.length)
+                              ];
+                            if (!shuffle) onToggleShuffle();
+                            handlePlayFromTv(pick, activeCollection.tracks, false);
+                          }}
+                          className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white/12 hover:bg-white/20 text-white text-base font-medium whitespace-nowrap"
+                        >
+                          <Shuffle className="h-4 w-4" aria-hidden="true" />
+                          <span>{copy.shufflePlay}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {activeCollection.tracks.length === 0 ? (
+                  <p className="py-12 text-xl text-white/55">{copy.emptyLibrary}</p>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {activeCollection.tracks.map((track, idx) => {
+                      const active = currentTrack?.id === track.id;
+                      return (
+                        <button
+                          key={`${activeCollection.id}-${track.id}-${idx}`}
+                          type="button"
+                          data-tv-focusable="true"
+                          onClick={() =>
+                            handlePlayFromTv(track, activeCollection.tracks, false)
+                          }
+                          className={`flex items-center gap-5 rounded-2xl px-4 py-3 text-left transition-colors min-h-[76px] ${
+                            active
+                              ? 'bg-white/[0.14] ring-1 ring-white/40'
+                              : 'bg-white/[0.04] hover:bg-white/[0.09]'
+                          }`}
+                        >
+                          <span className="w-8 text-center font-mono text-base tabular-nums text-white/50 shrink-0">
+                            {active && isPlaying ? '▶' : idx + 1}
+                          </span>
+                          <TvCoverArt
+                            src={track.coverUrl}
+                            alt={track.title}
+                            className="h-14 w-14 rounded-xl shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-lg font-semibold text-white">{track.title}</p>
+                            <p className="truncate text-sm text-white/60">
+                              {track.artist}
+                              {track.album ? ` · ${track.album}` : ''}
+                            </p>
+                          </div>
+                          <span className="font-mono text-base tabular-nums text-white/55 shrink-0 pr-2">
+                            {formatDuration(track.durationSec)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* NOW PLAYING STAGE — Cinematic full-bleed (quiet = pure Reference Photo 5; moving = controls + optional boxless karaoke) */}
+        {tab === 'nowplaying' && (
+          <div className="max-w-[1800px] mx-auto h-full min-h-0 flex flex-col justify-end relative">
+            {!currentTrack ? (
+              <div className="my-auto w-full text-center flex flex-col items-center gap-6">
+                <Music className="h-16 w-16 text-white/40" aria-hidden="true" />
+                <p className="text-2xl text-white/75">{copy.nothingPlaying}</p>
+                <button
+                  type="button"
+                  data-tv-focusable="true"
+                  data-tv-initial="nowplaying"
+                  onClick={() => setTab('home')}
+                  className="px-7 py-3.5 rounded-xl bg-white text-[#090611] text-lg font-semibold"
+                >
+                  {copy.home}
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* Lyrics: Pro cinema bottom-center subtitles over live video clip OR full-stage karaoke over blurred HD cover */}
+                {showLyricsOnStage && isClipActiveOnStage && (
+                  <div className="pointer-events-none flex-1 min-h-0 flex items-end justify-center pb-4 lg:pb-6 px-4">
+                    <div className="w-full max-w-4xl text-center flex flex-col items-center gap-2">
+                      {lyricsLoading && (
+                        <div className="flex items-center justify-center gap-3 text-xl lg:text-2xl text-white/85 drop-shadow-[0_4px_20px_rgba(0,0,0,0.9)]">
+                          <Loader2 className="h-5 w-5 animate-spin text-white" aria-hidden="true" />
+                          <span>{copy.loadingLyrics}</span>
+                        </div>
+                      )}
+
+                      {!lyricsLoading && lyricsPayload?.instrumental && (
+                        <p className="font-display text-2xl lg:text-3xl font-semibold text-white/85 drop-shadow-[0_4px_20px_rgba(0,0,0,0.95)]">
+                          {copy.instrumental}
+                        </p>
+                      )}
+
+                      {!lyricsLoading && !lyricsPayload?.instrumental && parsedLines.length > 0 && (() => {
+                        const safeIdx = activeLyricIndex >= 0 ? activeLyricIndex : 0;
+                        const activeLine = parsedLines[safeIdx];
+                        const nextLine = parsedLines[safeIdx + 1];
+                        return (
+                          <>
+                            <p
+                              key={`sub-active-${safeIdx}`}
+                              className={`font-display font-bold tracking-tight text-white leading-[1.16] text-balance [text-shadow:0_2px_10px_rgba(0,0,0,0.95),0_6px_30px_rgba(0,0,0,0.85)] transition-all duration-300 ${
+                                preferences.lyricsFontSize === 'normal'
+                                  ? 'text-2xl sm:text-3xl lg:text-4xl'
+                                  : preferences.lyricsFontSize === 'cinema'
+                                    ? 'text-4xl sm:text-5xl lg:text-6xl'
+                                    : 'text-3xl sm:text-4xl lg:text-5xl'
+                              }`}
+                            >
+                              {activeLine.hasWordTiming && activeLyricIndex >= 0 ? (
+                                <KaraokeLyricLine
+                                  line={activeLine}
+                                  currentTimeSec={liveTimeSec}
+                                  isPlaying={isPlaying}
+                                  playbackRate={playbackRate}
+                                  reducedMotion={preferences.reducedMotion}
+                                  glowRgb={dominantRgb}
+                                />
+                              ) : (
+                                activeLine.text
+                              )}
+                            </p>
+                            {nextLine && (
+                              <p
+                                key={`sub-next-${safeIdx + 1}`}
+                                className={`font-display font-medium text-white/60 leading-snug [text-shadow:0_2px_12px_rgba(0,0,0,0.9)] transition-all duration-300 ${
+                                  preferences.lyricsFontSize === 'normal'
+                                    ? 'text-base sm:text-lg lg:text-xl'
+                                    : preferences.lyricsFontSize === 'cinema'
+                                      ? 'text-xl sm:text-2xl lg:text-3xl'
+                                      : 'text-lg sm:text-xl lg:text-2xl'
+                                }`}
+                              >
+                                {nextLine.text}
+                              </p>
+                            )}
+                          </>
+                        );
+                      })()}
+
+                      {!lyricsLoading && !lyricsPayload?.instrumental && parsedLines.length === 0 && plainLines.length > 0 && (() => {
+                        const approxIdx = Math.min(
+                          plainLines.length - 1,
+                          Math.floor((liveTimeSec / Math.max(1, durationSec)) * plainLines.length),
+                        );
+                        return (
+                          <>
+                            <p className="font-display text-3xl sm:text-4xl lg:text-5xl font-bold text-white leading-tight [text-shadow:0_2px_10px_rgba(0,0,0,0.95),0_6px_30px_rgba(0,0,0,0.85)]">
+                              {plainLines[approxIdx]}
+                            </p>
+                            {plainLines[approxIdx + 1] && (
+                              <p className="font-display text-lg sm:text-xl lg:text-2xl font-medium text-white/60 [text-shadow:0_2px_12px_rgba(0,0,0,0.9)]">
+                                {plainLines[approxIdx + 1]}
+                              </p>
+                            )}
+                          </>
+                        );
+                      })()}
+
+                      {!lyricsLoading &&
+                        !lyricsPayload?.instrumental &&
+                        parsedLines.length === 0 &&
+                        plainLines.length === 0 && (
+                          <p className="text-xl lg:text-2xl text-white/75 [text-shadow:0_2px_14px_rgba(0,0,0,0.9)]">
+                            {copy.noLyrics}
+                          </p>
+                        )}
+                    </div>
+                  </div>
+                )}
+
+                {showLyricsOnStage && !isClipActiveOnStage && (
+                  <div className="flex-1 min-h-0 flex items-center justify-center overflow-hidden my-4">
+                    <div className="w-full max-w-4xl h-full max-h-[60vh] overflow-y-auto tv-no-scrollbar tv-lyrics-mask px-6 py-24 flex flex-col gap-6">
+                      {lyricsLoading && (
+                        <div className="my-auto flex items-center justify-center gap-3 text-2xl text-white/75">
+                          <Loader2 className="h-6 w-6 animate-spin text-white" aria-hidden="true" />
+                          <span>{copy.loadingLyrics}</span>
+                        </div>
+                      )}
+
+                      {!lyricsLoading && lyricsPayload?.instrumental && (
+                        <p className="my-auto text-center font-display text-4xl font-semibold text-white/75">
+                          {copy.instrumental}
+                        </p>
+                      )}
+
+                      {!lyricsLoading && !lyricsPayload?.instrumental && parsedLines.length > 0 && (
+                        parsedLines.map((line, idx) => {
+                          const isActive = idx === activeLyricIndex;
+                          const isPast = activeLyricIndex > idx;
+                          return (
+                            <button
+                              key={`${line.timeSec}-${idx}`}
+                              ref={isActive ? activeLyricRef : null}
+                              type="button"
+                              data-tv-focusable="true"
+                              onClick={() => onSeek(line.timeSec)}
+                              className={`text-left font-display transition-all duration-300 leading-tight rounded-xl px-2 py-1 ${
+                                isActive
+                                  ? preferences.lyricsFontSize === 'normal'
+                                    ? 'text-3xl lg:text-4xl xl:text-5xl font-bold text-white drop-shadow-[0_4px_24px_rgba(255,255,255,0.22)]'
+                                    : preferences.lyricsFontSize === 'cinema'
+                                      ? 'text-5xl lg:text-6xl xl:text-7xl font-bold text-white drop-shadow-[0_4px_24px_rgba(255,255,255,0.22)]'
+                                      : 'text-4xl lg:text-5xl xl:text-6xl font-bold text-white drop-shadow-[0_4px_24px_rgba(255,255,255,0.22)]'
+                                  : isPast
+                                    ? 'text-2xl lg:text-3xl xl:text-4xl font-medium text-white/35 hover:text-white/70'
+                                    : 'text-2xl lg:text-3xl xl:text-4xl font-medium text-white/50 hover:text-white/80'
+                              }`}
+                            >
+                              {isActive && line.hasWordTiming ? (
+                                <KaraokeLyricLine
+                                  line={line}
+                                  currentTimeSec={liveTimeSec}
+                                  isPlaying={isPlaying}
+                                  playbackRate={playbackRate}
+                                  reducedMotion={preferences.reducedMotion}
+                                  glowRgb={dominantRgb}
+                                />
+                              ) : (
+                                line.text
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+
+                      {!lyricsLoading && !lyricsPayload?.instrumental && parsedLines.length === 0 && plainLines.length > 0 && (
+                        plainLines.map((line, idx) => (
+                          <p
+                            key={`plain-${idx}`}
+                            className="font-display text-3xl lg:text-4xl font-semibold text-white/80 leading-snug"
+                          >
+                            {line}
+                          </p>
+                        ))
+                      )}
+
+                      {!lyricsLoading &&
+                        !lyricsPayload?.instrumental &&
+                        parsedLines.length === 0 &&
+                        plainLines.length === 0 && (
+                          <p className="my-auto text-center text-2xl text-white/55">
+                            {copy.noLyrics}
+                          </p>
+                        )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Bottom-Left Cinematic Track Identity Anchor — shrinks & tucks cleanly into the corner when idle! */}
+                <div className="flex flex-col pt-4 transition-all duration-500">
+                  <div
+                    className={`flex items-end transition-all duration-500 ${
+                      isStageIdle ? 'gap-4 lg:gap-5' : 'gap-6 lg:gap-8'
+                    }`}
+                  >
+                    <div
+                      className={`shrink-0 overflow-hidden shadow-2xl shadow-black/75 border border-white/15 transition-all duration-500 ${
+                        isStageIdle
+                          ? 'h-14 w-14 sm:h-16 sm:w-16 lg:h-[72px] lg:w-[72px] rounded-xl'
+                          : 'h-24 w-24 sm:h-28 sm:w-28 lg:h-32 lg:w-32 rounded-2xl'
+                      }`}
+                    >
+                      <TvCoverArt
+                        src={currentTrack.coverUrl}
+                        alt={currentTrack.title}
+                        className="h-full w-full"
+                        hd
+                      />
+                    </div>
+                    <div className="min-w-0 pb-0.5">
+                      <h1
+                        className={`font-display font-bold tracking-tight text-white leading-[1.06] drop-shadow-[0_4px_24px_rgba(0,0,0,0.75)] truncate transition-all duration-500 ${
+                          isStageIdle
+                            ? 'text-xl sm:text-2xl lg:text-3xl'
+                            : 'text-3xl sm:text-5xl lg:text-6xl'
+                        }`}
+                      >
+                        {currentTrack.title}
+                      </h1>
+                      <p
+                        className={`font-medium text-white/75 drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)] truncate transition-all duration-500 ${
+                          isStageIdle
+                            ? 'mt-0.5 text-sm lg:text-base'
+                            : 'mt-1.5 text-lg sm:text-xl lg:text-2xl'
+                        }`}
+                      >
+                        {currentTrack.artist}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Interactive Playback Controls — collapse height when idle so the badge hugs the bottom corner */}
+                  <div
+                    className={`flex flex-col gap-4 transition-all duration-500 overflow-hidden ${
+                      controlsVisible
+                        ? 'max-h-[220px] mt-6 opacity-100 translate-y-0 pointer-events-auto'
+                        : 'max-h-0 mt-0 opacity-0 translate-y-3 pointer-events-none'
+                    }`}
+                  >
+                    <div className="w-full flex items-center gap-4">
+                      <span className="font-mono text-sm tabular-nums text-white/75 w-12 shrink-0">
+                        {formatDuration(liveTimeSec)}
+                      </span>
+                      <input
+                        type="range"
+                        data-tv-focusable="true"
+                        min={0}
+                        max={Math.max(1, durationSec)}
+                        step={1}
+                        value={Math.min(durationSec, liveTimeSec)}
+                        onChange={(e) => onSeek(Number(e.target.value))}
+                        aria-label="Progreso de reproducción"
+                        className="flex-1 h-1.5 accent-white cursor-pointer rounded-full bg-white/25"
+                      />
+                      <span className="font-mono text-sm tabular-nums text-white/75 w-12 text-right shrink-0">
+                        {formatDuration(durationSec)}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          data-tv-focusable="true"
+                          onClick={onToggleShuffle}
+                          aria-label="Aleatorio"
+                          aria-pressed={shuffle}
+                          className={`h-11 w-11 rounded-full flex items-center justify-center transition-colors ${
+                            shuffle
+                              ? 'bg-white text-[#090611]'
+                              : 'bg-white/12 text-white/85 hover:bg-white/22'
+                          }`}
+                        >
+                          <Shuffle className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          data-tv-focusable="true"
+                          onClick={onPrev}
+                          aria-label="Anterior"
+                          className="h-12 w-12 rounded-full bg-white/12 hover:bg-white/22 text-white flex items-center justify-center transition-colors"
+                        >
+                          <SkipBack className="h-5 w-5 fill-current" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          data-tv-focusable="true"
+                          data-tv-initial="nowplaying"
+                          onClick={onTogglePlay}
+                          aria-label={isPlaying ? copy.pause : copy.play}
+                          className="h-14 w-14 rounded-full bg-white text-[#090611] hover:bg-white/90 flex items-center justify-center shadow-xl shadow-black/50 transition-colors"
+                        >
+                          {isPlaying ? (
+                            <Pause className="h-6 w-6 fill-current" aria-hidden="true" />
+                          ) : (
+                            <Play className="h-6 w-6 fill-current ml-0.5" aria-hidden="true" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          data-tv-focusable="true"
+                          onClick={onNext}
+                          aria-label="Siguiente"
+                          className="h-12 w-12 rounded-full bg-white/12 hover:bg-white/22 text-white flex items-center justify-center transition-colors"
+                        >
+                          <SkipForward className="h-5 w-5 fill-current" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          data-tv-focusable="true"
+                          onClick={onCycleRepeat}
+                          aria-label="Repetir"
+                          className={`h-11 w-11 rounded-full flex items-center justify-center transition-colors ${
+                            repeatMode !== 'off'
+                              ? 'bg-white text-[#090611]'
+                              : 'bg-white/12 text-white/85 hover:bg-white/22'
+                          }`}
+                        >
+                          {repeatMode === 'one' ? (
+                            <Repeat1 className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <Repeat className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          data-tv-focusable="true"
+                          onClick={() => onToggleFavorite(currentTrack)}
+                          aria-label="Favorito"
+                          aria-pressed={isFavorite}
+                          className={`h-11 w-11 rounded-full flex items-center justify-center transition-colors ${
+                            isFavorite
+                              ? 'bg-rose-500/35 text-rose-200'
+                              : 'bg-white/12 text-white/85 hover:bg-white/22'
+                          }`}
+                        >
+                          <Heart
+                            className={`h-4 w-4 ${isFavorite ? 'fill-current' : ''}`}
+                            aria-hidden="true"
+                          />
+                        </button>
+                        {videoClipId && (
+                          <button
+                            type="button"
+                            data-tv-focusable="true"
+                            onClick={() => setVideoClipEnabled((prev) => !prev)}
+                            aria-pressed={videoClipEnabled}
+                            className={`px-4 h-11 rounded-full text-sm font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
+                              videoClipEnabled
+                                ? 'bg-white text-[#090611]'
+                                : 'bg-white/12 text-white hover:bg-white/22'
+                            }`}
+                          >
+                            {videoClipEnabled ? (
+                              <Film className="h-4 w-4" aria-hidden="true" />
+                            ) : (
+                              <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                            )}
+                            <span>
+                              {videoClipEnabled
+                                ? preferences.language === 'en'
+                                  ? 'Clip'
+                                  : 'Clip'
+                                : preferences.language === 'en'
+                                  ? 'Cover'
+                                  : 'Portada'}
+                            </span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          data-tv-focusable="true"
+                          onClick={() => setShowLyricsOnStage((prev) => !prev)}
+                          aria-pressed={showLyricsOnStage}
+                          className={`px-4 h-11 rounded-full text-sm font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
+                            showLyricsOnStage
+                              ? 'bg-white text-[#090611]'
+                              : 'bg-white/12 text-white hover:bg-white/22'
+                          }`}
+                        >
+                          <MicVocal className="h-4 w-4" aria-hidden="true" />
+                          <span>{showLyricsOnStage ? copy.hideLyrics : copy.lyrics}</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-tv-focusable="true"
+                          onClick={onToggleMute}
+                          aria-label={muted ? 'Activar sonido' : 'Silenciar'}
+                          className="h-11 w-11 rounded-full bg-white/12 hover:bg-white/22 text-white flex items-center justify-center transition-colors"
+                        >
+                          {muted || volume <= 0.01 ? (
+                            <VolumeX className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <Volume2 className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                        <input
+                          type="range"
+                          data-tv-focusable="true"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={muted ? 0 : volume}
+                          onChange={(e) => onChangeVolume(Number(e.target.value))}
+                          aria-label="Volumen"
+                          className="hidden sm:block w-24 h-1.5 accent-white cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* Bottom Mini Transport Strip (only outside Now Playing) */}
+      {tab !== 'nowplaying' && currentTrack && (
+        <footer className="fixed bottom-0 inset-x-0 z-30 bg-[#08060D]/92 backdrop-blur-xl border-t border-white/10 px-8 lg:px-14 py-3.5">
+          <div className="absolute top-0 left-0 right-0 h-[2px] bg-white/10">
+            <div
+              className="h-full bg-white transition-[width] duration-200"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+          <div className="max-w-[1800px] mx-auto flex items-center justify-between gap-6">
+            <button
+              type="button"
+              data-tv-focusable="true"
+              onClick={() => setTab('nowplaying')}
+              className="flex items-center gap-4 min-w-0 rounded-xl p-1.5 -ml-1.5 hover:bg-white/10 transition-colors text-left"
+            >
+              <TvCoverArt
+                src={currentTrack.coverUrl}
+                alt={currentTrack.title}
+                className="h-12 w-12 rounded-lg shrink-0"
+              />
+              <div className="min-w-0">
+                <p className="truncate text-base font-semibold text-white max-w-[340px]">
+                  {currentTrack.title}
+                </p>
+                <p className="truncate text-sm text-white/60 max-w-[340px]">
+                  {currentTrack.artist}
+                </p>
+              </div>
+            </button>
+
+            <div className="flex items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                data-tv-focusable="true"
+                onClick={onPrev}
+                aria-label="Anterior"
+                className="h-10 w-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
+              >
+                <SkipBack className="h-4 w-4 fill-current" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                data-tv-focusable="true"
+                onClick={onTogglePlay}
+                aria-label={isPlaying ? copy.pause : copy.play}
+                className="h-11 w-11 rounded-full bg-white text-[#090611] hover:bg-white/90 flex items-center justify-center"
+              >
+                {isPlaying ? (
+                  <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
+                ) : (
+                  <Play className="h-5 w-5 fill-current ml-0.5" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                data-tv-focusable="true"
+                onClick={onNext}
+                aria-label="Siguiente"
+                className="h-10 w-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
+              >
+                <SkipForward className="h-4 w-4 fill-current" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                data-tv-focusable="true"
+                onClick={() => setTab('nowplaying')}
+                className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-sm font-medium text-white whitespace-nowrap"
+              >
+                {copy.openStage}
+              </button>
+            </div>
+          </div>
+        </footer>
+      )}
+
+      {/* TV Settings Overlay (top-right gear button) */}
+      {settingsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={copy.tvSettingsTitle}
+          className="fixed inset-0 z-[170] flex items-center justify-center bg-black/70 backdrop-blur-md p-6"
+          onClick={() => setSettingsOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xl rounded-3xl bg-[#110D1B]/95 border border-white/15 shadow-2xl shadow-black/70 p-7 flex flex-col gap-6"
+          >
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <Settings className="h-6 w-6 text-white/85" aria-hidden="true" />
+                <h2 className="font-display text-2xl font-bold text-white">
+                  {copy.tvSettingsTitle}
+                </h2>
+              </div>
+              <button
+                type="button"
+                data-tv-focusable="true"
+                onClick={() => setSettingsOpen(false)}
+                aria-label={copy.close}
+                className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Account Card */}
+            <div className="flex items-center justify-between gap-4 rounded-2xl bg-white/[0.06] border border-white/10 px-5 py-4">
+              {currentUser ? (
+                <>
+                  <div className="flex items-center gap-3 min-w-0">
+                    {currentUser.photoURL ? (
+                      <img
+                        src={currentUser.photoURL}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        className="h-10 w-10 rounded-full object-cover shrink-0 border border-white/15"
+                      />
+                    ) : (
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/15 text-sm font-bold text-white">
+                        {(currentUser.displayName || currentUser.email || 'M').slice(0, 1).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="truncate text-base font-semibold text-white">
+                        {currentUser.displayName || currentUser.email}
+                      </p>
+                      {currentUser.email && currentUser.displayName && (
+                        <p className="truncate text-xs text-white/55">{currentUser.email}</p>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-tv-focusable="true"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      onLogout();
+                    }}
+                    className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-sm font-medium text-white shrink-0 transition-colors"
+                  >
+                    <LogOut className="h-4 w-4" aria-hidden="true" />
+                    <span>{preferences.language === 'en' ? 'Sign out' : 'Cerrar sesión'}</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="min-w-0">
+                    <p className="text-base font-semibold text-white">
+                      {preferences.language === 'en' ? 'No account linked' : 'Sin cuenta conectada'}
+                    </p>
+                    <p className="text-xs text-white/55">
+                      {preferences.language === 'en'
+                        ? 'Scan a QR code with your phone'
+                        : 'Escanea un código QR con tu móvil'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-tv-focusable="true"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      setForceQrOpen(true);
+                    }}
+                    className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white hover:bg-white/90 text-sm font-semibold text-[#090611] shrink-0 transition-colors"
+                  >
+                    <QrCode className="h-4 w-4" aria-hidden="true" />
+                    <span>{preferences.language === 'en' ? 'Sign in with QR' : 'Entrar con QR'}</span>
+                  </button>
+                </>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-3">
+              {/* Language */}
+              <div className="flex items-center justify-between gap-4 rounded-2xl bg-white/[0.05] px-5 py-4">
+                <span className="text-base font-medium text-white">{copy.language}</span>
+                <div className="flex items-center gap-2">
+                  {(['es', 'en'] as const).map((lang) => (
+                    <button
+                      key={lang}
+                      type="button"
+                      data-tv-focusable="true"
+                      onClick={() => onUpdatePreferences({ language: lang })}
+                      className={`px-4 py-2 rounded-xl text-sm font-semibold transition-colors ${
+                        preferences.language === lang
+                          ? 'bg-white text-[#090611]'
+                          : 'bg-white/10 text-white/80 hover:bg-white/20'
+                      }`}
+                    >
+                      {lang === 'es' ? 'Español' : 'English'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Lyrics Size */}
+              <div className="flex items-center justify-between gap-4 rounded-2xl bg-white/[0.05] px-5 py-4">
+                <span className="text-base font-medium text-white">{copy.lyricsSize}</span>
+                <div className="flex items-center gap-2">
+                  {(
+                    [
+                      { id: 'normal', label: copy.sizeSm },
+                      { id: 'large', label: copy.sizeMd },
+                      { id: 'cinema', label: copy.sizeLg },
+                    ] as const
+                  ).map((sz) => (
+                    <button
+                      key={sz.id}
+                      type="button"
+                      data-tv-focusable="true"
+                      onClick={() => onUpdatePreferences({ lyricsFontSize: sz.id })}
+                      className={`px-3.5 py-2 rounded-xl text-sm font-semibold transition-colors ${
+                        preferences.lyricsFontSize === sz.id
+                          ? 'bg-white text-[#090611]'
+                          : 'bg-white/10 text-white/80 hover:bg-white/20'
+                      }`}
+                    >
+                      {sz.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Adaptive Lyrics Color */}
+              <button
+                type="button"
+                data-tv-focusable="true"
+                onClick={() =>
+                  onUpdatePreferences({ lyricsAdaptiveColor: !preferences.lyricsAdaptiveColor })
+                }
+                className="flex items-center justify-between gap-4 rounded-2xl bg-white/[0.05] hover:bg-white/[0.09] px-5 py-4 text-left transition-colors"
+              >
+                <span className="text-base font-medium text-white">{copy.adaptiveColor}</span>
+                <span
+                  className={`px-3.5 py-1.5 rounded-xl text-sm font-semibold ${
+                    preferences.lyricsAdaptiveColor
+                      ? 'bg-white text-[#090611]'
+                      : 'bg-white/10 text-white/70'
+                  }`}
+                >
+                  {preferences.lyricsAdaptiveColor ? copy.on : copy.off}
+                </span>
+              </button>
+
+              {/* Reduced Motion */}
+              <button
+                type="button"
+                data-tv-focusable="true"
+                onClick={() => onUpdatePreferences({ reducedMotion: !preferences.reducedMotion })}
+                className="flex items-center justify-between gap-4 rounded-2xl bg-white/[0.05] hover:bg-white/[0.09] px-5 py-4 text-left transition-colors"
+              >
+                <span className="text-base font-medium text-white">{copy.reducedMotion}</span>
+                <span
+                  className={`px-3.5 py-1.5 rounded-xl text-sm font-semibold ${
+                    preferences.reducedMotion
+                      ? 'bg-white text-[#090611]'
+                      : 'bg-white/10 text-white/70'
+                  }`}
+                >
+                  {preferences.reducedMotion ? copy.on : copy.off}
+                </span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-white/10">
+              <button
+                type="button"
+                data-tv-focusable="true"
+                onClick={() => {
+                  setSettingsOpen(false);
+                  onOpenFullSettings();
+                }}
+                className="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-sm lg:text-base font-medium text-white transition-colors"
+              >
+                {copy.allSettings}
+              </button>
+              <button
+                type="button"
+                data-tv-focusable="true"
+                onClick={() => setSettingsOpen(false)}
+                className="px-6 py-2.5 rounded-xl bg-white hover:bg-white/90 text-sm lg:text-base font-semibold text-[#090611] transition-colors"
+              >
+                {copy.close}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Spotify-style QR Sign-In Screen when opening MeloDix TV signed out */}
+      {showQrGate && (
+        <TvQrLoginScreen
+          language={preferences.language}
+          onSkip={() => {
+            setQrDismissed(true);
+            setForceQrOpen(false);
+          }}
+          onAuthenticated={() => {
+            setQrDismissed(false);
+            setForceQrOpen(false);
+          }}
+          onExitTvMode={onExitTvMode}
+        />
+      )}
+    </div>
+  );
+}

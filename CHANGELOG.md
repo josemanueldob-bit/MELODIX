@@ -1,5 +1,14 @@
 # Historial de cambios de MeloDix
 
+## v1.9.6
+
+### Modo TV y APK para Android TV / Google TV
+- **Nuevo Modo TV (experiencia de 10 pies)**: interfaz pensada para el salón, accesible desde el botón **Modo TV** en la barra lateral o abriendo `/tv` o `?tv=1`. Se activa automáticamente en el APK de TV y navegadores de Smart TV.
+- **Control total con mando (D-Pad)**: navegación espacial por flechas, `Enter` para seleccionar, `Espacio` para reproducir/pausar, `Esc` para volver y teclas multimedia del mando.
+- **Teclado en pantalla**: busca canciones, artistas y álbumes directamente desde el mando a distancia sin necesitar teclado físico.
+- **Escenario Reproduciendo y Modo Ambiente**: carátula grande, fondo adaptativo al color de la portada, visualizador de espectro, letras karaoke sincronizadas a tamaño salón y salvapantallas automático tras inactividad.
+- **APK específico para Android TV / Google TV**: nuevo flujo automático en GitHub Actions (`build-android-tv-apk.yml`) con soporte Leanback, banner 16:9 oficial y pantalla horizontal bloqueada.
+
 ## v1.9.5
 
 ### Playlists y descargas sin conexión
