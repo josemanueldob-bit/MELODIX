@@ -54,6 +54,10 @@ import {
   getOfflineTracksList,
   subscribeOfflineCache,
 } from '../services/offlineCache';
+import {
+  fetchGlobalLyricOffset,
+  getCachedGlobalLyricOffset,
+} from '../services/lyricOffsets';
 import type {
   AppPreferences,
   ArtistSummary,
@@ -871,10 +875,32 @@ export function TvModeView({
       .filter(Boolean);
   }, [lyricsPayload?.plainLyrics, parsedLines.length]);
 
+  const [globalLyricOffsetSec, setGlobalLyricOffsetSec] = useState<number>(() =>
+    currentTrack ? getCachedGlobalLyricOffset(currentTrack.title, currentTrack.artist) ?? 0 : 0,
+  );
+
+  useEffect(() => {
+    if (!currentTrack?.title || !currentTrack?.artist) {
+      setGlobalLyricOffsetSec(0);
+      return;
+    }
+    const cached = getCachedGlobalLyricOffset(currentTrack.title, currentTrack.artist);
+    setGlobalLyricOffsetSec(cached ?? 0);
+    let cancelled = false;
+    void fetchGlobalLyricOffset(currentTrack.title, currentTrack.artist).then((val) => {
+      if (!cancelled) setGlobalLyricOffsetSec(val);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist]);
+
+  const lyricTimeSec = Math.max(0, liveTimeSec + globalLyricOffsetSec);
+
   const activeLyricIndex = useMemo(() => {
     if (parsedLines.length === 0) return -1;
-    return getActiveLyricIndex(parsedLines, liveTimeSec);
-  }, [parsedLines, liveTimeSec]);
+    return getActiveLyricIndex(parsedLines, lyricTimeSec);
+  }, [parsedLines, lyricTimeSec]);
 
   useEffect(() => {
     if (tab !== 'nowplaying' || !showLyricsOnStage || activeLyricIndex < 0) return;
@@ -2130,7 +2156,7 @@ export function TvModeView({
                               {activeLine.hasWordTiming && activeLyricIndex >= 0 ? (
                                 <KaraokeLyricLine
                                   line={activeLine}
-                                  currentTimeSec={liveTimeSec}
+                                  currentTimeSec={lyricTimeSec}
                                   isPlaying={isPlaying}
                                   playbackRate={playbackRate}
                                   reducedMotion={preferences.reducedMotion}
@@ -2161,7 +2187,7 @@ export function TvModeView({
                       {!lyricsLoading && !lyricsPayload?.instrumental && parsedLines.length === 0 && plainLines.length > 0 && (() => {
                         const approxIdx = Math.min(
                           plainLines.length - 1,
-                          Math.floor((liveTimeSec / Math.max(1, durationSec)) * plainLines.length),
+                          Math.floor((lyricTimeSec / Math.max(1, durationSec)) * plainLines.length),
                         );
                         return (
                           <>
@@ -2215,7 +2241,7 @@ export function TvModeView({
                               ref={isActive ? activeLyricRef : null}
                               type="button"
                               data-tv-focusable="true"
-                              onClick={() => onSeek(line.timeSec)}
+                              onClick={() => onSeek(Math.max(0, line.timeSec - globalLyricOffsetSec))}
                               className={`text-left font-display transition-all duration-300 leading-tight rounded-xl px-2 py-1 ${
                                 isActive
                                   ? preferences.lyricsFontSize === 'normal'
@@ -2231,7 +2257,7 @@ export function TvModeView({
                               {isActive && line.hasWordTiming ? (
                                 <KaraokeLyricLine
                                   line={line}
-                                  currentTimeSec={liveTimeSec}
+                                  currentTimeSec={lyricTimeSec}
                                   isPlaying={isPlaying}
                                   playbackRate={playbackRate}
                                   reducedMotion={preferences.reducedMotion}

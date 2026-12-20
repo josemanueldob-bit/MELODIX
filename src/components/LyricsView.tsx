@@ -90,6 +90,14 @@ import {
   removeOfflineTrack,
   subscribeOfflineCache,
 } from '../services/offlineCache';
+import {
+  clampLyricOffset,
+  fetchGlobalLyricOffset,
+  getCachedGlobalLyricOffset,
+  loadLocalLyricOffset,
+  saveGlobalLyricOffset,
+  saveLocalLyricOffset,
+} from '../services/lyricOffsets';
 import { CanvasBackdrop } from './CanvasBackdrop';
 import { KaraokeLyricLine } from './KaraokeLyricLine';
 import { StatsView } from './StatsView';
@@ -97,41 +105,6 @@ import { StatsView } from './StatsView';
 const FALLBACK_ART = '/pwa-512x512.png';
 const DEFAULT_RGB: AdaptiveRgb = DEFAULT_LYRICS_RGB;
 const lyricsTransformCache = new Map<string, string[]>();
-const LYRIC_OFFSETS_KEY = 'melodix_lyric_offsets_v1';
-
-function loadLyricOffset(trackId?: string): number {
-  if (!trackId || typeof window === 'undefined') return 0;
-  try {
-    const raw = window.localStorage.getItem(LYRIC_OFFSETS_KEY);
-    if (!raw) return 0;
-    const map = JSON.parse(raw) as Record<string, number>;
-    const v = Number(map?.[trackId]);
-    return Number.isFinite(v) ? Math.max(-15, Math.min(15, Math.round(v * 2) / 2)) : 0;
-  } catch {
-    return 0;
-  }
-}
-
-function saveLyricOffset(trackId: string, offsetSec: number): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const raw = window.localStorage.getItem(LYRIC_OFFSETS_KEY);
-    const map = raw ? (JSON.parse(raw) as Record<string, number>) : {};
-    const clamped = Math.max(-15, Math.min(15, Math.round(offsetSec * 2) / 2));
-    if (clamped === 0) {
-      delete map[trackId];
-    } else {
-      map[trackId] = clamped;
-      const keys = Object.keys(map);
-      if (keys.length > 200) {
-        delete map[keys[0]];
-      }
-    }
-    window.localStorage.setItem(LYRIC_OFFSETS_KEY, JSON.stringify(map));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
 
 interface LyricsViewProps {
   track: Track | null;
@@ -144,6 +117,7 @@ interface LyricsViewProps {
   repeatMode: RepeatMode;
   listeningEvents: ListeningEvent[];
   isSignedIn: boolean;
+  isAdmin?: boolean;
   preferences: AppPreferences;
   onUpdatePreferences: (patch: Partial<AppPreferences>) => void;
   onOpenAuth: () => void;
@@ -181,6 +155,7 @@ export function LyricsView({
   repeatMode,
   listeningEvents,
   isSignedIn,
+  isAdmin = false,
   preferences,
   onUpdatePreferences,
   onOpenAuth,
@@ -233,18 +208,84 @@ export function LyricsView({
   const [translatedLines, setTranslatedLines] = useState<string[] | null>(null);
   const [translating, setTranslating] = useState(false);
   const [translationError, setTranslationError] = useState('');
-  const [lyricOffsetSec, setLyricOffsetSec] = useState<number>(() => loadLyricOffset(track?.id));
+  const [lyricOffsetSec, setLyricOffsetSec] = useState<number>(() => {
+    if (!track) return 0;
+    if (isAdmin) {
+      return getCachedGlobalLyricOffset(track.title, track.artist) ?? 0;
+    }
+    return (
+      loadLocalLyricOffset(track.id) ??
+      getCachedGlobalLyricOffset(track.title, track.artist) ??
+      0
+    );
+  });
+  const [globalOffsetStatus, setGlobalOffsetStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [hasGlobalOffset, setHasGlobalOffset] = useState<boolean>(() => {
+    if (!track) return false;
+    const cached = getCachedGlobalLyricOffset(track.title, track.artist);
+    return cached !== null && cached !== 0;
+  });
+  const pendingGlobalSaveRef = useRef<{
+    timer: number;
+    track: Pick<Track, 'title' | 'artist'>;
+    offsetSec: number;
+  } | null>(null);
+  const statusClearTimerRef = useRef<number | null>(null);
   const [scrubTimeSec, setScrubTimeSec] = useState<number | null>(null);
   const scrubTimeRef = useRef<number | null>(null);
   const isPointerScrubbingRef = useRef(false);
   const scrubClearFrameRef = useRef<number | null>(null);
 
+  const flushPendingGlobalSave = useCallback(() => {
+    const pending = pendingGlobalSaveRef.current;
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    pendingGlobalSaveRef.current = null;
+    void saveGlobalLyricOffset(pending.track, pending.offsetSec).catch(() => {
+      // Best-effort flush when changing tracks or closing lyrics
+    });
+  }, []);
+
   useEffect(() => {
-    setLyricOffsetSec(loadLyricOffset(track?.id));
+    flushPendingGlobalSave();
+    setGlobalOffsetStatus('idle');
     scrubTimeRef.current = null;
     isPointerScrubbingRef.current = false;
     setScrubTimeSec(null);
-  }, [track?.id]);
+
+    if (!track) {
+      setLyricOffsetSec(0);
+      setHasGlobalOffset(false);
+      return;
+    }
+
+    const localVal = isAdmin ? null : loadLocalLyricOffset(track.id);
+    const cachedGlobal = getCachedGlobalLyricOffset(track.title, track.artist);
+    setHasGlobalOffset(cachedGlobal !== null && cachedGlobal !== 0);
+    setLyricOffsetSec(localVal ?? cachedGlobal ?? 0);
+
+    let cancelled = false;
+    void fetchGlobalLyricOffset(track.title, track.artist).then((globalVal) => {
+      if (cancelled) return;
+      setHasGlobalOffset(globalVal !== 0);
+      if (isAdmin || localVal === null) {
+        setLyricOffsetSec(globalVal);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [track?.id, track?.title, track?.artist, isAdmin, flushPendingGlobalSave]);
+
+  useEffect(() => {
+    return () => {
+      flushPendingGlobalSave();
+      if (statusClearTimerRef.current !== null) {
+        window.clearTimeout(statusClearTimerRef.current);
+      }
+    };
+  }, [flushPendingGlobalSave]);
 
   useEffect(() => {
     return () => {
@@ -270,19 +311,54 @@ export function LyricsView({
     });
   }, [onSeek]);
 
+  const lyricOffsetRef = useRef<number>(lyricOffsetSec);
+  lyricOffsetRef.current = lyricOffsetSec;
+
   const adjustLyricOffset = useCallback(
     (deltaOrReset: number | 'reset') => {
       if (!track?.id) return;
-      setLyricOffsetSec((prev) => {
-        const next =
-          deltaOrReset === 'reset'
-            ? 0
-            : Math.max(-15, Math.min(15, Math.round((prev + deltaOrReset) * 2) / 2));
-        saveLyricOffset(track.id, next);
-        return next;
-      });
+      const prev = lyricOffsetRef.current;
+      const next =
+        deltaOrReset === 'reset' ? 0 : clampLyricOffset(prev + deltaOrReset);
+      lyricOffsetRef.current = next;
+      setLyricOffsetSec(next);
+
+      if (isAdmin) {
+        saveLocalLyricOffset(track.id, 0);
+        setHasGlobalOffset(next !== 0);
+        if (pendingGlobalSaveRef.current) {
+          window.clearTimeout(pendingGlobalSaveRef.current.timer);
+        }
+        if (statusClearTimerRef.current !== null) {
+          window.clearTimeout(statusClearTimerRef.current);
+          statusClearTimerRef.current = null;
+        }
+        setGlobalOffsetStatus('saving');
+        const trackSnap = { title: track.title, artist: track.artist };
+        const timer = window.setTimeout(() => {
+          pendingGlobalSaveRef.current = null;
+          void saveGlobalLyricOffset(trackSnap, next)
+            .then(() => {
+              setGlobalOffsetStatus('saved');
+              statusClearTimerRef.current = window.setTimeout(() => {
+                setGlobalOffsetStatus('idle');
+                statusClearTimerRef.current = null;
+              }, 2400);
+            })
+            .catch(() => {
+              setGlobalOffsetStatus('error');
+              statusClearTimerRef.current = window.setTimeout(() => {
+                setGlobalOffsetStatus('idle');
+                statusClearTimerRef.current = null;
+              }, 3200);
+            });
+        }, 1000);
+        pendingGlobalSaveRef.current = { timer, track: trackSnap, offsetSec: next };
+      } else {
+        saveLocalLyricOffset(track.id, next);
+      }
     },
-    [track?.id],
+    [track?.id, track?.title, track?.artist, isAdmin],
   );
 
   const toggleProLyrics = useCallback(() => {
@@ -2040,7 +2116,18 @@ export function LyricsView({
               </div>
             </div>
             <div className="px-3 py-1.5 flex items-center justify-between gap-2">
-              <span className="text-[#A79EC4]">Desfase</span>
+              <span className="text-[#A79EC4] flex items-center gap-1.5">
+                <span>Desfase</span>
+                {isAdmin && globalOffsetStatus === 'saving' && (
+                  <span className="text-[10px] text-[#C4B5FD]">...</span>
+                )}
+                {isAdmin && globalOffsetStatus === 'saved' && (
+                  <span className="text-[10px] text-emerald-300 font-medium">Global</span>
+                )}
+                {isAdmin && globalOffsetStatus === 'error' && (
+                  <span className="text-[10px] text-rose-300 font-medium">Error</span>
+                )}
+              </span>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
@@ -2053,7 +2140,7 @@ export function LyricsView({
                 <button
                   type="button"
                   onClick={() => adjustLyricOffset('reset')}
-                  title="Restablecer desfase a 0.0 s"
+                  title={isAdmin ? 'Restablecer desfase global a 0.0 s para todos' : 'Restablecer desfase a 0.0 s'}
                   className={`px-1.5 py-1 rounded-lg font-mono text-[11px] tabular-nums transition-colors min-w-[42px] text-center ${
                     lyricOffsetSec !== 0
                       ? 'bg-[#9333EA] text-white font-semibold'
@@ -2153,7 +2240,7 @@ export function LyricsView({
                 type="button"
                 onClick={() => adjustLyricOffset(-0.5)}
                 aria-label="Retrasar letra 0.5 segundos"
-                title="Retrasar letra 0.5 s"
+                title={isAdmin ? 'Retrasar letra 0.5 s para todos' : 'Retrasar letra 0.5 s'}
                 className="px-2 py-0.5 rounded-full text-white/75 hover:text-white hover:bg-white/10 transition-colors"
               >
                 -0.5s
@@ -2161,7 +2248,13 @@ export function LyricsView({
               <button
                 type="button"
                 onClick={() => adjustLyricOffset('reset')}
-                title="Restablecer desfase a 0.0 s"
+                title={
+                  isAdmin
+                    ? 'Se guarda globalmente para todos · Pulsa para restablecer a 0.0 s'
+                    : hasGlobalOffset
+                      ? 'Desfase calibrado por admin · Pulsa para restablecer en tu dispositivo'
+                      : 'Restablecer desfase a 0.0 s'
+                }
                 className={`px-1.5 py-0.5 rounded-full tabular-nums transition-colors ${
                   lyricOffsetSec !== 0 ? 'bg-[#9333EA]/85 text-white font-semibold' : 'text-white/70 hover:text-white'
                 }`}
@@ -2172,11 +2265,26 @@ export function LyricsView({
                 type="button"
                 onClick={() => adjustLyricOffset(0.5)}
                 aria-label="Adelantar letra 0.5 segundos"
-                title="Adelantar letra 0.5 s"
+                title={isAdmin ? 'Adelantar letra 0.5 s para todos' : 'Adelantar letra 0.5 s'}
                 className="px-2 py-0.5 rounded-full text-white/75 hover:text-white hover:bg-white/10 transition-colors"
               >
                 +0.5s
               </button>
+              {isAdmin && globalOffsetStatus === 'saving' && (
+                <span className="px-2 text-[10px] font-sans text-[#C4B5FD] whitespace-nowrap">
+                  Guardando…
+                </span>
+              )}
+              {isAdmin && globalOffsetStatus === 'saved' && (
+                <span className="px-2 text-[10px] font-sans text-emerald-300 font-medium whitespace-nowrap">
+                  Guardado para todos
+                </span>
+              )}
+              {isAdmin && globalOffsetStatus === 'error' && (
+                <span className="px-2 text-[10px] font-sans text-rose-300 font-medium whitespace-nowrap">
+                  No se pudo guardar
+                </span>
+              )}
             </div>
           )}
           <button

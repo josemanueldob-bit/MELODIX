@@ -603,6 +603,20 @@ service cloud.firestore {
         && data.createdAtMs is number && data.createdAtMs > 0;
     }
 
+    function isValidLyricOffset(data, trackKey) {
+      return data.keys().hasAll(['trackKey', 'offsetSec', 'title', 'artist', 'updatedAt'])
+        && data.keys().hasOnly(['trackKey', 'offsetSec', 'title', 'artist', 'updatedAt'])
+        && isValidId(data.trackKey)
+        && data.trackKey == trackKey
+        && data.offsetSec is number
+        && data.offsetSec >= -15
+        && data.offsetSec <= 15
+        && data.offsetSec != 0
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 200
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if false;
@@ -1318,6 +1332,22 @@ service cloud.firestore {
           && isSignedIn()
           && (isAdmin() || roomDoc(roomId).ownerId == request.auth.uid || existing().uid == request.auth.uid);
       }
+    }
+
+    match /lyricOffsets/{trackKey} {
+      allow get: if isValidId(trackKey);
+      allow list: if false;
+      allow create: if isValidId(trackKey)
+        && isAdmin()
+        && isValidLyricOffset(incoming(), trackKey)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(trackKey)
+        && isAdmin()
+        && isValidLyricOffset(incoming(), trackKey)
+        && incoming().trackKey == existing().trackKey
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['offsetSec', 'title', 'artist', 'updatedAt']);
+      allow delete: if isValidId(trackKey) && isAdmin();
     }
   }
 }

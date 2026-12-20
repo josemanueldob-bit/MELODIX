@@ -5062,6 +5062,7 @@ export default function App() {
                 repeatMode={repeatMode}
                 listeningEvents={listeningEvents}
                 isSignedIn={Boolean(currentUser)}
+                isAdmin={isAdmin}
                 preferences={preferences}
                 onUpdatePreferences={updatePreferences}
                 onOpenAuth={() => setAuthModalOpen(true)}
@@ -6206,6 +6207,7 @@ export default function App() {
                 repeatMode={repeatMode}
                 listeningEvents={listeningEvents}
                 isSignedIn={Boolean(currentUser)}
+                isAdmin={isAdmin}
                 preferences={preferences}
                 onUpdatePreferences={updatePreferences}
                 onOpenAuth={() => setAuthModalOpen(true)}

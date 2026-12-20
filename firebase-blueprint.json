@@ -319,6 +319,19 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["dateKey", "ownerId", "events", "updatedAt"]
+    },
+    "LyricOffset": {
+      "title": "LyricOffset",
+      "description": "Desfase global de sincronización de letra calibrado por administradores para que todas las letras suenen sincronizadas para todos los usuarios",
+      "type": "object",
+      "properties": {
+        "trackKey": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "offsetSec": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "artist": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trackKey", "offsetSec", "title", "artist", "updatedAt"]
     }
   },
   "firestore": {
@@ -339,6 +352,7 @@
     "/togetherRooms/{roomId}": { "schema": { "$ref": "#/entities/TogetherRoom" }, "description": "Salas de escucha sincronizada" },
     "/togetherRooms/{roomId}/participants/{participantUid}": { "schema": { "$ref": "#/entities/TogetherParticipant" }, "description": "Participantes conectados" },
     "/togetherRooms/{roomId}/queue/{itemId}": { "schema": { "$ref": "#/entities/TogetherQueueItem" }, "description": "Cola compartida de la sala" },
-    "/togetherRooms/{roomId}/reactions/{reactionId}": { "schema": { "$ref": "#/entities/TogetherReaction" }, "description": "Reacciones en vivo" }
+    "/togetherRooms/{roomId}/reactions/{reactionId}": { "schema": { "$ref": "#/entities/TogetherReaction" }, "description": "Reacciones en vivo" },
+    "/lyricOffsets/{trackKey}": { "schema": { "$ref": "#/entities/LyricOffset" }, "description": "Desfases globales de sincronización de letras (solo admins escriben, lectura individual por canción)" }
   }
 }
