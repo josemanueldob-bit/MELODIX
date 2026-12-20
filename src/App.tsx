@@ -2748,11 +2748,17 @@ export default function App() {
 
       const startCurrentTrack = () => {
         setBlockedTrackNotice(null);
-        if (isCapacitorNative() && track.sourceType === 'stream' && !track.streamUrl) {
+        if (
+          isCapacitorNative() &&
+          track.sourceType === 'stream' &&
+          !track.streamUrl &&
+          !engine.hasPlayableTrackLoaded(track.id)
+        ) {
           resolveAndLoadTrack(track, true);
         } else {
           engine.play();
         }
+        isPlayingRef.current = true;
         setIsPlaying(true);
       };
 
@@ -3198,15 +3204,22 @@ export default function App() {
     }
     const engine = engineRef.current;
     if (!engine || !currentTrack) return;
-    if (isPlaying) {
+    if (isPlayingRef.current) {
       engine.pause();
+      isPlayingRef.current = false;
       setIsPlaying(false);
     } else {
-      if (isCapacitorNative() && currentTrack.sourceType === 'stream' && !currentTrack.streamUrl) {
+      if (
+        isCapacitorNative() &&
+        currentTrack.sourceType === 'stream' &&
+        !currentTrack.streamUrl &&
+        !engine.hasPlayableTrackLoaded(currentTrack.id)
+      ) {
         resolveAndLoadTrack(currentTrack, true);
       } else {
         engine.play();
       }
+      isPlayingRef.current = true;
       setIsPlaying(true);
     }
   };
@@ -3259,12 +3272,19 @@ export default function App() {
         return;
       }
       const tr = currentTrackRef.current;
-      if (!tr) return;
-      if (isCapacitorNative() && tr.sourceType === 'stream' && !tr.streamUrl) {
+      const engine = engineRef.current;
+      if (!tr || !engine) return;
+      if (
+        isCapacitorNative() &&
+        tr.sourceType === 'stream' &&
+        !tr.streamUrl &&
+        !engine.hasPlayableTrackLoaded(tr.id)
+      ) {
         resolveAndLoadTrack(tr, true);
       } else {
-        engineRef.current?.play();
+        engine.play();
       }
+      isPlayingRef.current = true;
       setIsPlaying(true);
     },
     pause: () => {
@@ -3273,6 +3293,7 @@ export default function App() {
         return;
       }
       engineRef.current?.pause();
+      isPlayingRef.current = false;
       setIsPlaying(false);
     },
     toggle: () => {
@@ -3285,13 +3306,20 @@ export default function App() {
       if (!engine || !tr) return;
       if (isPlayingRef.current) {
         engine.pause();
+        isPlayingRef.current = false;
         setIsPlaying(false);
       } else {
-        if (isCapacitorNative() && tr.sourceType === 'stream' && !tr.streamUrl) {
+        if (
+          isCapacitorNative() &&
+          tr.sourceType === 'stream' &&
+          !tr.streamUrl &&
+          !engine.hasPlayableTrackLoaded(tr.id)
+        ) {
           resolveAndLoadTrack(tr, true);
         } else {
           engine.play();
         }
+        isPlayingRef.current = true;
         setIsPlaying(true);
       }
     },

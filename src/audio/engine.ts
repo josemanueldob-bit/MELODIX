@@ -159,6 +159,8 @@ export class SonataAudioEngine {
   private startedNotifyTrackId: string | null = null;
   private lastTickMs = 0;
   private lastRemoteTimeEmitMs = 0;
+  private lastTrackLoadMs = 0;
+  private lastExplicitSeekZeroMs = 0;
   private remoteRetryCount = 0;
   private remoteRetryTimer: number | null = null;
   private visibilityHandler: (() => void) | null = null;
@@ -209,6 +211,30 @@ export class SonataAudioEngine {
 
   public getCurrentTimeSec(): number {
     return this.currentTimeSec;
+  }
+
+  /**
+   * Returns true when `trackId` is already loaded in the engine with a playable source,
+   * so resuming playback should call `play()` instead of reloading from 0:00.
+   */
+  public hasPlayableTrackLoaded(trackId: string): boolean {
+    if (!this.currentTrack || this.currentTrack.id !== trackId) return false;
+    if (this.activeMode === 'native') {
+      return Boolean(this.nativeLoadedUrl || this.pendingNativeUrl);
+    }
+    if (this.activeMode === 'remote') {
+      return Boolean(this.remoteAudioEl?.getAttribute('data-mx-src'));
+    }
+    if (this.activeMode === 'local') {
+      return Boolean(this.audioEl?.getAttribute('data-mx-src'));
+    }
+    if (this.activeMode === 'youtube') {
+      return Boolean(this.activeYtVideoId || this.pendingYtVideoId);
+    }
+    if (this.activeMode === 'synth') {
+      return Boolean(this.currentTrack.composition);
+    }
+    return false;
   }
 
   /**
@@ -738,11 +764,56 @@ export class SonataAudioEngine {
   }
 
   public loadTrack(track: Track, autoPlay: boolean): void {
+    const incomingMediaUrl = this.getDirectMediaUrl(track);
+    const incomingIsRemote = this.isRemoteAudioTrack(track);
+    const incomingWillUseNative =
+      Boolean(incomingMediaUrl) &&
+      (track.sourceType === 'local' || track.sourceType === 'stream') &&
+      incomingIsRemote &&
+      hasNativeAudioPlayer();
+    const incomingYtId = this.pickPlayableYtVideoId(track);
+
+    // If the exact same track and media source are already loaded, resume/pause in place instead of resetting to 0:00
+    if (this.currentTrack?.id === track.id) {
+      const sameNative =
+        incomingWillUseNative &&
+        this.activeMode === 'native' &&
+        Boolean(incomingMediaUrl) &&
+        (this.nativeLoadedUrl === incomingMediaUrl || this.pendingNativeUrl === incomingMediaUrl);
+      const sameRemote =
+        !incomingWillUseNative &&
+        incomingIsRemote &&
+        this.activeMode === 'remote' &&
+        incomingMediaUrl !== null &&
+        this.remoteAudioEl?.getAttribute('data-mx-src') === this.toPlaybackStreamUrl(incomingMediaUrl);
+      const sameLocal =
+        !incomingIsRemote &&
+        this.activeMode === 'local' &&
+        Boolean(incomingMediaUrl) &&
+        this.audioEl?.getAttribute('data-mx-src') === incomingMediaUrl;
+      const sameYt =
+        !incomingMediaUrl &&
+        this.activeMode === 'youtube' &&
+        Boolean(incomingYtId) &&
+        (this.activeYtVideoId === incomingYtId || this.pendingYtVideoId === incomingYtId);
+
+      if (sameNative || sameRemote || sameLocal || sameYt) {
+        this.currentTrack = track;
+        if (autoPlay) {
+          this.play();
+        } else {
+          this.pause();
+        }
+        return;
+      }
+    }
+
     this.stopLoop();
     this.clearRemoteRetryTimer();
     this.remoteRetryCount = 0;
     this.currentTrack = track;
     this.currentTimeSec = 0;
+    this.lastTrackLoadMs = Date.now();
     this.ytPlayingTrackId = null;
     this.startedNotifyTrackId = null;
     this.synthStepIndex = 0;
@@ -921,6 +992,9 @@ export class SonataAudioEngine {
   public seek(seconds: number): void {
     if (!this.currentTrack) return;
     const clamped = Math.max(0, Math.min(this.currentTrack.durationSec, seconds));
+    if (clamped < 1) {
+      this.lastExplicitSeekZeroMs = Date.now();
+    }
     this.currentTimeSec = clamped;
 
     if (this.activeMode === 'native') {
@@ -1001,6 +1075,13 @@ export class SonataAudioEngine {
       }
     }
     if (Number.isFinite(positionSec) && positionSec >= 0) {
+      // Ignore transient 0s blips from ExoPlayer when resuming/pausing mid-song
+      const nowMs = Date.now();
+      const justLoadedOrSoughtZero =
+        nowMs - this.lastTrackLoadMs < 1200 || nowMs - this.lastExplicitSeekZeroMs < 2000;
+      if (positionSec < 0.25 && this.currentTimeSec > 2 && !justLoadedOrSoughtZero) {
+        return;
+      }
       this.currentTimeSec = positionSec;
       this.callbacks.onTimeUpdate(positionSec);
     }

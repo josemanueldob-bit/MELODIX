@@ -1061,6 +1061,8 @@ export function LyricsView({
               <img
                 src={artSrc}
                 alt={`Portada de ${track.album || track.title}`}
+                loading="eager"
+                decoding="sync"
                 draggable={false}
                 referrerPolicy="no-referrer"
                 fetchPriority="high"

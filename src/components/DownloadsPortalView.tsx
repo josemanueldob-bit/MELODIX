@@ -40,7 +40,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v1.9.1',
+  version: 'v1.9.2',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -59,7 +59,16 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v1.9.1 · Versión actual',
+    version: 'v1.9.2 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Portada nítida al deslizar el mini-reproductor y corrección de doble toque en Play/Pausa',
+    bullets: [
+      'Portada 100 % nítida desde el primer píxel al deslizar hacia arriba desde el mini-reproductor: eliminada la semitransparencia que apagaba la imagen durante el arrastre, decodificación síncrona y transición exacta de escala con el reproductor abierto.',
+      'Corregido el fallo en Android por el que pulsar rápido dos veces Play/Pausa reiniciaba la canción a 0:00 y hacía rebotar la barra de progreso.',
+    ],
+  },
+  {
+    version: 'v1.9.1',
     date: 'Diciembre 2026',
     title: 'Reproductor móvil perfeccionado, nuevos gestos y Firebase hasta un 73 % más ligero',
     bullets: [

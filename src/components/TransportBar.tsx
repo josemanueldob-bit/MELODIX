@@ -312,17 +312,17 @@ export const TransportBar = memo(function TransportBar({
     }
 
     if (contentEl) {
-      contentEl.style.transition = opacityTransition;
-      contentEl.style.opacity = visible ? Math.min(1, 0.24 + progress * 1.05).toFixed(3) : '0';
+      contentEl.style.transition = 'none';
+      contentEl.style.opacity = visible ? '1' : '0';
     }
 
     if (headerEl) {
-      headerEl.style.transition = opacityTransition;
-      headerEl.style.opacity = visible ? Math.max(0, Math.min(1, (progress - 0.05) * 1.6)).toFixed(3) : '0';
+      headerEl.style.transition = 'none';
+      headerEl.style.opacity = visible ? '1' : '0';
     }
 
     if (coverEl) {
-      const scale = 0.88 + progress * 0.12;
+      const scale = 0.96 + progress * 0.04;
       coverEl.style.transition = transformTransition;
       coverEl.style.transform = `translate3d(0, 0, 0) scale(${scale.toFixed(4)})`;
     }
@@ -642,7 +642,7 @@ export const TransportBar = memo(function TransportBar({
               opacity: 0,
               transform: 'translate3d(0, 100%, 0)',
               backfaceVisibility: 'hidden',
-              contain: 'layout style paint',
+              contain: 'layout style',
             }}
           >
             {/* Mirror App glass backdrop inside the sheet so it matches LyricsView pixel-for-pixel without revealing Home behind it */}
@@ -652,6 +652,8 @@ export const TransportBar = memo(function TransportBar({
                   <img
                     src={currentTrack.coverUrl}
                     alt=""
+                    loading="eager"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     onError={() => setSheetArtError(true)}
                     className="absolute -inset-12 h-[calc(100%+6rem)] w-[calc(100%+6rem)] object-cover opacity-55 blur-[28px] saturate-150 scale-110 transform-gpu"
@@ -700,13 +702,13 @@ export const TransportBar = memo(function TransportBar({
             <div
               ref={sheetContentRef}
               className="relative z-10 flex-1 min-h-0 flex flex-col px-5 pt-[calc(0.65rem+var(--safe-top))] pb-[calc(1.1rem+var(--safe-bottom))] gap-3 max-w-md w-full mx-auto"
-              style={{ opacity: 0 }}
+              style={{ opacity: 1 }}
             >
               {/* Top bar matching LyricsView */}
               <div
                 ref={sheetHeaderRef}
                 className="flex items-center justify-between gap-3 h-10 shrink-0"
-                style={{ opacity: 0 }}
+                style={{ opacity: 1 }}
               >
                 <span className="h-9 w-9 -ml-1.5 flex items-center justify-center text-white/90 shrink-0">
                   <ChevronDown className="h-6 w-6" />
@@ -729,13 +731,18 @@ export const TransportBar = memo(function TransportBar({
                   <div
                     ref={coverRef}
                     className="w-[min(86vw,43dvh)] max-w-[344px] aspect-square rounded-2xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.62)] ring-1 ring-white/10 bg-[#12141C] shrink-0 will-change-transform"
-                    style={{ transform: 'translate3d(0, 0, 0) scale(0.88)' }}
+                    style={{ transform: 'translate3d(0, 0, 0) scale(0.96)' }}
                   >
                     <img
-                      src={currentTrack.coverUrl || FALLBACK_ART}
+                      src={currentTrack.coverUrl && !sheetArtError ? currentTrack.coverUrl : FALLBACK_ART}
                       alt=""
+                      loading="eager"
+                      decoding="sync"
+                      fetchPriority="high"
+                      draggable={false}
                       referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover"
+                      onError={() => setSheetArtError(true)}
+                      className={`h-full w-full object-cover ${isPlaying ? 'scale-[1.025]' : 'scale-100'}`}
                     />
                   </div>
 

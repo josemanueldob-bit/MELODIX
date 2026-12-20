@@ -1,5 +1,12 @@
 # Historial de cambios de MeloDix
 
+## v1.9.2
+
+### Correcciones
+- **Portada nítida al deslizar hacia arriba en móvil**: eliminada la semitransparencia del panel deslizante que oscurecía/apagaba la carátula mientras subía, ajustado el rango de escala (`0.96 → 1.00`), añadida decodificación síncrona/prioritaria (`loading="eager"`, `decoding="sync"`, `fetchPriority="high"`) y alineada la escala en reproducción (`1.025`) con el reproductor completo para evitar saltos o sensación de carga rara.
+- **Play/Pausa rápido sin reinicio en Android**: corregida la recarga accidental a `0:00` y el rebote de la barra de progreso al pulsar rápido dos veces Play/Pausa.
+- **Versión global v1.9.2**: actualizada en `package.json`, `vite.config.ts`, `appUpdate.ts`, `AboutView`, `DownloadsPortalView`, `standaloneApi.ts` y `server.ts`.
+
 ## v1.9.1
 
 ### Novedades y mejoras
