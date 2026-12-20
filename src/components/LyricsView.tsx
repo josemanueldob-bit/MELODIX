@@ -63,6 +63,7 @@ import {
   DEFAULT_GLASS_PALETTE,
   extractAdaptivePalette,
   extractDominantColor,
+  getCachedDominantColor,
   type AdaptivePalette,
   type AdaptiveRgb,
 } from '../utils/coverColor';
@@ -198,7 +199,10 @@ export function LyricsView({
   const [mobileLyricsActive, setMobileLyricsActive] = useState(false);
   const [manualTrack, setManualTrack] = useState('');
   const [manualArtist, setManualArtist] = useState('');
-  const [adaptiveRgb, setAdaptiveRgb] = useState<AdaptiveRgb>(DEFAULT_RGB);
+  const [adaptiveRgb, setAdaptiveRgb] = useState<AdaptiveRgb>(() => {
+    if (!track || !preferences.lyricsAdaptiveColor) return DEFAULT_RGB;
+    return getCachedDominantColor(track.coverUrl || FALLBACK_ART) ?? DEFAULT_RGB;
+  });
   const [adaptivePalette, setAdaptivePalette] = useState<AdaptivePalette>(DEFAULT_GLASS_PALETTE);
   const [fullscreenArtError, setFullscreenArtError] = useState(false);
   const [proLyricsEnabled, setProLyricsEnabled] = useState<boolean>(() => loadProLyricsPref());
@@ -350,9 +354,14 @@ export function LyricsView({
     }
     let cancelled = false;
     const coverSrc = track.coverUrl || FALLBACK_ART;
-    void extractDominantColor(coverSrc).then((rgb) => {
-      if (!cancelled) setAdaptiveRgb(rgb);
-    });
+    const cachedRgb = getCachedDominantColor(coverSrc);
+    if (cachedRgb) {
+      setAdaptiveRgb(cachedRgb);
+    } else {
+      void extractDominantColor(coverSrc).then((rgb) => {
+        if (!cancelled) setAdaptiveRgb(rgb);
+      });
+    }
     void extractAdaptivePalette(coverSrc).then((pal) => {
       if (!cancelled) setAdaptivePalette(pal);
     });

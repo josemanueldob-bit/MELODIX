@@ -84,7 +84,7 @@ import {
   subscribeRoomLive,
   syncFollowedArtistDelete,
   syncFollowedArtistUpsert,
-  syncListeningEvent,
+  syncDailyListeningEvents,
   syncPlaylistDelete,
   syncPlaylistUpsert,
   syncSavedTrack,
@@ -1409,19 +1409,36 @@ export default function App() {
           }
           setSavedStreamTracks(Array.from(trackMap.values()));
 
-          // Merge listening history
+          // Merge listening history (dailyPlayLogs + legacy playEvents + local + pending dirty queue)
           const evMap = new Map<string, ListeningEvent>();
-          for (const ev of cloud.listeningEvents) evMap.set(ev.id, ev);
-          let uploadedOffline = 0;
-          for (const ev of snap.listeningEvents) {
-            if (!evMap.has(ev.id)) {
+          for (const ev of cloud.listeningEvents) {
+            const prev = evMap.get(ev.id);
+            if (!prev || ev.listenedSec > prev.listenedSec) evMap.set(ev.id, ev);
+          }
+          const missingInCloud: ListeningEvent[] = [];
+          const checkAndMergeLocal = (ev: ListeningEvent) => {
+            const cloudPrev = evMap.get(ev.id);
+            if (!cloudPrev || ev.listenedSec > cloudPrev.listenedSec) {
               evMap.set(ev.id, ev);
-              if (ev.listenedSec >= 8 && uploadedOffline < 25) {
-                uploadedOffline += 1;
-                void syncListeningEvent(user.uid, ev, 'upsert').catch(() => {});
+              if (ev.listenedSec >= 8) {
+                missingInCloud.push(ev);
               }
             }
+          };
+          for (const ev of snap.listeningEvents) checkAndMergeLocal(ev);
+          for (const ev of dirtyListenEventsRef.current.values()) checkAndMergeLocal(ev);
+
+          // Queue offline/unsynced events into a single daily batch instead of 1 write per song
+          if (missingInCloud.length > 0) {
+            const sortedMissing = [...missingInCloud]
+              .sort((a, b) => b.playedAtMs - a.playedAtMs)
+              .slice(0, 200);
+            for (const ev of sortedMissing) {
+              dirtyListenEventsRef.current.set(ev.id, ev);
+            }
+            persistDirtyListenEvents();
           }
+
           const mergedEvents = Array.from(evMap.values())
             .sort((a, b) => b.playedAtMs - a.playedAtMs)
             .slice(0, 500);
@@ -1442,6 +1459,9 @@ export default function App() {
           setFollowedArtists(mergedFollowed);
 
           cloudHydratedUidRef.current = user.uid;
+          if (dirtyListenEventsRef.current.size > 0) {
+            void flushDirtyDailyLogs('login_merge');
+          }
         })
         .catch((err) => {
           console.error('Error cargando datos de Firestore:', err);
@@ -1514,7 +1534,91 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [currentUser, volume, eqPreset, eqGains, autoOpenLyricsOnPlay, preferences]);
 
-  // Real-time listening tracker (counts only actual played seconds, persists locally + syncs to Firestore in batches)
+  // Real-time listening tracker (persists locally every 5s; syncs to Firestore in 1 daily doc every 45m or on minimize/close)
+  const DIRTY_LISTEN_EVENTS_KEY = 'melodix_dirty_listen_events_v1';
+  const DAILY_SYNC_INTERVAL_MS = 45 * 60 * 1000;
+  const BACKGROUND_SYNC_THROTTLE_MS = 60 * 1000;
+
+  const dirtyListenEventsRef = useRef<Map<string, ListeningEvent>>(
+    (() => {
+      const m = new Map<string, ListeningEvent>();
+      if (typeof window === 'undefined') return m;
+      try {
+        const raw = window.localStorage.getItem(DIRTY_LISTEN_EVENTS_KEY);
+        if (!raw) return m;
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) {
+          for (const item of parsed.slice(0, 200)) {
+            if (
+              item &&
+              typeof item === 'object' &&
+              typeof (item as ListeningEvent).id === 'string' &&
+              typeof (item as ListeningEvent).trackId === 'string' &&
+              typeof (item as ListeningEvent).listenedSec === 'number'
+            ) {
+              m.set((item as ListeningEvent).id, item as ListeningEvent);
+            }
+          }
+        }
+      } catch {
+        // Ignore corrupted dirty queue
+      }
+      return m;
+    })(),
+  );
+  const dailySyncInFlightRef = useRef(false);
+  const lastDailySyncAtRef = useRef(0);
+
+  const persistDirtyListenEvents = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const list = Array.from(dirtyListenEventsRef.current.values())
+        .sort((a, b) => b.playedAtMs - a.playedAtMs)
+        .slice(0, 200);
+      if (list.length === 0) {
+        window.localStorage.removeItem(DIRTY_LISTEN_EVENTS_KEY);
+      } else {
+        window.localStorage.setItem(DIRTY_LISTEN_EVENTS_KEY, JSON.stringify(list));
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
+
+  const flushDirtyDailyLogs = useCallback(
+    async (reason: 'periodic' | 'background' | 'unload' | 'login_merge') => {
+      const uid = currentUserRef.current?.uid;
+      if (!uid || cloudHydratedUidRef.current !== uid) return;
+      if (dirtyListenEventsRef.current.size === 0 || dailySyncInFlightRef.current) return;
+
+      const now = Date.now();
+      if (reason === 'background' && now - lastDailySyncAtRef.current < BACKGROUND_SYNC_THROTTLE_MS) {
+        return;
+      }
+
+      const snapshotMap = new Map(dirtyListenEventsRef.current);
+      const batch = Array.from(snapshotMap.values());
+      dailySyncInFlightRef.current = true;
+      try {
+        await syncDailyListeningEvents(uid, batch);
+        lastDailySyncAtRef.current = Date.now();
+        // Only clear events whose listenedSec has not grown while upload was in flight
+        for (const [id, sentEv] of snapshotMap.entries()) {
+          const cur = dirtyListenEventsRef.current.get(id);
+          if (cur && cur.listenedSec <= sentEv.listenedSec) {
+            dirtyListenEventsRef.current.delete(id);
+          }
+        }
+        persistDirtyListenEvents();
+      } catch {
+        // Keep events in dirty queue so next flush retries cleanly
+      } finally {
+        dailySyncInFlightRef.current = false;
+      }
+    },
+    [persistDirtyListenEvents],
+  );
+
   const activeListenSessionRef = useRef<{
     eventId: string;
     track: Track;
@@ -1528,77 +1632,52 @@ export default function App() {
     queuedCloudEvent: { uid: string; event: ListeningEvent } | null;
   } | null>(null);
 
-  const flushListeningSession = useCallback((forceCloud: boolean) => {
-    const session = activeListenSessionRef.current;
-    if (!session) return;
-    const roundedSec = Math.round(session.accumulatedSec);
-    if (roundedSec < 5) return;
+  const flushListeningSession = useCallback(
+    (forceSave: boolean) => {
+      const session = activeListenSessionRef.current;
+      if (!session) return;
+      const roundedSec = Math.round(session.accumulatedSec);
+      if (roundedSec < 5) return;
 
-    const eventRecord: ListeningEvent = {
-      id: session.eventId,
-      trackId: session.track.id,
-      title: session.track.title,
-      artist: session.track.artist,
-      album: session.track.album || session.track.title,
-      genre: normalizeMusicGenre(session.track.genre, session.track),
-      ...(session.track.coverUrl ? { coverUrl: session.track.coverUrl } : {}),
-      durationSec: session.track.durationSec || 180,
-      listenedSec: roundedSec,
-      dateKey: toLocalDateKey(session.startedAtMs),
-      hour: new Date(session.startedAtMs).getHours(),
-      playedAtMs: session.startedAtMs,
-    };
-
-    if (forceCloud || roundedSec - session.lastLocalSavedSec >= 5) {
-      session.lastLocalSavedSec = roundedSec;
-      setListeningEvents((prev) => {
-        const idx = prev.findIndex((e) => e.id === eventRecord.id);
-        if (idx >= 0) {
-          const updated = [...prev];
-          updated[idx] = eventRecord;
-          return updated;
-        }
-        return [eventRecord, ...prev].slice(0, 500);
-      });
-    }
-
-    const uid = currentUserRef.current?.uid;
-    if (
-      uid &&
-      cloudHydratedUidRef.current === uid &&
-      roundedSec >= 8 &&
-      forceCloud &&
-      roundedSec > session.lastCloudSec
-    ) {
-      if (session.cloudInFlight) {
-        session.queuedCloudEvent = { uid, event: eventRecord };
-        return;
-      }
-
-      const dispatchWrite = (targetUid: string, targetEvent: ListeningEvent) => {
-        const mode: 'create' | 'update' = session.createdInCloud ? 'update' : 'create';
-        session.cloudInFlight = true;
-        session.lastCloudSec = targetEvent.listenedSec;
-        void syncListeningEvent(targetUid, targetEvent, mode)
-          .then(() => {
-            session.createdInCloud = true;
-          })
-          .catch(() => {
-            // Keep createdInCloud unchanged on failure so next flush retries safely
-          })
-          .finally(() => {
-            session.cloudInFlight = false;
-            const queued = session.queuedCloudEvent;
-            session.queuedCloudEvent = null;
-            if (queued && queued.event.listenedSec >= 8) {
-              dispatchWrite(queued.uid, queued.event);
-            }
-          });
+      const eventRecord: ListeningEvent = {
+        id: session.eventId,
+        trackId: session.track.id,
+        title: session.track.title,
+        artist: session.track.artist,
+        album: session.track.album || session.track.title,
+        genre: normalizeMusicGenre(session.track.genre, session.track),
+        ...(session.track.coverUrl ? { coverUrl: session.track.coverUrl } : {}),
+        durationSec: session.track.durationSec || 180,
+        listenedSec: roundedSec,
+        dateKey: toLocalDateKey(session.startedAtMs),
+        hour: new Date(session.startedAtMs).getHours(),
+        playedAtMs: session.startedAtMs,
       };
 
-      dispatchWrite(uid, eventRecord);
-    }
-  }, []);
+      if (forceSave || roundedSec - session.lastLocalSavedSec >= 5) {
+        session.lastLocalSavedSec = roundedSec;
+        setListeningEvents((prev) => {
+          const idx = prev.findIndex((e) => e.id === eventRecord.id);
+          if (idx >= 0) {
+            const updated = [...prev];
+            updated[idx] = eventRecord;
+            return updated;
+          }
+          return [eventRecord, ...prev].slice(0, 500);
+        });
+      }
+
+      // Queue into daily dirty batch (0 immediate Firestore writes on track change/pause)
+      if (roundedSec >= 8 && roundedSec > session.lastCloudSec) {
+        session.lastCloudSec = roundedSec;
+        dirtyListenEventsRef.current.set(eventRecord.id, eventRecord);
+        if (forceSave) {
+          persistDirtyListenEvents();
+        }
+      }
+    },
+    [persistDirtyListenEvents],
+  );
 
   useEffect(() => {
     if (!isPlaying || !currentTrack || !preferences.trackListeningStats) {
@@ -1645,23 +1724,31 @@ export default function App() {
   }, [isPlaying, currentTrack, preferences.trackListeningStats, flushListeningSession]);
 
   useEffect(() => {
-    const flushNow = () => {
+    const flushUnload = () => {
       flushListeningSession(true);
+      void flushDirtyDailyLogs('unload');
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         flushListeningSession(true);
+        void flushDirtyDailyLogs('background');
       }
     };
-    window.addEventListener('beforeunload', flushNow);
-    window.addEventListener('pagehide', flushNow);
+    const periodicTimer = window.setInterval(() => {
+      flushListeningSession(true);
+      void flushDirtyDailyLogs('periodic');
+    }, DAILY_SYNC_INTERVAL_MS);
+
+    window.addEventListener('beforeunload', flushUnload);
+    window.addEventListener('pagehide', flushUnload);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      window.removeEventListener('beforeunload', flushNow);
-      window.removeEventListener('pagehide', flushNow);
+      window.clearInterval(periodicTimer);
+      window.removeEventListener('beforeunload', flushUnload);
+      window.removeEventListener('pagehide', flushUnload);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [flushListeningSession]);
+  }, [flushListeningSession, flushDirtyDailyLogs]);
 
   const rememberStreamTrack = useCallback((track: Track) => {
     if (track.sourceType !== 'stream') return;
@@ -4647,6 +4734,8 @@ export default function App() {
         onPrefetchNowPlaying={prefetchLyricsView}
         onOpenArtist={openArtist}
         hideOnMobile={isMobileNowPlayingFullscreen}
+        adaptiveColorEnabled={preferences.lyricsAdaptiveColor}
+        isGlassTheme={preferences.accentTheme === 'glass'}
         language={preferences.language}
       />
 

@@ -293,8 +293,54 @@ export async function ensureAndLoadUserCloudData(
     handleFirestoreError(error, OperationType.LIST, tracksPath);
   }
 
+  const listeningEventMap = new Map<string, ListeningEvent>();
+  const mergeEvent = (ev: ListeningEvent) => {
+    const prev = listeningEventMap.get(ev.id);
+    if (!prev || ev.listenedSec > prev.listenedSec) {
+      listeningEventMap.set(ev.id, ev);
+    }
+  };
+
+  // Load new grouped daily play logs (1 doc per day instead of 1 doc per song)
+  const dailyPath = `users/${uid}/dailyPlayLogs`;
+  try {
+    const dq = query(
+      collection(db, 'users', uid, 'dailyPlayLogs'),
+      where('ownerId', '==', uid),
+      limit(90),
+    );
+    const dSnap = await getDocs(dq);
+    dSnap.forEach((docSnap) => {
+      const d = docSnap.data();
+      const eventsObj = d.events;
+      if (!eventsObj || typeof eventsObj !== 'object') return;
+      for (const [evKey, rawEv] of Object.entries(eventsObj as Record<string, unknown>)) {
+        if (!rawEv || typeof rawEv !== 'object') continue;
+        const ev = rawEv as Record<string, unknown>;
+        if (typeof ev.trackId === 'string' && typeof ev.title === 'string' && typeof ev.listenedSec === 'number') {
+          mergeEvent({
+            id: typeof ev.id === 'string' ? ev.id : evKey,
+            trackId: ev.trackId,
+            title: ev.title,
+            artist: typeof ev.artist === 'string' ? ev.artist : 'Artista',
+            album: typeof ev.album === 'string' ? ev.album : '',
+            genre: typeof ev.genre === 'string' ? ev.genre : 'Streaming',
+            ...(typeof ev.coverUrl === 'string' ? { coverUrl: ev.coverUrl } : {}),
+            durationSec: typeof ev.durationSec === 'number' ? ev.durationSec : 180,
+            listenedSec: ev.listenedSec,
+            dateKey: typeof ev.dateKey === 'string' ? ev.dateKey : docSnap.id,
+            hour: typeof ev.hour === 'number' ? ev.hour : 12,
+            playedAtMs: typeof ev.playedAtMs === 'number' ? ev.playedAtMs : Date.now(),
+          });
+        }
+      }
+    });
+  } catch (error) {
+    console.warn(`No se pudieron cargar dailyPlayLogs en ${dailyPath}:`, error);
+  }
+
+  // Keep reading legacy playEvents so older listening history is preserved seamlessly
   const eventsPath = `users/${uid}/playEvents`;
-  const listeningEvents: ListeningEvent[] = [];
   try {
     const eq = query(
       collection(db, 'users', uid, 'playEvents'),
@@ -305,7 +351,7 @@ export async function ensureAndLoadUserCloudData(
     eSnap.forEach((docSnap) => {
       const d = docSnap.data();
       if (typeof d.trackId === 'string' && typeof d.title === 'string' && typeof d.listenedSec === 'number') {
-        listeningEvents.push({
+        mergeEvent({
           id: docSnap.id,
           trackId: d.trackId,
           title: d.title,
@@ -321,10 +367,13 @@ export async function ensureAndLoadUserCloudData(
         });
       }
     });
-    listeningEvents.sort((a, b) => b.playedAtMs - a.playedAtMs);
   } catch (error) {
     console.warn(`No se pudieron cargar playEvents en ${eventsPath}:`, error);
   }
+
+  const listeningEvents = Array.from(listeningEventMap.values()).sort(
+    (a, b) => b.playedAtMs - a.playedAtMs,
+  );
 
   const followedPath = `users/${uid}/followedArtists`;
   const followedArtists: FollowedArtist[] = [];
@@ -644,6 +693,89 @@ export async function syncListeningEvent(
   } catch (error) {
     handleFirestoreError(error, op, path);
   }
+}
+
+const DATE_KEY_REGEX = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+
+function buildCompactDailyEvent(event: ListeningEvent): Record<string, unknown> {
+  const eid = safeId(event.id);
+  const rawSec = Number(event.listenedSec);
+  const clampedSec = Number.isFinite(rawSec)
+    ? Math.max(1, Math.min(7200, Math.round(rawSec)))
+    : 1;
+  const dateKey = DATE_KEY_REGEX.test(event.dateKey)
+    ? event.dateKey
+    : new Date(event.playedAtMs || Date.now()).toISOString().slice(0, 10);
+  const out: Record<string, unknown> = {
+    id: eid,
+    trackId: clip(event.trackId, 128, 'trk'),
+    title: clip(event.title, 200, 'Sin título'),
+    artist: clip(event.artist, 160, 'Artista'),
+    album: clip(event.album, 160),
+    genre: clip(normalizeMusicGenre(event.genre, { title: event.title, artist: event.artist, album: event.album }), 60, 'Streaming'),
+    durationSec: Math.max(0, Math.min(36000, Math.round(Number(event.durationSec) || 180))),
+    listenedSec: clampedSec,
+    dateKey,
+    hour: Math.max(0, Math.min(23, Math.round(Number(event.hour) || 0))),
+    playedAtMs: Math.max(0, Math.round(Number(event.playedAtMs) || Date.now())),
+  };
+  if (typeof event.coverUrl === 'string' && event.coverUrl.trim().length > 0) {
+    out.coverUrl = clip(event.coverUrl.trim(), 500);
+  }
+  return out;
+}
+
+/**
+ * Persists a batch of listening events grouped into 1 document per day (`users/{uid}/dailyPlayLogs/{dateKey}`).
+ * Uses `setDoc(..., { merge: true })` so events from mobile and desktop on the same day safely deep-merge
+ * without overwriting each other.
+ */
+export async function syncDailyListeningEvents(
+  uidRaw: string,
+  events: ListeningEvent[],
+): Promise<string[]> {
+  if (!events || events.length === 0) return [];
+  const uid = safeId(uidRaw);
+  const byDate = new Map<string, Record<string, Record<string, unknown>>>();
+  const syncedIds: string[] = [];
+
+  for (const ev of events) {
+    if (!ev || typeof ev.listenedSec !== 'number' || ev.listenedSec < 8) continue;
+    const compact = buildCompactDailyEvent(ev);
+    const dk = String(compact.dateKey);
+    if (!DATE_KEY_REGEX.test(dk)) continue;
+    let bucket = byDate.get(dk);
+    if (!bucket) {
+      bucket = {};
+      byDate.set(dk, bucket);
+    }
+    if (Object.keys(bucket).length >= 350) continue;
+    const eid = String(compact.id);
+    bucket[eid] = compact;
+    syncedIds.push(ev.id);
+  }
+
+  for (const [dateKey, eventsMap] of byDate.entries()) {
+    if (Object.keys(eventsMap).length === 0) continue;
+    const path = `users/${uid}/dailyPlayLogs/${dateKey}`;
+    const ref = doc(db, 'users', uid, 'dailyPlayLogs', dateKey);
+    try {
+      await setDoc(
+        ref,
+        {
+          dateKey,
+          ownerId: uid,
+          events: eventsMap,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  return syncedIds;
 }
 
 export async function syncFollowedArtistUpsert(

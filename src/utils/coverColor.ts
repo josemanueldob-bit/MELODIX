@@ -14,6 +14,11 @@ export interface AdaptiveRgb {
 const DEFAULT_MELODIX_RGB: AdaptiveRgb = { r: 62, g: 24, b: 108 };
 const colorCache = new Map<string, AdaptiveRgb>();
 
+export function getCachedDominantColor(imageUrl: string | undefined): AdaptiveRgb | null {
+  if (!imageUrl) return null;
+  return colorCache.get(imageUrl) ?? null;
+}
+
 function clampChannel(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(val)));
 }

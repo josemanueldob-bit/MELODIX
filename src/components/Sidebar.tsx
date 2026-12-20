@@ -84,34 +84,66 @@ export const Sidebar = memo(function Sidebar({
   onOpenMobileRef.current = onOpenMobile;
   onCloseMobileRef.current = onCloseMobile;
 
+  const gestureRef = useRef({
+    active: false,
+    dragging: false,
+    opening: false,
+    startX: 0,
+    startY: 0,
+    startProgress: 0,
+    lastX: 0,
+    lastTime: 0,
+    vx: 0,
+    progress: mobileOpen ? 1 : 0,
+    snapping: false,
+    pendingTargetOpen: null as boolean | null,
+    raf: null as number | null,
+    snapTimer: null as number | null,
+  });
+
+  // Clear temporary inline drag styles strictly after React commits the matching mobileOpen state
+  useEffect(() => {
+    const g = gestureRef.current;
+    const aside = asideRef.current;
+    const backdrop = backdropRef.current;
+    if (!aside) return;
+    if (window.innerWidth >= 1024) return;
+    if (g.dragging || g.snapping) return;
+
+    g.progress = mobileOpen ? 1 : 0;
+    g.pendingTargetOpen = null;
+    aside.style.transition = '';
+    aside.style.transform = '';
+    if (backdrop) {
+      backdrop.style.transition = '';
+      backdrop.style.opacity = '';
+      backdrop.style.visibility = '';
+      backdrop.style.pointerEvents = '';
+    }
+  }, [mobileOpen]);
+
   useEffect(() => {
     const aside = asideRef.current;
     const backdrop = backdropRef.current;
     if (!aside) return;
+    const g = gestureRef.current;
 
-    // Ensure React-controlled open/close state clears any temporary inline drag styles on desktop or after snap
     const resetInline = () => {
+      aside.style.transition = 'none';
       aside.style.transform = '';
-      aside.style.transition = '';
       if (backdrop) {
+        backdrop.style.transition = 'none';
         backdrop.style.opacity = '';
-        backdrop.style.transition = '';
         backdrop.style.visibility = '';
+        backdrop.style.pointerEvents = '';
       }
-    };
-
-    const g = {
-      active: false,
-      dragging: false,
-      opening: false,
-      startX: 0,
-      startY: 0,
-      lastX: 0,
-      lastTime: 0,
-      vx: 0,
-      progress: 0,
-      raf: null as number | null,
-      snapTimer: null as number | null,
+      // Re-enable Tailwind transitions cleanly on the next frame after class state matches
+      window.requestAnimationFrame(() => {
+        if (!g.dragging && !g.snapping) {
+          aside.style.transition = '';
+          if (backdrop) backdrop.style.transition = '';
+        }
+      });
     };
 
     const applyProgress = (p: number, animateMs = 0) => {
@@ -124,7 +156,9 @@ export const Sidebar = memo(function Sidebar({
       aside.style.transition = trans;
       aside.style.transform = `translate3d(${offsetX}px, 0, 0)`;
       if (backdrop) {
-        backdrop.style.visibility = clamped > 0.005 || mobileOpenRef.current ? 'visible' : 'hidden';
+        const isVisible = clamped > 0.005;
+        backdrop.style.visibility = isVisible ? 'visible' : 'hidden';
+        backdrop.style.pointerEvents = isVisible ? 'auto' : 'none';
         backdrop.style.transition = opTrans;
         backdrop.style.opacity = (clamped * 0.7).toFixed(3);
       }
@@ -141,6 +175,22 @@ export const Sidebar = memo(function Sidebar({
       }
     };
 
+    const getCurrentRenderedProgress = (): number => {
+      const cs = window.getComputedStyle(aside).transform;
+      if (cs && cs !== 'none') {
+        const match = cs.match(/matrix\(([^)]+)\)/);
+        if (match) {
+          const parts = match[1].split(',').map((n) => parseFloat(n.trim()));
+          const tx = parts[4];
+          if (Number.isFinite(tx)) {
+            return Math.max(0, Math.min(1, 1 + tx / DRAWER_WIDTH_PX));
+          }
+        }
+      }
+      if (g.pendingTargetOpen !== null) return g.pendingTargetOpen ? 1 : 0;
+      return mobileOpenRef.current ? 1 : 0;
+    };
+
     const onTouchStart = (e: globalThis.TouchEvent) => {
       if (window.innerWidth >= 1024) return;
       if (e.touches.length !== 1) return;
@@ -148,8 +198,17 @@ export const Sidebar = memo(function Sidebar({
       if (!touch) return;
       const target = e.target as HTMLElement | null;
 
-      if (mobileOpenRef.current) {
+      // Read exact live position so interrupting a snap never jumps back to 0 or 1
+      const currentP = g.snapping ? getCurrentRenderedProgress() : mobileOpenRef.current ? 1 : 0;
+      const visuallyOpen = currentP > 0.5;
+
+      if (visuallyOpen) {
+        if (!target?.closest('aside') && g.snapping && g.pendingTargetOpen === false) {
+          // User tapped outside while closing — let the close finish smoothly
+          return;
+        }
         clearTimers();
+        g.snapping = false;
         g.active = true;
         g.dragging = false;
         g.opening = false;
@@ -164,6 +223,7 @@ export const Sidebar = memo(function Sidebar({
         }
         if (isInsideHorizontalScroller(target)) return;
         clearTimers();
+        g.snapping = false;
         g.active = true;
         g.dragging = false;
         g.opening = true;
@@ -171,6 +231,8 @@ export const Sidebar = memo(function Sidebar({
 
       g.startX = touch.clientX;
       g.startY = touch.clientY;
+      g.startProgress = currentP;
+      g.progress = currentP;
       g.lastX = touch.clientX;
       g.lastTime = performance.now();
       g.vx = 0;
@@ -196,6 +258,8 @@ export const Sidebar = memo(function Sidebar({
         if (g.opening) {
           if (dx > 16 && dx > dy * 1.5) {
             g.dragging = true;
+            // Freeze current computed position with transition: none before moving
+            applyProgress(g.startProgress, 0);
           } else if (dy > 9 || dx < -8) {
             g.active = false;
             return;
@@ -205,6 +269,7 @@ export const Sidebar = memo(function Sidebar({
         } else {
           if (dx < -14 && Math.abs(dx) > dy * 1.4) {
             g.dragging = true;
+            applyProgress(g.startProgress, 0);
           } else if (dy > 11 || dx > 10) {
             g.active = false;
             return;
@@ -215,9 +280,7 @@ export const Sidebar = memo(function Sidebar({
       }
 
       if (e.cancelable) e.preventDefault();
-      const nextProgress = g.opening
-        ? Math.max(0, Math.min(1, dx / DRAWER_WIDTH_PX))
-        : Math.max(0, Math.min(1, 1 + dx / DRAWER_WIDTH_PX));
+      const nextProgress = Math.max(0, Math.min(1, g.startProgress + dx / DRAWER_WIDTH_PX));
 
       if (g.raf === null) {
         g.raf = window.requestAnimationFrame(() => {
@@ -251,17 +314,26 @@ export const Sidebar = memo(function Sidebar({
         triggerHaptic(shouldOpen ? 10 : 7);
       }
 
-      const animMs = 200;
+      const remaining = Math.abs((shouldOpen ? 1 : 0) - g.progress);
+      const animMs = Math.max(120, Math.round(110 + remaining * 120));
+      g.snapping = true;
+      g.pendingTargetOpen = shouldOpen;
       applyProgress(shouldOpen ? 1 : 0, animMs);
+
       g.snapTimer = window.setTimeout(() => {
         g.snapTimer = null;
+        g.snapping = false;
+        const alreadyMatches = shouldOpen === mobileOpenRef.current;
         if (shouldOpen && !mobileOpenRef.current) {
           onOpenMobileRef.current?.();
         } else if (!shouldOpen && mobileOpenRef.current) {
           onCloseMobileRef.current();
         }
-        window.requestAnimationFrame(() => resetInline());
-      }, animMs + 10);
+        if (alreadyMatches) {
+          g.pendingTargetOpen = null;
+          resetInline();
+        }
+      }, animMs + 16);
     };
 
     const onTouchEnd = () => finish(false);
@@ -274,7 +346,16 @@ export const Sidebar = memo(function Sidebar({
 
     return () => {
       clearTimers();
-      resetInline();
+      g.snapping = false;
+      g.pendingTargetOpen = null;
+      aside.style.transform = '';
+      aside.style.transition = '';
+      if (backdrop) {
+        backdrop.style.opacity = '';
+        backdrop.style.transition = '';
+        backdrop.style.visibility = '';
+        backdrop.style.pointerEvents = '';
+      }
       window.removeEventListener('touchstart', onTouchStart);
       window.removeEventListener('touchmove', onTouchMove);
       window.removeEventListener('touchend', onTouchEnd);

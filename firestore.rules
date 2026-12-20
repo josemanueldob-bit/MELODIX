@@ -316,6 +316,23 @@ service cloud.firestore {
         && (!('ytVideoId' in data) || (data.ytVideoId is string && data.ytVideoId.size() <= 40));
     }
 
+    function isValidDateKey(val) {
+      return val is string && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidDailyPlayLog(data, userId, dateKey) {
+      return data.keys().hasAll(['dateKey', 'ownerId', 'events', 'updatedAt'])
+        && data.keys().hasOnly(['dateKey', 'ownerId', 'events', 'updatedAt'])
+        && isValidDateKey(data.dateKey)
+        && data.dateKey == dateKey
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.events is map
+        && data.events.size() <= 400
+        && data.updatedAt is timestamp;
+    }
+
     function isValidListeningEvent(data, userId, eventId) {
       return data.keys().hasAll([
           'id',
@@ -695,6 +712,26 @@ service cloud.firestore {
             'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(eventId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /dailyPlayLogs/{dateKey} {
+        allow get: if isValidId(userId) && isValidDateKey(dateKey) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidDateKey(dateKey)
+          && isOwner(userId)
+          && isValidDailyPlayLog(incoming(), userId, dateKey)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidDateKey(dateKey)
+          && isOwner(userId)
+          && resource != null
+          && isValidDailyPlayLog(incoming(), userId, dateKey)
+          && incoming().dateKey == existing().dateKey
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['events', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidDateKey(dateKey) && (isOwner(userId) || isAdmin());
       }
 
       match /followedArtists/{artistId} {

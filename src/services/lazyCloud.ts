@@ -59,6 +59,13 @@ export async function syncListeningEvent(
   return mod.syncListeningEvent(...args);
 }
 
+export async function syncDailyListeningEvents(
+  ...args: Parameters<typeof CloudSyncModule.syncDailyListeningEvents>
+): ReturnType<typeof CloudSyncModule.syncDailyListeningEvents> {
+  const mod = await loadCloudSync();
+  return mod.syncDailyListeningEvents(...args);
+}
+
 export async function syncPlaylistDelete(
   ...args: Parameters<typeof CloudSyncModule.syncPlaylistDelete>
 ): ReturnType<typeof CloudSyncModule.syncPlaylistDelete> {

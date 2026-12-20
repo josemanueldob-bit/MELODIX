@@ -22,11 +22,17 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { AppLanguage, RepeatMode, Track } from '../types/music';
+import {
+  extractDominantColor,
+  getCachedDominantColor,
+  type AdaptiveRgb,
+} from '../utils/coverColor';
 import { triggerHaptic } from '../utils/haptics';
 import { getTranslations } from '../utils/i18n';
 import { formatDuration } from '../utils/playerLogic';
 
 const FALLBACK_ART = '/pwa-512x512.png';
+const DEFAULT_SHEET_RGB: AdaptiveRgb = { r: 78, g: 28, b: 146 };
 
 interface TransportBarProps {
   currentTrack: Track | null;
@@ -55,6 +61,8 @@ interface TransportBarProps {
   onPrefetchNowPlaying?: () => void;
   onOpenArtist?: (artistName: string, artistId?: string) => void;
   hideOnMobile?: boolean;
+  adaptiveColorEnabled?: boolean;
+  isGlassTheme?: boolean;
   language?: AppLanguage;
 }
 
@@ -85,6 +93,8 @@ export const TransportBar = memo(function TransportBar({
   onPrefetchNowPlaying,
   onOpenArtist,
   hideOnMobile = false,
+  adaptiveColorEnabled = true,
+  isGlassTheme = false,
   language = 'es',
 }: TransportBarProps) {
   const bundle = getTranslations(language);
@@ -114,6 +124,43 @@ export const TransportBar = memo(function TransportBar({
 
   // Keeps the rising sheet mounted across the LyricsView mount commit to eliminate blank/black flashes
   const [sheetHolding, setSheetHolding] = useState(false);
+  const coverSrcForSheet = currentTrack?.coverUrl || FALLBACK_ART;
+  const [sheetRgb, setSheetRgb] = useState<AdaptiveRgb>(() => {
+    if (!currentTrack || !adaptiveColorEnabled) return DEFAULT_SHEET_RGB;
+    return getCachedDominantColor(coverSrcForSheet) ?? DEFAULT_SHEET_RGB;
+  });
+
+  useEffect(() => {
+    if (!currentTrack || !adaptiveColorEnabled) {
+      setSheetRgb(DEFAULT_SHEET_RGB);
+      return;
+    }
+    const cached = getCachedDominantColor(coverSrcForSheet);
+    if (cached) {
+      setSheetRgb(cached);
+      return;
+    }
+    let cancelled = false;
+    void extractDominantColor(coverSrcForSheet).then((rgb) => {
+      if (!cancelled) setSheetRgb(rgb);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.id, coverSrcForSheet, adaptiveColorEnabled]);
+
+  const sr = sheetRgb.r;
+  const sg = sheetRgb.g;
+  const sb = sheetRgb.b;
+  const sDarkR = Math.max(10, Math.round(sr * 0.42));
+  const sDarkG = Math.max(8, Math.round(sg * 0.42));
+  const sDarkB = Math.max(14, Math.round(sb * 0.42));
+  const sMidR = Math.round((sr + sDarkR) / 2);
+  const sMidG = Math.round((sg + sDarkG) / 2);
+  const sMidB = Math.round((sb + sDarkB) / 2);
+  const sheetBgGradient = isGlassTheme
+    ? `linear-gradient(178deg, rgba(${sr}, ${sg}, ${sb}, 0.28) 0%, rgba(10, 12, 22, 0.72) 55%, rgba(8, 10, 18, 0.92) 100%)`
+    : `linear-gradient(178deg, rgb(${sr}, ${sg}, ${sb}) 0%, rgb(${sMidR}, ${sMidG}, ${sMidB}) 36%, rgb(46, 17, 92) 64%, rgb(24, 9, 48) 84%, rgb(13, 6, 26) 100%)`;
 
   const swipeOpenedRef = useRef(false);
   const snapTimerRef = useRef<number | null>(null);
@@ -541,19 +588,11 @@ export const TransportBar = memo(function TransportBar({
               contain: 'layout style paint',
             }}
           >
-            {/* Lightweight ambient cover tint (no live blur filter while dragging for 60fps on mobile) */}
-            <img
-              src={currentTrack.coverUrl || FALLBACK_ART}
-              alt=""
-              decoding="async"
-              referrerPolicy="no-referrer"
-              className="absolute inset-0 h-full w-full object-cover scale-125 opacity-20"
-            />
+            {/* Match LyricsView mobile background gradient identically from pixel 0 */}
             <div
               className="absolute inset-0"
               style={{
-                background:
-                  'radial-gradient(circle at 22% 28%, rgba(124, 58, 237, 0.34) 0%, rgba(36, 14, 72, 0.92) 48%, rgba(18, 7, 38, 0.98) 100%)',
+                background: sheetBgGradient,
               }}
             />
 
