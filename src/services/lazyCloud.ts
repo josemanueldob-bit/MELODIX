@@ -59,13 +59,6 @@ export async function syncFollowedArtistUpsert(
   return mod.syncFollowedArtistUpsert(...args);
 }
 
-export async function syncListeningEvent(
-  ...args: Parameters<typeof CloudSyncModule.syncListeningEvent>
-): ReturnType<typeof CloudSyncModule.syncListeningEvent> {
-  const mod = await loadCloudSync();
-  return mod.syncListeningEvent(...args);
-}
-
 export async function syncDailyListeningEvents(
   ...args: Parameters<typeof CloudSyncModule.syncDailyListeningEvents>
 ): ReturnType<typeof CloudSyncModule.syncDailyListeningEvents> {

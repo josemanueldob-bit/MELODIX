@@ -40,7 +40,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v1.9.0',
+  version: 'v1.9.1',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -59,7 +59,18 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v1.9.0 · Versión actual',
+    version: 'v1.9.1 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Reproductor móvil perfeccionado, nuevos gestos y Firebase hasta un 73 % más ligero',
+    bullets: [
+      'Vista previa del mini-reproductor alineada exactamente con el reproductor abierto (mismo fondo cristal, encabezado, posición de portada y controles sin salto ni flash morado).',
+      'Deslizar hacia abajo para cerrar el reproductor y deslizar la portada a izquierda/derecha para pasar de canción, con vibración ligera.',
+      'Caché de letras en memoria para mostrar la frase real desde el primer segundo y precarga de carátulas y colores adaptativos de la cola.',
+      'Historial diario compacto (events._dict): hasta un 73 % menos peso en dailyPlayLogs (158,47 → 42,81 KiB en 350 escuchas), limpieza automática de playEvents antiguos y pausa de avisos visuales de Together tras 90 s en segundo plano.',
+    ],
+  },
+  {
+    version: 'v1.9.0',
     date: 'Diciembre 2026',
     title: 'Ahorro masivo de lecturas en Firebase y apertura instantánea de Estadísticas y Wrapped',
     bullets: [

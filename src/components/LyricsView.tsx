@@ -70,10 +70,13 @@ import {
 import { triggerHaptic } from '../utils/haptics';
 import { formatHumanTimeSpan } from '../utils/listeningStats';
 import {
+  fetchLyricsCached,
   getActiveLyricIndex,
+  getCachedLyrics,
   loadProLyricsPref,
   parseLrc,
   saveProLyricsPref,
+  setCachedLyrics,
 } from '../utils/lyrics';
 import { formatDuration } from '../utils/playerLogic';
 import {
@@ -191,7 +194,9 @@ export function LyricsView({
   getAudioEnergy,
 }: LyricsViewProps) {
   const [stageTab, setStageTab] = useState<'lyrics' | 'stats'>('lyrics');
-  const [payload, setPayload] = useState<LyricsPayload | null>(null);
+  const [payload, setPayload] = useState<LyricsPayload | null>(() =>
+    track ? getCachedLyrics(track.title, track.artist, track.album) : null,
+  );
   const [loading, setLoading] = useState(false);
   const [showManualSearch, setShowManualSearch] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -240,11 +245,18 @@ export function LyricsView({
   }, []);
 
   const stageRef = useRef<HTMLElement | null>(null);
+  const mobileCoverRef = useRef<HTMLDivElement | null>(null);
   const desktopActiveLineRef = useRef<HTMLButtonElement | null>(null);
   const mobileActiveLineRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const touchPlayDownRef = useRef<{ id: number; x: number; y: number } | null>(null);
   const lastTouchPlayToggleAtRef = useRef(0);
+  const onMinimizeRef = useRef(onMinimize);
+  const onNextRef = useRef(onNext);
+  const onPrevRef = useRef(onPrev);
+  onMinimizeRef.current = onMinimize;
+  onNextRef.current = onNext;
+  onPrevRef.current = onPrev;
 
   const handlePlayPointerDown = useCallback((e: PointerEvent<HTMLButtonElement>) => {
     if (e.pointerType !== 'touch') return;
@@ -292,6 +304,12 @@ export function LyricsView({
 
   const fetchLyrics = useCallback(async (trackTitle: string, artistName: string, albumName?: string) => {
     if (!trackTitle.trim()) return;
+    const memHit = getCachedLyrics(trackTitle, artistName, albumName);
+    if (memHit) {
+      setPayload(memHit);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       if (
@@ -301,17 +319,13 @@ export function LyricsView({
       ) {
         const cached = await getOfflineLyrics(track.id);
         if (cached) {
+          setCachedLyrics(trackTitle, artistName, cached, albumName);
           setPayload(cached);
           setLoading(false);
           return;
         }
       }
-      const params = new URLSearchParams({ track: trackTitle.trim() });
-      if (artistName.trim()) params.set('artist', artistName.trim());
-      if (albumName) params.set('album', albumName);
-
-      const res = await fetch(`/api/music/lyrics?${params.toString()}`);
-      const data = (await res.json()) as LyricsPayload;
+      const data = await fetchLyricsCached(trackTitle, artistName, albumName);
       setPayload(data);
     } catch {
       setPayload({
@@ -326,11 +340,206 @@ export function LyricsView({
     }
   }, [track?.id]);
 
+  // Mobile swipe-down to dismiss & swipe artwork left/right to skip track (zero re-renders per frame)
+  useEffect(() => {
+    const stageEl = stageRef.current;
+    if (!stageEl) return;
+
+    let closeTimer: number | null = null;
+    let skipTimer: number | null = null;
+    let active = false;
+    let mode: 'none' | 'down' | 'cover' = 'none';
+    let startedOnCover = false;
+    let startX = 0;
+    let startY = 0;
+    let lastX = 0;
+    let lastY = 0;
+    let lastT = 0;
+    let vx = 0;
+    let vy = 0;
+    let crossedHaptic = false;
+
+    const clearTimers = () => {
+      if (closeTimer !== null) {
+        window.clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      if (skipTimer !== null) {
+        window.clearTimeout(skipTimer);
+        skipTimer = null;
+      }
+    };
+
+    const resetStage = (animateMs = 0) => {
+      stageEl.style.transition =
+        animateMs > 0
+          ? `transform ${animateMs}ms cubic-bezier(0.22, 1, 0.36, 1), opacity ${animateMs}ms ease-out`
+          : 'none';
+      stageEl.style.transform = 'translate3d(0, 0, 0)';
+      stageEl.style.opacity = '1';
+    };
+
+    const resetCover = (animateMs = 0) => {
+      const coverEl = mobileCoverRef.current;
+      if (!coverEl) return;
+      coverEl.style.transition =
+        animateMs > 0
+          ? `transform ${animateMs}ms cubic-bezier(0.22, 1, 0.36, 1), opacity ${animateMs}ms ease-out`
+          : 'none';
+      coverEl.style.transform = 'translate3d(0, 0, 0) rotate(0deg)';
+      coverEl.style.opacity = '1';
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (window.innerWidth >= 1024 || e.touches.length !== 1) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-no-swipe="true"], input, button, form')) return;
+      const scroller = target?.closest('.melodix-scroll') as HTMLElement | null;
+      if (scroller && scroller.scrollTop > 2) return;
+
+      const touch = e.touches[0];
+      if (!touch) return;
+      active = true;
+      mode = 'none';
+      crossedHaptic = false;
+      startedOnCover = Boolean(mobileCoverRef.current && target && mobileCoverRef.current.contains(target));
+      startX = touch.clientX;
+      startY = touch.clientY;
+      lastX = touch.clientX;
+      lastY = touch.clientY;
+      lastT = performance.now();
+      vx = 0;
+      vy = 0;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!active || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      if (!touch) return;
+      const now = performance.now();
+      const dt = Math.max(8, now - lastT);
+      vx = (touch.clientX - lastX) / dt;
+      vy = (touch.clientY - lastY) / dt;
+      lastX = touch.clientX;
+      lastY = touch.clientY;
+      lastT = now;
+
+      const dx = touch.clientX - startX;
+      const dy = touch.clientY - startY;
+
+      if (mode === 'none') {
+        if (startedOnCover && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+          mode = 'cover';
+        } else if (dy > 10 && dy > Math.abs(dx) * 1.15 && onMinimizeRef.current) {
+          mode = 'down';
+        } else if (Math.abs(dx) > 18 || dy < -14) {
+          active = false;
+          return;
+        } else {
+          return;
+        }
+      }
+
+      if (mode === 'down') {
+        e.preventDefault();
+        const clampedDy = Math.max(0, dy);
+        const progress = Math.min(1, clampedDy / Math.max(300, window.innerHeight * 0.72));
+        stageEl.style.transition = 'none';
+        stageEl.style.transform = `translate3d(0, ${clampedDy.toFixed(1)}px, 0)`;
+        stageEl.style.opacity = (1 - progress * 0.28).toFixed(3);
+      } else if (mode === 'cover') {
+        const coverEl = mobileCoverRef.current;
+        if (!coverEl) return;
+        e.preventDefault();
+        const clampedDx = Math.max(-180, Math.min(180, dx));
+        const ratio = Math.min(1, Math.abs(clampedDx) / 140);
+        coverEl.style.transition = 'none';
+        coverEl.style.transform = `translate3d(${clampedDx.toFixed(1)}px, 0, 0) rotate(${(clampedDx * 0.032).toFixed(2)}deg)`;
+        coverEl.style.opacity = (1 - ratio * 0.36).toFixed(3);
+        const past = Math.abs(clampedDx) >= 68;
+        if (past && !crossedHaptic) {
+          crossedHaptic = true;
+          triggerHaptic(6);
+        } else if (!past && crossedHaptic) {
+          crossedHaptic = false;
+        }
+      }
+    };
+
+    const finish = (cancelled: boolean) => {
+      if (!active) return;
+      const finalMode = mode;
+      const dx = lastX - startX;
+      const dy = lastY - startY;
+      active = false;
+      mode = 'none';
+
+      if (finalMode === 'down') {
+        const threshold = Math.min(145, window.innerHeight * 0.22);
+        const shouldClose = !cancelled && Boolean(onMinimizeRef.current) && (vy > 0.52 || (vy >= -0.25 && dy >= threshold));
+        if (shouldClose && onMinimizeRef.current) {
+          triggerHaptic(8);
+          stageEl.style.transition = 'transform 190ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease-out';
+          stageEl.style.transform = `translate3d(0, ${window.innerHeight}px, 0)`;
+          stageEl.style.opacity = '0.35';
+          closeTimer = window.setTimeout(() => {
+            closeTimer = null;
+            onMinimizeRef.current?.();
+            resetStage(0);
+          }, 185);
+        } else {
+          resetStage(200);
+        }
+      } else if (finalMode === 'cover') {
+        const coverEl = mobileCoverRef.current;
+        const shouldNext = !cancelled && (dx <= -68 || (vx < -0.48 && dx < -24));
+        const shouldPrev = !cancelled && (dx >= 68 || (vx > 0.48 && dx > 24));
+        if ((shouldNext || shouldPrev) && coverEl) {
+          const dir = shouldNext ? -1 : 1;
+          if (!crossedHaptic) triggerHaptic(8);
+          coverEl.style.transition = 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease-out';
+          coverEl.style.transform = `translate3d(${dir * 210}px, 0, 0) rotate(${dir * 7}deg)`;
+          coverEl.style.opacity = '0';
+          skipTimer = window.setTimeout(() => {
+            skipTimer = null;
+            if (shouldNext) onNextRef.current();
+            else onPrevRef.current();
+            resetCover(0);
+          }, 135);
+        } else {
+          resetCover(200);
+        }
+      }
+    };
+
+    const onTouchEnd = () => finish(false);
+    const onTouchCancel = () => finish(true);
+
+    stageEl.addEventListener('touchstart', onTouchStart, { passive: true });
+    stageEl.addEventListener('touchmove', onTouchMove, { passive: false });
+    stageEl.addEventListener('touchend', onTouchEnd, { passive: true });
+    stageEl.addEventListener('touchcancel', onTouchCancel, { passive: true });
+
+    return () => {
+      clearTimers();
+      stageEl.removeEventListener('touchstart', onTouchStart);
+      stageEl.removeEventListener('touchmove', onTouchMove);
+      stageEl.removeEventListener('touchend', onTouchEnd);
+      stageEl.removeEventListener('touchcancel', onTouchCancel);
+      resetStage(0);
+      resetCover(0);
+    };
+  }, []);
+
   useEffect(() => {
     if (!track) {
       setPayload(null);
       setAdaptiveRgb(DEFAULT_RGB);
       return;
+    }
+    const cached = getCachedLyrics(track.title, track.artist, track.album);
+    if (cached) {
+      setPayload(cached);
     }
     setManualTrack(track.title);
     setManualArtist(track.artist);
@@ -339,7 +548,9 @@ export function LyricsView({
     setTranslationMode('off');
     setTranslatedLines(null);
     setTranslationError('');
-    void fetchLyrics(track.title, track.artist, track.album);
+    if (!cached) {
+      void fetchLyrics(track.title, track.artist, track.album);
+    }
   }, [track, fetchLyrics]);
 
   useEffect(() => {
@@ -842,10 +1053,15 @@ export function LyricsView({
         {/* Middle Stage: Artwork + Live Lyric Line OR Compact "Letra chica" inside the same slot */}
         {!mobileLyricsActive ? (
           <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-4 w-full max-w-[344px] mx-auto">
-            <div className="w-[min(86vw,43dvh)] max-w-[344px] aspect-square rounded-2xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.62)] ring-1 ring-white/10 bg-[#12141C] shrink-0">
+            <div
+              ref={mobileCoverRef}
+              style={{ touchAction: 'pan-y' }}
+              className="w-[min(86vw,43dvh)] max-w-[344px] aspect-square rounded-2xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.62)] ring-1 ring-white/10 bg-[#12141C] shrink-0 will-change-transform"
+            >
               <img
                 src={artSrc}
                 alt={`Portada de ${track.album || track.title}`}
+                draggable={false}
                 referrerPolicy="no-referrer"
                 fetchPriority="high"
                 onError={(e) => {

@@ -169,11 +169,14 @@ import {
   DEFAULT_ACCENT_THEME,
   isValidAccentTheme,
 } from './utils/accentTheme';
+import { useVisibilityPause } from './hooks/useVisibilityPause';
 import {
   DEFAULT_GLASS_PALETTE,
   extractAdaptivePalette,
+  extractDominantColor,
   type AdaptivePalette,
 } from './utils/coverColor';
+import { prefetchLyricsForTrack } from './utils/lyrics';
 import {
   DEFAULT_LANGUAGE,
   getTranslations,
@@ -1146,6 +1149,18 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [currentTrack, prefetchLyricsView]);
 
+  // Preload current track lyrics and dominant color right away so the rising mobile sheet shows real lyrics from frame 0
+  useEffect(() => {
+    if (!currentTrack) return;
+    const timer = window.setTimeout(() => {
+      prefetchLyricsForTrack(currentTrack);
+      if (currentTrack.coverUrl) {
+        void extractDominantColor(currentTrack.coverUrl);
+      }
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.album, currentTrack?.coverUrl]);
+
   const isGlassTheme = preferences.accentTheme === 'glass';
   const [glassPalette, setGlassPalette] = useState<AdaptivePalette>(DEFAULT_GLASS_PALETTE);
   const [glassArtError, setGlassArtError] = useState(false);
@@ -1496,7 +1511,9 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Together friend identity + incoming friend requests & room/playlist invitations
+  const isBgPaused = useVisibilityPause(90_000);
+
+  // Together friend identity + incoming friend requests & room/playlist invitations (paused after 90s in background)
   useEffect(() => {
     if (!currentUser) {
       setIncomingInvites([]);
@@ -1509,6 +1526,7 @@ export default function App() {
       syncedRoomQueueRef.current = [];
       return;
     }
+    if (isBgPaused) return;
 
     setTogetherRulesMissing(false);
     const onTogetherPermError = (err: Error) => {
@@ -1533,7 +1551,7 @@ export default function App() {
       unsubInvites();
       unsubFriendReqs();
     };
-  }, [currentUser]);
+  }, [currentUser, isBgPaused]);
 
   // Lazy-load full 90-day listening history only when opening/hovering Stats or Wrapped
   const ensureFullListeningHistory = useCallback(() => {
@@ -2652,6 +2670,8 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [homeFeed, prefetchTrack]);
 
+  const preloadedCoversRef = useRef<Set<string>>(new Set());
+
   const warmUpcomingQueue = useCallback(() => {
     const activeId = currentTrackIdRef.current;
     if (!activeId) return;
@@ -2664,15 +2684,31 @@ export default function App() {
           : libraryTracks;
     const idx = queue.findIndex((t) => t.id === activeId);
     if (idx < 0) return;
+
+    const neighborTracks = [queue[idx - 1], queue[idx + 1], queue[idx + 2], queue[idx + 3]].filter(
+      (t): t is Track => Boolean(t),
+    );
+    // Warm cover art image cache + adaptive dominant color for instant transitions on mobile
+    if (typeof Image !== 'undefined') {
+      for (const item of neighborTracks) {
+        const url = item.coverUrl?.trim();
+        if (!url || preloadedCoversRef.current.has(url)) continue;
+        if (preloadedCoversRef.current.size > 120) {
+          preloadedCoversRef.current.clear();
+        }
+        preloadedCoversRef.current.add(url);
+        const img = new Image();
+        img.decoding = 'async';
+        img.referrerPolicy = 'no-referrer';
+        img.src = url;
+        void extractDominantColor(url);
+      }
+    }
+
     const next1 = queue[idx + 1];
     if (next1) {
       prefetchTrack(next1);
-      if (next1.title) {
-        const lyrParams = new URLSearchParams({ track: next1.title });
-        if (next1.artist) lyrParams.set('artist', next1.artist);
-        if (next1.album) lyrParams.set('album', next1.album);
-        void fetch(`/api/music/lyrics?${lyrParams.toString()}`).catch(() => {});
-      }
+      prefetchLyricsForTrack(next1);
     }
     const native = isCapacitorNative();
     const isMobileBrowser =
@@ -4102,7 +4138,11 @@ export default function App() {
             ) : activeView.type === 'lyrics' ? (
               <Suspense
                 fallback={
-                  <div className="h-[100dvh] w-full bg-[#120726] lg:h-[calc(100vh-116px)] lg:rounded-2xl lg:border lg:border-[#2C204A] lg:bg-[#140E24]" />
+                  <div
+                    className={`h-[100dvh] w-full ${
+                      isGlassTheme ? 'bg-transparent' : 'bg-[#120726]'
+                    } lg:h-[calc(100vh-116px)] lg:rounded-2xl lg:border lg:border-[#2C204A] lg:bg-[#140E24]`}
+                  />
                 }
               >
               <LyricsView
@@ -4780,6 +4820,11 @@ export default function App() {
         shuffle={shuffle}
         repeatMode={repeatMode}
         isFavorite={currentTrack ? favoriteIds.includes(currentTrack.id) : false}
+        isInPlaylist={
+          currentTrack
+            ? playlists.some((p) => p.trackIds.includes(currentTrack.id))
+            : false
+        }
         isEqualizerOpen={activeView.type === 'equalizer'}
         isLyricsOpen={activeView.type === 'lyrics'}
         onTogglePlay={handleTogglePlay}
@@ -4822,7 +4867,8 @@ export default function App() {
         onOpenArtist={openArtist}
         hideOnMobile={isMobileNowPlayingFullscreen}
         adaptiveColorEnabled={preferences.lyricsAdaptiveColor}
-        isGlassTheme={preferences.accentTheme === 'glass'}
+        isGlassTheme={isGlassTheme}
+        glassPalette={glassPalette}
         language={preferences.language}
       />
 

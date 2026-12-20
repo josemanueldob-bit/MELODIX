@@ -309,7 +309,7 @@
     },
     "DailyPlayLog": {
       "title": "DailyPlayLog",
-      "description": "Resumen diario de escucha agrupado por fecha para minimizar escrituras en Firestore y fusionar móvil/PC de forma segura",
+      "description": "Resumen diario compacto de escucha agrupado por fecha; events._dict guarda metadatos una vez por canción y cada escucha referencia su clave {r,l,h,p} (retrocompatible con formato anterior)",
       "type": "object",
       "properties": {
         "dateKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 10 },

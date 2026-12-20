@@ -3,8 +3,9 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import {
+  Check,
   ChevronDown,
   Heart,
   ListPlus,
@@ -12,23 +13,34 @@ import {
   MoreVertical,
   Pause,
   Play,
+  Plus,
   Repeat,
   Repeat1,
   Shuffle,
   SkipBack,
   SkipForward,
   SlidersHorizontal,
+  Sparkles,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import type { AppLanguage, RepeatMode, Track } from '../types/music';
 import {
+  DEFAULT_GLASS_PALETTE,
   extractDominantColor,
   getCachedDominantColor,
+  type AdaptivePalette,
   type AdaptiveRgb,
 } from '../utils/coverColor';
 import { triggerHaptic } from '../utils/haptics';
 import { getTranslations } from '../utils/i18n';
+import {
+  getActiveLyricIndex,
+  getCachedLyrics,
+  loadProLyricsPref,
+  parseLrc,
+  subscribeLyricsCache,
+} from '../utils/lyrics';
 import { formatDuration } from '../utils/playerLogic';
 
 const FALLBACK_ART = '/pwa-512x512.png';
@@ -43,6 +55,7 @@ interface TransportBarProps {
   shuffle: boolean;
   repeatMode: RepeatMode;
   isFavorite: boolean;
+  isInPlaylist?: boolean;
   isEqualizerOpen: boolean;
   isLyricsOpen: boolean;
   onTogglePlay: () => void;
@@ -63,6 +76,7 @@ interface TransportBarProps {
   hideOnMobile?: boolean;
   adaptiveColorEnabled?: boolean;
   isGlassTheme?: boolean;
+  glassPalette?: AdaptivePalette;
   language?: AppLanguage;
 }
 
@@ -75,6 +89,7 @@ export const TransportBar = memo(function TransportBar({
   shuffle,
   repeatMode,
   isFavorite,
+  isInPlaylist = false,
   isEqualizerOpen,
   isLyricsOpen,
   onTogglePlay,
@@ -95,6 +110,7 @@ export const TransportBar = memo(function TransportBar({
   hideOnMobile = false,
   adaptiveColorEnabled = true,
   isGlassTheme = false,
+  glassPalette = DEFAULT_GLASS_PALETTE,
   language = 'es',
 }: TransportBarProps) {
   const bundle = getTranslations(language);
@@ -124,11 +140,16 @@ export const TransportBar = memo(function TransportBar({
 
   // Keeps the rising sheet mounted across the LyricsView mount commit to eliminate blank/black flashes
   const [sheetHolding, setSheetHolding] = useState(false);
+  const [sheetArtError, setSheetArtError] = useState(false);
   const coverSrcForSheet = currentTrack?.coverUrl || FALLBACK_ART;
   const [sheetRgb, setSheetRgb] = useState<AdaptiveRgb>(() => {
     if (!currentTrack || !adaptiveColorEnabled) return DEFAULT_SHEET_RGB;
     return getCachedDominantColor(coverSrcForSheet) ?? DEFAULT_SHEET_RGB;
   });
+
+  useEffect(() => {
+    setSheetArtError(false);
+  }, [coverSrcForSheet]);
 
   useEffect(() => {
     if (!currentTrack || !adaptiveColorEnabled) {
@@ -159,8 +180,42 @@ export const TransportBar = memo(function TransportBar({
   const sMidG = Math.round((sg + sDarkG) / 2);
   const sMidB = Math.round((sb + sDarkB) / 2);
   const sheetBgGradient = isGlassTheme
-    ? `linear-gradient(178deg, rgba(${sr}, ${sg}, ${sb}, 0.28) 0%, rgba(10, 12, 22, 0.72) 55%, rgba(8, 10, 18, 0.92) 100%)`
+    ? `linear-gradient(178deg, rgba(${sr}, ${sg}, ${sb}, 0.28) 0%, rgba(10, 12, 22, 0.36) 55%, rgba(8, 10, 18, 0.58) 100%)`
     : `linear-gradient(178deg, rgb(${sr}, ${sg}, ${sb}) 0%, rgb(${sMidR}, ${sMidG}, ${sMidB}) 36%, rgb(46, 17, 92) 64%, rgb(24, 9, 48) 84%, rgb(13, 6, 26) 100%)`;
+  const [lyricsCacheVersion, setLyricsCacheVersion] = useState(0);
+
+  useEffect(() => subscribeLyricsCache(() => setLyricsCacheVersion((v) => v + 1)), []);
+
+  const mobileContextLabel = currentTrack
+    ? currentTrack.album && currentTrack.album !== currentTrack.title
+      ? currentTrack.album
+      : currentTrack.artist
+    : '';
+  const isSavedInLibrary = isFavorite || isInPlaylist;
+
+  const cachedSheetLyrics = useMemo(() => {
+    if (!currentTrack || lyricsCacheVersion < 0) return null;
+    return getCachedLyrics(currentTrack.title, currentTrack.artist, currentTrack.album);
+  }, [currentTrack?.title, currentTrack?.artist, currentTrack?.album, lyricsCacheVersion]);
+  const sheetSyncedLines = useMemo(
+    () => (cachedSheetLyrics?.syncedLyrics ? parseLrc(cachedSheetLyrics.syncedLyrics) : []),
+    [cachedSheetLyrics?.syncedLyrics],
+  );
+  const sheetActiveIdx =
+    sheetSyncedLines.length > 0 ? getActiveLyricIndex(sheetSyncedLines, currentTimeSec) : -1;
+  const sheetHasProLyrics = useMemo(
+    () => sheetSyncedLines.length > 0 && loadProLyricsPref(),
+    [sheetSyncedLines.length],
+  );
+  const sheetTeaserLyric =
+    sheetSyncedLines.length > 0
+      ? (sheetActiveIdx >= 0 ? sheetSyncedLines[sheetActiveIdx]?.text : sheetSyncedLines[0]?.text) ||
+        'Ver letra'
+      : cachedSheetLyrics?.plainLyrics
+        ? cachedSheetLyrics.plainLyrics.split('\n').find((l) => l.trim()) || 'Ver letra'
+        : cachedSheetLyrics?.instrumental
+          ? 'Pista instrumental'
+          : 'Ver letra';
 
   const swipeOpenedRef = useRef(false);
   const snapTimerRef = useRef<number | null>(null);
@@ -579,7 +634,9 @@ export const TransportBar = memo(function TransportBar({
           <div
             ref={sheetRef}
             aria-hidden="true"
-            className="lg:hidden pointer-events-none fixed inset-0 z-[39] overflow-hidden flex flex-col rounded-t-[24px] border-t border-white/15 bg-[#120726] shadow-[0_-18px_48px_rgba(0,0,0,0.72)] will-change-transform"
+            className={`lg:hidden pointer-events-none fixed inset-0 z-[39] overflow-hidden flex flex-col rounded-t-[24px] border-t border-white/15 ${
+              isGlassTheme ? 'bg-[#070812]' : 'bg-[#120726]'
+            } shadow-[0_-18px_48px_rgba(0,0,0,0.72)] will-change-transform`}
             style={{
               visibility: 'hidden',
               opacity: 0,
@@ -588,27 +645,61 @@ export const TransportBar = memo(function TransportBar({
               contain: 'layout style paint',
             }}
           >
+            {/* Mirror App glass backdrop inside the sheet so it matches LyricsView pixel-for-pixel without revealing Home behind it */}
+            {isGlassTheme && (
+              <div className="pointer-events-none absolute inset-0 overflow-hidden bg-[#070812]">
+                {currentTrack.coverUrl && !sheetArtError && (
+                  <img
+                    src={currentTrack.coverUrl}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    onError={() => setSheetArtError(true)}
+                    className="absolute -inset-12 h-[calc(100%+6rem)] w-[calc(100%+6rem)] object-cover opacity-55 blur-[28px] saturate-150 scale-110 transform-gpu"
+                  />
+                )}
+                <div
+                  className="absolute -top-[18%] -left-[12%] h-[68vmax] w-[68vmax] rounded-full opacity-75 transform-gpu"
+                  style={{
+                    background: `radial-gradient(circle, rgba(${glassPalette.primary.r}, ${glassPalette.primary.g}, ${glassPalette.primary.b}, 0.58) 0%, transparent 68%)`,
+                  }}
+                />
+                <div
+                  className="absolute -bottom-[20%] -right-[10%] h-[72vmax] w-[72vmax] rounded-full opacity-70 transform-gpu"
+                  style={{
+                    background: `radial-gradient(circle, rgba(${glassPalette.secondary.r}, ${glassPalette.secondary.g}, ${glassPalette.secondary.b}, 0.52) 0%, transparent 68%)`,
+                  }}
+                />
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    background:
+                      'radial-gradient(circle at 50% 0%, rgba(10, 12, 22, 0.24) 0%, rgba(7, 8, 16, 0.62) 100%)',
+                  }}
+                />
+              </div>
+            )}
+
             {/* Match LyricsView mobile background gradient identically from pixel 0 */}
             <div
-              className="absolute inset-0"
+              className="pointer-events-none absolute inset-0"
               style={{
                 background: sheetBgGradient,
               }}
             />
 
-            {/* Drag handle pill while expanding */}
+            {/* Floating drag handle pill (0px flow height so header & artwork align identically with LyricsView) */}
             <div
               ref={handleRef}
-              className="relative z-10 flex justify-center pt-2.5 shrink-0"
+              className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-20"
               style={{ opacity: 0 }}
             >
-              <span className="h-1 w-10 rounded-full bg-white/35" />
+              <span className="block h-1 w-10 rounded-full bg-white/35" />
             </div>
 
             {/* Emerging Full Now Playing content */}
             <div
               ref={sheetContentRef}
-              className="relative z-10 flex-1 min-h-0 flex flex-col px-5 pt-[calc(0.4rem+var(--safe-top))] pb-[calc(1.1rem+var(--safe-bottom))] gap-3 max-w-md w-full mx-auto"
+              className="relative z-10 flex-1 min-h-0 flex flex-col px-5 pt-[calc(0.65rem+var(--safe-top))] pb-[calc(1.1rem+var(--safe-bottom))] gap-3 max-w-md w-full mx-auto"
               style={{ opacity: 0 }}
             >
               {/* Top bar matching LyricsView */}
@@ -617,85 +708,144 @@ export const TransportBar = memo(function TransportBar({
                 className="flex items-center justify-between gap-3 h-10 shrink-0"
                 style={{ opacity: 0 }}
               >
-                <span className="h-9 w-9 -ml-1.5 flex items-center justify-center text-white/90">
+                <span className="h-9 w-9 -ml-1.5 flex items-center justify-center text-white/90 shrink-0">
                   <ChevronDown className="h-6 w-6" />
                 </span>
                 <div className="min-w-0 flex-1 text-center">
                   <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-white/75 truncate">
                     Reproduciendo en MeloDix
                   </p>
-                  <p className="text-xs font-bold text-white truncate">
-                    {currentTrack.album || currentTrack.title}
-                  </p>
+                  <p className="text-xs font-bold text-white truncate">{mobileContextLabel}</p>
                 </div>
-                <span className="h-9 w-9 -mr-1.5 flex items-center justify-center text-white/90">
+                <span className="h-9 w-9 -mr-1.5 flex items-center justify-center text-white/90 shrink-0">
                   <MoreVertical className="h-5 w-5" />
                 </span>
               </div>
 
-              {/* Centered Artwork */}
-              <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-4 w-full max-w-[344px] mx-auto">
-                <div
-                  ref={coverRef}
-                  className="w-[min(86vw,43dvh)] max-w-[344px] aspect-square rounded-2xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.62)] ring-1 ring-white/10 bg-[#12141C] shrink-0 will-change-transform"
-                  style={{ transform: 'translate3d(0, 0, 0) scale(0.88)' }}
-                >
-                  <img
-                    src={currentTrack.coverUrl || FALLBACK_ART}
-                    alt=""
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover"
-                  />
-                </div>
-              </div>
-
-              {/* Track Meta + Progress + Controls */}
-              <div className="shrink-0 flex flex-col gap-3.5 pb-1">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xl font-bold text-white truncate leading-tight">
-                      {currentTrack.title}
-                    </p>
-                    <p className="text-sm text-white/75 truncate mt-0.5">{currentTrack.artist}</p>
-                  </div>
-                  <Heart
-                    className={`h-6 w-6 shrink-0 ${
-                      isFavorite ? 'text-[#C084FC] fill-current' : 'text-white/80'
-                    }`}
-                  />
-                </div>
-
-                {/* Progress bar */}
-                <div className="flex flex-col gap-1.5">
-                  <div className="h-1 w-full rounded-full bg-white/20 overflow-hidden">
-                    <div
-                      className="h-full bg-white rounded-full origin-left"
-                      style={{ transform: `scaleX(${seekPercent / 100})` }}
+              {/* Unified content slot matching LyricsView spacing identically */}
+              <div className="flex-1 min-h-0 flex flex-col justify-between pt-2 pb-1">
+                {/* Centered Artwork + Lyric teaser placeholder so artwork Y-position matches LyricsView */}
+                <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-4 w-full max-w-[344px] mx-auto">
+                  <div
+                    ref={coverRef}
+                    className="w-[min(86vw,43dvh)] max-w-[344px] aspect-square rounded-2xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.62)] ring-1 ring-white/10 bg-[#12141C] shrink-0 will-change-transform"
+                    style={{ transform: 'translate3d(0, 0, 0) scale(0.88)' }}
+                  >
+                    <img
+                      src={currentTrack.coverUrl || FALLBACK_ART}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
                     />
                   </div>
-                  <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-white/70">
-                    <span>{formatDuration(currentTimeSec)}</span>
-                    <span>{formatDuration(duration)}</span>
+
+                  <div className="w-full flex items-center justify-between gap-3 py-0.5 text-left">
+                    <span
+                      className={`text-[16px] font-semibold truncate ${
+                        sheetSyncedLines.length > 0 || cachedSheetLyrics?.plainLyrics
+                          ? 'text-white/95'
+                          : 'text-white/65'
+                      }`}
+                    >
+                      {sheetTeaserLyric}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/12 text-[11px] font-semibold text-white/95 shrink-0">
+                      {sheetHasProLyrics ? (
+                        <Sparkles className="h-3.5 w-3.5 text-[#E9D5FF]" aria-hidden="true" />
+                      ) : (
+                        <MicVocal className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      <span>{sheetHasProLyrics ? 'Letra Pro' : 'Letra'}</span>
+                    </span>
                   </div>
                 </div>
 
-                {/* Transport buttons */}
-                <div className="flex items-center justify-between px-2 pt-1">
-                  <Shuffle className={`h-5 w-5 ${shuffle ? 'text-[#C084FC]' : 'text-white/75'}`} />
-                  <SkipBack className="h-7 w-7 text-white fill-current" />
-                  <div className="h-16 w-16 rounded-full bg-white text-[#10091E] flex items-center justify-center shadow-xl">
-                    {isPlaying ? (
-                      <Pause className="h-7 w-7 fill-current" />
-                    ) : (
-                      <Play className="h-7 w-7 fill-current ml-0.5" />
-                    )}
+                {/* Bottom Player Block matching LyricsView */}
+                <div className="w-full max-w-[344px] mx-auto flex flex-col gap-3 shrink-0 pt-1">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-display text-[22px] font-bold tracking-tight text-white truncate leading-tight">
+                        {currentTrack.title}
+                      </p>
+                      <p className="text-sm font-medium text-white/75 truncate mt-0.5">
+                        {currentTrack.artist}
+                      </p>
+                    </div>
+                    <span
+                      className={`h-9 w-9 rounded-full flex items-center justify-center shrink-0 ${
+                        isSavedInLibrary
+                          ? 'bg-[#A855F7] text-white shadow-md shadow-black/35'
+                          : 'border-2 border-white/75 text-white'
+                      }`}
+                    >
+                      {isSavedInLibrary ? (
+                        <Check className="h-4.5 w-4.5 stroke-[3]" />
+                      ) : (
+                        <Plus className="h-4.5 w-4.5 stroke-[2.5]" />
+                      )}
+                    </span>
                   </div>
-                  <SkipForward className="h-7 w-7 text-white fill-current" />
-                  {repeatMode === 'one' ? (
-                    <Repeat1 className="h-5 w-5 text-[#C084FC]" />
-                  ) : (
-                    <Repeat className={`h-5 w-5 ${repeatMode !== 'off' ? 'text-[#C084FC]' : 'text-white/75'}`} />
-                  )}
+
+                  {/* Progress bar matching .spotify-slider */}
+                  <div className="flex flex-col gap-1.5">
+                    <div className="relative h-3 flex items-center">
+                      <div className="h-1 w-full rounded-full bg-white/25 overflow-hidden">
+                        <div
+                          className="h-full bg-white rounded-full origin-left"
+                          style={{ transform: `scaleX(${seekPercent / 100})` }}
+                        />
+                      </div>
+                      <span
+                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-3 w-3 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.45)]"
+                        style={{ left: `${seekPercent}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-white/75">
+                      <span>{formatDuration(currentTimeSec)}</span>
+                      <span>{formatDuration(duration)}</span>
+                    </div>
+                  </div>
+
+                  {/* 5-Button Transport Controls matching LyricsView */}
+                  <div className="flex items-center justify-between gap-2 pt-1.5 pb-0.5">
+                    <span
+                      className={`relative p-2.5 ${
+                        shuffle ? 'text-[#C084FC]' : 'text-white/75'
+                      }`}
+                    >
+                      <Shuffle className="h-[22px] w-[22px]" />
+                      {shuffle && (
+                        <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full bg-[#C084FC]" />
+                      )}
+                    </span>
+                    <span className="p-2.5 text-white">
+                      <SkipBack className="h-8 w-8 fill-current" />
+                    </span>
+                    <div className="h-[72px] w-[72px] rounded-full bg-white text-[#0E1016] flex items-center justify-center shadow-[0_14px_34px_rgba(0,0,0,0.48)] shrink-0">
+                      {isPlaying ? (
+                        <Pause className="h-8 w-8 fill-current" />
+                      ) : (
+                        <Play className="h-8 w-8 fill-current ml-1" />
+                      )}
+                    </div>
+                    <span className="p-2.5 text-white">
+                      <SkipForward className="h-8 w-8 fill-current" />
+                    </span>
+                    <span
+                      className={`relative p-2.5 ${
+                        repeatMode !== 'off' ? 'text-[#C084FC]' : 'text-white/75'
+                      }`}
+                    >
+                      {repeatMode === 'one' ? (
+                        <Repeat1 className="h-[22px] w-[22px]" />
+                      ) : (
+                        <Repeat className="h-[22px] w-[22px]" />
+                      )}
+                      {repeatMode !== 'off' && (
+                        <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full bg-[#C084FC]" />
+                      )}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>

@@ -167,16 +167,61 @@ function toLocalDateKeyLocal(ms: number): string {
   return `${y}-${m}-${day}`;
 }
 
-function parseDailyPlayLogDoc(
+export const DAILY_TRACK_DICT_KEY = '_dict';
+
+interface CompactTrackDictEntry {
+  id: string;
+  t: string;
+  a: string;
+  b: string;
+  g: string;
+  d: number;
+  c?: string;
+}
+
+export function parseDailyPlayLogDoc(
   docId: string,
   d: Record<string, unknown>,
   mergeEvent: (ev: ListeningEvent) => void,
 ): void {
   const eventsObj = d.events;
   if (!eventsObj || typeof eventsObj !== 'object') return;
-  for (const [evKey, rawEv] of Object.entries(eventsObj as Record<string, unknown>)) {
-    if (!rawEv || typeof rawEv !== 'object') continue;
+  const eventsRecord = eventsObj as Record<string, unknown>;
+  const rawDict = eventsRecord[DAILY_TRACK_DICT_KEY];
+  const dict =
+    rawDict && typeof rawDict === 'object'
+      ? (rawDict as Record<string, Record<string, unknown>>)
+      : null;
+
+  for (const [evKey, rawEv] of Object.entries(eventsRecord)) {
+    if (evKey === DAILY_TRACK_DICT_KEY || !rawEv || typeof rawEv !== 'object') continue;
     const ev = rawEv as Record<string, unknown>;
+
+    // New compact format: { r: trackDictKey, l: listenedSec, h: hour, p: playedAtMs }
+    if (typeof ev.r === 'string' && typeof ev.l === 'number' && dict) {
+      const meta = dict[ev.r];
+      if (!meta || typeof meta !== 'object') continue;
+      const trackId = typeof meta.id === 'string' ? meta.id : ev.r;
+      const title = typeof meta.t === 'string' ? meta.t : '';
+      if (!trackId || !title) continue;
+      mergeEvent({
+        id: evKey,
+        trackId,
+        title,
+        artist: typeof meta.a === 'string' ? meta.a : 'Artista',
+        album: typeof meta.b === 'string' ? meta.b : '',
+        genre: typeof meta.g === 'string' ? meta.g : 'Streaming',
+        ...(typeof meta.c === 'string' && meta.c ? { coverUrl: meta.c } : {}),
+        durationSec: typeof meta.d === 'number' ? meta.d : 180,
+        listenedSec: ev.l,
+        dateKey: docId,
+        hour: typeof ev.h === 'number' ? ev.h : 12,
+        playedAtMs: typeof ev.p === 'number' ? ev.p : Date.now(),
+      });
+      continue;
+    }
+
+    // Legacy full-entry format kept for backwards compatibility
     if (typeof ev.trackId === 'string' && typeof ev.title === 'string' && typeof ev.listenedSec === 'number') {
       mergeEvent({
         id: typeof ev.id === 'string' ? ev.id : evKey,
@@ -456,17 +501,22 @@ export async function ensureAndLoadUserCloudData(
     console.warn(`No se pudieron cargar dailyPlayLogs recientes en ${dailyPath}:`, error);
   }
 
-  // One-time migration from legacy playEvents into dailyPlayLogs (avoids reading up to 400 old docs on every reload)
+  // One-time migration + cleanup of legacy playEvents into compact dailyPlayLogs
   const legacyMigrationKey = `melodix_legacy_play_events_migrated_v1_${uid}`;
+  const legacyCleanupKey = `melodix_legacy_play_events_cleaned_v1_${uid}`;
   let alreadyMigratedLegacy = false;
+  let alreadyCleanedLegacy = false;
   try {
-    alreadyMigratedLegacy =
-      typeof localStorage !== 'undefined' && localStorage.getItem(legacyMigrationKey) === '1';
+    if (typeof localStorage !== 'undefined') {
+      alreadyMigratedLegacy = localStorage.getItem(legacyMigrationKey) === '1';
+      alreadyCleanedLegacy = localStorage.getItem(legacyCleanupKey) === '1';
+    }
   } catch {
     alreadyMigratedLegacy = false;
+    alreadyCleanedLegacy = false;
   }
 
-  if (!alreadyMigratedLegacy) {
+  if (!alreadyMigratedLegacy || !alreadyCleanedLegacy) {
     const eventsPath = `users/${uid}/playEvents`;
     try {
       const eq = query(
@@ -475,50 +525,82 @@ export async function ensureAndLoadUserCloudData(
         limit(400),
       );
       const eSnap = await getDocs(eq);
-      const existingDailyIds = new Map<string, number>();
-      for (const [id, ev] of listeningEventMap.entries()) {
-        existingDailyIds.set(id, ev.listenedSec);
-      }
-      const legacyEvents: ListeningEvent[] = [];
-      eSnap.forEach((docSnap) => {
-        const d = docSnap.data();
-        if (typeof d.trackId === 'string' && typeof d.title === 'string' && typeof d.listenedSec === 'number') {
-          const ev: ListeningEvent = {
-            id: docSnap.id,
-            trackId: d.trackId,
-            title: d.title,
-            artist: typeof d.artist === 'string' ? d.artist : 'Artista',
-            album: typeof d.album === 'string' ? d.album : '',
-            genre: typeof d.genre === 'string' ? d.genre : 'Streaming',
-            ...(typeof d.coverUrl === 'string' ? { coverUrl: d.coverUrl } : {}),
-            durationSec: typeof d.durationSec === 'number' ? d.durationSec : 180,
-            listenedSec: d.listenedSec,
-            dateKey: typeof d.dateKey === 'string' ? d.dateKey : '2026-12-18',
-            hour: typeof d.hour === 'number' ? d.hour : 12,
-            playedAtMs: typeof d.playedAtMs === 'number' ? d.playedAtMs : Date.now(),
-          };
-          legacyEvents.push(ev);
-          mergeEvent(ev);
+      if (eSnap.empty) {
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(legacyMigrationKey, '1');
+            localStorage.setItem(legacyCleanupKey, '1');
+          }
+        } catch {
+          // Ignore storage write errors
         }
-      });
-
-      // Only persist events that qualify for dailyPlayLogs (>= 8s) and are missing or longer than existing daily entries
-      const eventsToMigrate = legacyEvents.filter(
-        (ev) => ev.listenedSec >= 8 && ev.listenedSec > (existingDailyIds.get(ev.id) ?? -1),
-      );
-      if (eventsToMigrate.length > 0) {
-        await syncDailyListeningEvents(uid, eventsToMigrate);
-      }
-
-      try {
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem(legacyMigrationKey, '1');
+      } else {
+        const existingDailyIds = new Map<string, number>();
+        for (const [id, ev] of listeningEventMap.entries()) {
+          existingDailyIds.set(id, ev.listenedSec);
         }
-      } catch {
-        // Ignore storage write errors
+        const legacyEvents: ListeningEvent[] = [];
+        const docRefsToDelete: ReturnType<typeof doc>[] = [];
+        eSnap.forEach((docSnap) => {
+          docRefsToDelete.push(docSnap.ref);
+          const d = docSnap.data();
+          if (typeof d.trackId === 'string' && typeof d.title === 'string' && typeof d.listenedSec === 'number') {
+            const ev: ListeningEvent = {
+              id: docSnap.id,
+              trackId: d.trackId,
+              title: d.title,
+              artist: typeof d.artist === 'string' ? d.artist : 'Artista',
+              album: typeof d.album === 'string' ? d.album : '',
+              genre: typeof d.genre === 'string' ? d.genre : 'Streaming',
+              ...(typeof d.coverUrl === 'string' ? { coverUrl: d.coverUrl } : {}),
+              durationSec: typeof d.durationSec === 'number' ? d.durationSec : 180,
+              listenedSec: d.listenedSec,
+              dateKey: typeof d.dateKey === 'string' ? d.dateKey : '2026-12-18',
+              hour: typeof d.hour === 'number' ? d.hour : 12,
+              playedAtMs: typeof d.playedAtMs === 'number' ? d.playedAtMs : Date.now(),
+            };
+            legacyEvents.push(ev);
+            mergeEvent(ev);
+          }
+        });
+
+        // Only persist events that qualify for dailyPlayLogs (>= 8s) and are missing or longer than existing daily entries
+        const eventsToMigrate = legacyEvents.filter(
+          (ev) => ev.listenedSec >= 8 && ev.listenedSec > (existingDailyIds.get(ev.id) ?? -1),
+        );
+        if (eventsToMigrate.length > 0) {
+          await syncDailyListeningEvents(uid, eventsToMigrate);
+        }
+
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(legacyMigrationKey, '1');
+          }
+        } catch {
+          // Ignore storage write errors
+        }
+
+        // Delete migrated legacy playEvents docs in small batches so old duplicates stop consuming space
+        let deleteFailures = 0;
+        for (let i = 0; i < docRefsToDelete.length; i += 25) {
+          const chunk = docRefsToDelete.slice(i, i + 25);
+          const results = await Promise.allSettled(chunk.map((ref) => deleteDoc(ref)));
+          for (const res of results) {
+            if (res.status === 'rejected') deleteFailures += 1;
+          }
+        }
+        if (deleteFailures === 0) {
+          try {
+            if (typeof localStorage !== 'undefined') {
+              localStorage.setItem(legacyCleanupKey, '1');
+            }
+          } catch {
+            // Ignore storage write errors
+          }
+        }
       }
     } catch (error) {
-      console.warn(`No se pudieron migrar playEvents en ${eventsPath}:`, error);
+      console.warn(`No se pudieron migrar/limpiar playEvents en ${eventsPath}:`, error);
     }
   }
 
@@ -712,183 +794,101 @@ function isMissingOrPermissionError(error: unknown): boolean {
   );
 }
 
-function buildListeningEventPayload(
-  uid: string,
-  eid: string,
-  event: ListeningEvent,
-  clampedSec: number,
-): Record<string, unknown> {
-  const rawDuration = Number(event.durationSec);
-  const safeDuration = Number.isFinite(rawDuration)
-    ? Math.max(0, Math.min(36000, Math.round(rawDuration)))
-    : 180;
-  const rawHour = Number(event.hour);
-  const safeHour = Number.isFinite(rawHour)
-    ? Math.max(0, Math.min(23, Math.round(rawHour)))
-    : new Date().getHours();
-  const rawPlayedAtMs = Number(event.playedAtMs);
-  const safePlayedAtMs = Number.isFinite(rawPlayedAtMs)
-    ? Math.max(1, Math.round(rawPlayedAtMs))
-    : Date.now();
-  const safeDateKey =
-    typeof event.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(event.dateKey)
-      ? event.dateKey
-      : (() => {
-          const d = new Date(safePlayedAtMs);
-          return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-        })();
-  const cleanTrackId = clip(
-    typeof event.trackId === 'string' ? event.trackId.trim() : '',
-    128,
-  ) || 'unknown';
-  const cleanTitle = clip(
-    typeof event.title === 'string' ? event.title.trim() : '',
-    240,
-  ) || 'Sin título';
-  const cleanArtist = clip(
-    typeof event.artist === 'string' ? event.artist.trim() : '',
-    200,
-  ) || 'Artista';
-  const cleanAlbum = clip(typeof event.album === 'string' ? event.album.trim() : '', 200);
-  const cleanGenre = clip(
-    typeof event.genre === 'string' ? event.genre.trim() : '',
-    80,
-  ) || 'Streaming';
-
-  const payload: Record<string, unknown> = {
-    id: eid,
-    ownerId: uid,
-    trackId: cleanTrackId,
-    title: cleanTitle,
-    artist: cleanArtist,
-    album: cleanAlbum,
-    genre: cleanGenre,
-    durationSec: safeDuration,
-    listenedSec: clampedSec,
-    dateKey: safeDateKey,
-    hour: safeHour,
-    playedAtMs: safePlayedAtMs,
-    playedAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
-
-  if (typeof event.coverUrl === 'string' && event.coverUrl.trim().length > 0) {
-    payload.coverUrl = clip(event.coverUrl.trim(), 600);
-  }
-  return payload;
-}
-
-export async function syncListeningEvent(
-  uidRaw: string,
-  event: ListeningEvent,
-  mode: boolean | 'create' | 'update' | 'upsert',
-): Promise<void> {
-  const uid = safeId(uidRaw);
-  const eid = safeId(event.id);
-  const path = `users/${uid}/playEvents/${eid}`;
-  const ref = doc(db, 'users', uid, 'playEvents', eid);
-  const rawSec = Number(event.listenedSec);
-  const clampedSec = Number.isFinite(rawSec)
-    ? Math.max(1, Math.min(7200, Math.round(rawSec)))
-    : 1;
-  const resolvedMode = mode === true ? 'update' : mode === false ? 'create' : mode;
-  let op: OperationType =
-    resolvedMode === 'update' ? OperationType.UPDATE : resolvedMode === 'create' ? OperationType.CREATE : OperationType.WRITE;
-
-  try {
-    if (resolvedMode === 'upsert') {
-      op = OperationType.GET;
-      const snap = await getDoc(ref);
-      if (!snap.exists()) {
-        op = OperationType.CREATE;
-        await setDoc(ref, buildListeningEventPayload(uid, eid, event, clampedSec));
-      } else {
-        const prevSec = typeof snap.data().listenedSec === 'number' ? snap.data().listenedSec : 0;
-        if (clampedSec > prevSec) {
-          op = OperationType.UPDATE;
-          await updateDoc(ref, {
-            listenedSec: clampedSec,
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
-    } else if (resolvedMode === 'update') {
-      try {
-        await updateDoc(ref, {
-          listenedSec: clampedSec,
-          updatedAt: serverTimestamp(),
-        });
-      } catch (updateErr) {
-        if (isMissingOrPermissionError(updateErr)) {
-          const snap = await getDoc(ref).catch(() => null);
-          if (snap && !snap.exists()) {
-            op = OperationType.CREATE;
-            await setDoc(ref, buildListeningEventPayload(uid, eid, event, clampedSec));
-            return;
-          }
-        }
-        throw updateErr;
-      }
-    } else {
-      try {
-        await setDoc(ref, buildListeningEventPayload(uid, eid, event, clampedSec));
-      } catch (createErr) {
-        if (isMissingOrPermissionError(createErr)) {
-          const snap = await getDoc(ref).catch(() => null);
-          if (snap?.exists()) {
-            const prevSec = typeof snap.data().listenedSec === 'number' ? snap.data().listenedSec : 0;
-            if (clampedSec > prevSec) {
-              op = OperationType.UPDATE;
-              await updateDoc(ref, {
-                listenedSec: clampedSec,
-                updatedAt: serverTimestamp(),
-              });
-            }
-            return;
-          }
-        }
-        throw createErr;
-      }
-    }
-  } catch (error) {
-    handleFirestoreError(error, op, path);
-  }
-}
-
 const DATE_KEY_REGEX = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 
-function buildCompactDailyEvent(event: ListeningEvent): Record<string, unknown> {
-  const eid = safeId(event.id);
-  const rawSec = Number(event.listenedSec);
-  const clampedSec = Number.isFinite(rawSec)
-    ? Math.max(1, Math.min(7200, Math.round(rawSec)))
-    : 1;
-  const dateKey = DATE_KEY_REGEX.test(event.dateKey)
-    ? event.dateKey
-    : new Date(event.playedAtMs || Date.now()).toISOString().slice(0, 10);
-  const out: Record<string, unknown> = {
-    id: eid,
-    trackId: clip(event.trackId, 128, 'trk'),
-    title: clip(event.title, 200, 'Sin título'),
-    artist: clip(event.artist, 160, 'Artista'),
-    album: clip(event.album, 160),
-    genre: clip(normalizeMusicGenre(event.genre, { title: event.title, artist: event.artist, album: event.album }), 60, 'Streaming'),
-    durationSec: Math.max(0, Math.min(36000, Math.round(Number(event.durationSec) || 180))),
-    listenedSec: clampedSec,
-    dateKey,
-    hour: Math.max(0, Math.min(23, Math.round(Number(event.hour) || 0))),
-    playedAtMs: Math.max(0, Math.round(Number(event.playedAtMs) || Date.now())),
-  };
-  if (typeof event.coverUrl === 'string' && event.coverUrl.trim().length > 0) {
-    out.coverUrl = clip(event.coverUrl.trim(), 500);
+function safeDictKey(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+  return cleaned || 'trk';
+}
+
+export interface CompactDailyBucket {
+  eventsMap: Record<string, unknown>;
+  eventCount: number;
+  syncedIds: string[];
+}
+
+export function buildCompactDailyBuckets(
+  events: ListeningEvent[],
+): Map<string, CompactDailyBucket> {
+  const byDate = new Map<
+    string,
+    {
+      dict: Record<string, CompactTrackDictEntry>;
+      entries: Record<string, { r: string; l: number; h: number; p: number }>;
+      eventCount: number;
+      syncedIds: string[];
+    }
+  >();
+
+  for (const ev of events) {
+    if (!ev || typeof ev.listenedSec !== 'number' || ev.listenedSec < 8) continue;
+    const eid = safeId(ev.id);
+    if (eid === DAILY_TRACK_DICT_KEY) continue;
+    const rawSec = Number(ev.listenedSec);
+    const clampedSec = Number.isFinite(rawSec)
+      ? Math.max(1, Math.min(7200, Math.round(rawSec)))
+      : 1;
+    const dateKey = DATE_KEY_REGEX.test(ev.dateKey)
+      ? ev.dateKey
+      : new Date(ev.playedAtMs || Date.now()).toISOString().slice(0, 10);
+    if (!DATE_KEY_REGEX.test(dateKey)) continue;
+
+    let bucket = byDate.get(dateKey);
+    if (!bucket) {
+      bucket = { dict: {}, entries: {}, eventCount: 0, syncedIds: [] };
+      byDate.set(dateKey, bucket);
+    }
+    if (!bucket.entries[eid] && bucket.eventCount >= 350) continue;
+
+    const tk = safeDictKey(ev.trackId || 'trk');
+    if (!bucket.dict[tk]) {
+      const meta: CompactTrackDictEntry = {
+        id: clip(ev.trackId, 128, 'trk'),
+        t: clip(ev.title, 200, 'Sin título'),
+        a: clip(ev.artist, 160, 'Artista'),
+        b: clip(ev.album, 160),
+        g: clip(
+          normalizeMusicGenre(ev.genre, { title: ev.title, artist: ev.artist, album: ev.album }),
+          60,
+          'Streaming',
+        ),
+        d: Math.max(0, Math.min(36000, Math.round(Number(ev.durationSec) || 180))),
+      };
+      if (typeof ev.coverUrl === 'string' && ev.coverUrl.trim().length > 0) {
+        meta.c = clip(ev.coverUrl.trim(), 500);
+      }
+      bucket.dict[tk] = meta;
+    }
+
+    if (!bucket.entries[eid]) bucket.eventCount += 1;
+    bucket.entries[eid] = {
+      r: tk,
+      l: clampedSec,
+      h: Math.max(0, Math.min(23, Math.round(Number(ev.hour) || 0))),
+      p: Math.max(0, Math.round(Number(ev.playedAtMs) || Date.now())),
+    };
+    bucket.syncedIds.push(ev.id);
+  }
+
+  const out = new Map<string, CompactDailyBucket>();
+  for (const [dateKey, bucket] of byDate.entries()) {
+    if (bucket.eventCount === 0) continue;
+    out.set(dateKey, {
+      eventsMap: {
+        ...bucket.entries,
+        [DAILY_TRACK_DICT_KEY]: bucket.dict,
+      },
+      eventCount: bucket.eventCount,
+      syncedIds: bucket.syncedIds,
+    });
   }
   return out;
 }
 
 /**
- * Persists a batch of listening events grouped into 1 document per day (`users/{uid}/dailyPlayLogs/{dateKey}`).
- * Uses `setDoc(..., { merge: true })` so events from mobile and desktop on the same day safely deep-merge
- * without overwriting each other.
+ * Persists a batch of listening events grouped into 1 compact document per day (`users/{uid}/dailyPlayLogs/{dateKey}`).
+ * Track metadata is stored once per day inside `events._dict`, while each play stores only `{ r, l, h, p }`.
+ * Uses `setDoc(..., { merge: true })` so mobile and desktop safely deep-merge without overwriting each other.
  */
 export async function syncDailyListeningEvents(
   uidRaw: string,
@@ -896,27 +896,11 @@ export async function syncDailyListeningEvents(
 ): Promise<string[]> {
   if (!events || events.length === 0) return [];
   const uid = safeId(uidRaw);
-  const byDate = new Map<string, Record<string, Record<string, unknown>>>();
+  const buckets = buildCompactDailyBuckets(events);
   const syncedIds: string[] = [];
 
-  for (const ev of events) {
-    if (!ev || typeof ev.listenedSec !== 'number' || ev.listenedSec < 8) continue;
-    const compact = buildCompactDailyEvent(ev);
-    const dk = String(compact.dateKey);
-    if (!DATE_KEY_REGEX.test(dk)) continue;
-    let bucket = byDate.get(dk);
-    if (!bucket) {
-      bucket = {};
-      byDate.set(dk, bucket);
-    }
-    if (Object.keys(bucket).length >= 350) continue;
-    const eid = String(compact.id);
-    bucket[eid] = compact;
-    syncedIds.push(ev.id);
-  }
-
-  for (const [dateKey, eventsMap] of byDate.entries()) {
-    if (Object.keys(eventsMap).length === 0) continue;
+  for (const [dateKey, bucket] of buckets.entries()) {
+    if (bucket.eventCount === 0) continue;
     const path = `users/${uid}/dailyPlayLogs/${dateKey}`;
     const ref = doc(db, 'users', uid, 'dailyPlayLogs', dateKey);
     try {
@@ -925,11 +909,12 @@ export async function syncDailyListeningEvents(
         {
           dateKey,
           ownerId: uid,
-          events: eventsMap,
+          events: bucket.eventsMap,
           updatedAt: serverTimestamp(),
         },
         { merge: true },
       );
+      syncedIds.push(...bucket.syncedIds);
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
     }

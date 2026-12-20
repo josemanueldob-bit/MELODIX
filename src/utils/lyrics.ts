@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import type { LyricLine, LyricWord } from '../types/music';
+import type { LyricLine, LyricWord, LyricsPayload } from '../types/music';
 
 const TIMESTAMP_REGEX = /\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g;
 const ENHANCED_WORD_REGEX = /<(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?>/g;
@@ -361,3 +361,102 @@ export function saveProLyricsPref(enabled: boolean): void {
     // Ignore storage quota errors
   }
 }
+
+const LYRICS_CACHE_MAX = 40;
+const LYRICS_CACHE_TTL_MS = 30 * 60 * 1000;
+const lyricsMemoryCache = new Map<string, { payload: LyricsPayload; atMs: number }>();
+const lyricsInFlight = new Map<string, Promise<LyricsPayload>>();
+const lyricsListeners = new Set<() => void>();
+
+function buildLyricsCacheKey(title: string, artist: string, album?: string): string {
+  return `${title.trim().toLowerCase()}||${artist.trim().toLowerCase()}||${(album ?? '').trim().toLowerCase()}`;
+}
+
+export function subscribeLyricsCache(listener: () => void): () => void {
+  lyricsListeners.add(listener);
+  return () => {
+    lyricsListeners.delete(listener);
+  };
+}
+
+export function getCachedLyrics(
+  title: string | undefined,
+  artist?: string,
+  album?: string,
+): LyricsPayload | null {
+  if (!title?.trim()) return null;
+  const key = buildLyricsCacheKey(title, artist ?? '', album);
+  const hit = lyricsMemoryCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.atMs > LYRICS_CACHE_TTL_MS) {
+    lyricsMemoryCache.delete(key);
+    return null;
+  }
+  return hit.payload;
+}
+
+export function setCachedLyrics(
+  title: string,
+  artist: string,
+  payload: LyricsPayload,
+  album?: string,
+): void {
+  if (!title.trim()) return;
+  const key = buildLyricsCacheKey(title, artist, album);
+  if (lyricsMemoryCache.has(key)) {
+    lyricsMemoryCache.delete(key);
+  }
+  lyricsMemoryCache.set(key, { payload, atMs: Date.now() });
+  while (lyricsMemoryCache.size > LYRICS_CACHE_MAX) {
+    const oldestKey = lyricsMemoryCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    lyricsMemoryCache.delete(oldestKey);
+  }
+  for (const listener of lyricsListeners) {
+    listener();
+  }
+}
+
+export async function fetchLyricsCached(
+  title: string,
+  artist: string,
+  album?: string,
+): Promise<LyricsPayload> {
+  const cleanTitle = title.trim();
+  const cleanArtist = artist.trim();
+  const cleanAlbum = (album ?? '').trim();
+  const cached = getCachedLyrics(cleanTitle, cleanArtist, cleanAlbum);
+  if (cached) return cached;
+
+  const key = buildLyricsCacheKey(cleanTitle, cleanArtist, cleanAlbum);
+  const existing = lyricsInFlight.get(key);
+  if (existing) return existing;
+
+  const params = new URLSearchParams({ track: cleanTitle });
+  if (cleanArtist) params.set('artist', cleanArtist);
+  if (cleanAlbum) params.set('album', cleanAlbum);
+
+  const req = fetch(`/api/music/lyrics?${params.toString()}`)
+    .then(async (res) => {
+      const data = (await res.json()) as LyricsPayload;
+      if (!data.error) {
+        setCachedLyrics(cleanTitle, cleanArtist, data, cleanAlbum);
+      }
+      return data;
+    })
+    .finally(() => {
+      lyricsInFlight.delete(key);
+    });
+
+  lyricsInFlight.set(key, req);
+  return req;
+}
+
+export function prefetchLyricsForTrack(
+  track: { title?: string; artist?: string; album?: string } | null | undefined,
+): void {
+  if (!track?.title?.trim()) return;
+  if (getCachedLyrics(track.title, track.artist, track.album)) return;
+  void fetchLyricsCached(track.title, track.artist ?? '', track.album).catch(() => {});
+}
+

@@ -87,6 +87,7 @@ import {
   updateSharedPlaylistMemberRole,
   updateSharedPlaylistSettings,
 } from '../services/togetherSync';
+import { useVisibilityPause } from '../hooks/useVisibilityPause';
 import { formatDuration } from '../utils/playerLogic';
 
 const FALLBACK_ART = '/pwa-512x512.png';
@@ -272,7 +273,9 @@ export function TogetherView({
     }
   }, [initialPlaylistId]);
 
-  // Compute user's friend code & subscribe to social collections
+  const isBgPaused = useVisibilityPause(90_000);
+
+  // Compute user's friend code & subscribe to social collections (paused after 90s in background)
   useEffect(() => {
     if (!user) {
       setFriendships([]);
@@ -281,6 +284,7 @@ export function TogetherView({
       setRooms([]);
       return;
     }
+    if (isBgPaused) return;
 
     let cancelled = false;
     void getUserFriendCode(user.uid).then((code) => {
@@ -306,7 +310,7 @@ export function TogetherView({
       unsubPlaylists();
       unsubRooms();
     };
-  }, [user]);
+  }, [user, isBgPaused]);
 
   const roomsRef = useRef(rooms);
   useEffect(() => {
@@ -322,6 +326,7 @@ export function TogetherView({
       setRoomReactions([]);
       return;
     }
+    if (isBgPaused) return;
 
     const resolveRole = (): 'host' | 'guest' => {
       const currentRoomMeta = roomsRef.current.find((r) => r.id === selectedRoomId);
@@ -380,21 +385,22 @@ export function TogetherView({
       }
       unsub();
     };
-  }, [user, selectedRoomId]);
+  }, [user, selectedRoomId, isBgPaused]);
 
-  // Subscribe to selected shared playlist details
+  // Subscribe to selected shared playlist details (paused after 90s in background)
   useEffect(() => {
     if (!user || !selectedPlaylistId) {
       setPlaylistMembers([]);
       setPlaylistTracks([]);
       return;
     }
+    if (isBgPaused) return;
     const unsub = subscribeSharedPlaylistDetails(selectedPlaylistId, {
       onMembers: setPlaylistMembers,
       onTracks: setPlaylistTracks,
     });
     return () => unsub();
-  }, [user, selectedPlaylistId]);
+  }, [user, selectedPlaylistId, isBgPaused]);
 
   // Track search inside room or playlist
   useEffect(() => {

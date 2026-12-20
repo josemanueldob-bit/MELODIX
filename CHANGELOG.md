@@ -1,5 +1,15 @@
 # Historial de cambios de MeloDix
 
+## v1.9.1
+
+### Novedades y mejoras
+- **Reproductor móvil alineado al abrir**: la vista previa que sube al deslizar el mini-reproductor ahora usa el mismo fondo cristal desenfocado, degradado adaptativo, encabezado, botón de guardado (`✓` / `+`), punto de progreso y posición de portada que el reproductor completo (sin flash morado ni salto visual).
+- **Nuevos gestos móviles**: deslizar hacia abajo desde cualquier zona libre minimiza el reproductor con seguimiento fluido; deslizar la portada a izquierda/derecha pasa a la canción siguiente o anterior con vibración ligera.
+- **Letra real y carátulas precargadas**: caché de letras en memoria (30 min, máx. 40 canciones) para mostrar el verso real y `Letra Pro` desde el primer instante al subir el mini-reproductor, y precarga automática de carátulas y colores adaptativos de la canción anterior y las 3 siguientes.
+- **Documentos `dailyPlayLogs` hasta un 73 % más ligeros**: diccionario compacto por día (`events._dict`) para no repetir título, artista, álbum, género ni portada en cada reproducción (**45,10 → 13,89 KiB** en 100 escuchas, **158,47 → 42,81 KiB** en 350 escuchas), compatible con registros antiguos.
+- **Limpieza de `playEvents` antiguos y menos lecturas en segundo plano**: eliminada la escritura heredada en `playEvents`, borrado automático en tandas de duplicados ya migrados, y pausa tras 90 s en segundo plano de las suscripciones visuales de **Together** (el audio y la sincronización de sala siguen sonando igual).
+- **Versión global v1.9.1**: actualizada en `package.json`, `vite.config.ts`, `appUpdate.ts`, `AboutView`, `DownloadsPortalView`, `standaloneApi.ts`, `server.ts` y `firebase-blueprint.json`.
+
 ## v1.9.0
 
 ### Novedades y mejoras
