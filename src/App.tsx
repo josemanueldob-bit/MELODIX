@@ -7041,12 +7041,14 @@ export default function App() {
         browserCloseHint={exitBrowserHint}
         language={preferences.language}
       />
-      <Suspense fallback={null}>
-        <AppUpdateModal
-          reducedMotion={preferences.reducedMotion}
-          onOpenDownloads={() => navigateTo({ type: 'portal' })}
-        />
-      </Suspense>
+      {activeView.type !== 'tv' && (
+        <Suspense fallback={null}>
+          <AppUpdateModal
+            reducedMotion={preferences.reducedMotion}
+            onOpenDownloads={() => navigateTo({ type: 'portal' })}
+          />
+        </Suspense>
+      )}
       {sleepTimerModalOpen && (
         <Suspense fallback={null}>
           <SleepTimerModal

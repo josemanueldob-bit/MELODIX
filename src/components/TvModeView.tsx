@@ -74,6 +74,11 @@ import {
 import { TvQrLoginScreen } from './TvQrLoginScreen';
 import { TvScreensaverOverlay } from './TvScreensaverOverlay';
 import { TvAlbumView, TvArtistView } from './TvEntityViews';
+import {
+  TvUpdateModal,
+  TvUpdateSettingsCard,
+  useTvUpdateChecker,
+} from './TvUpdateModal';
 import { getPlaybackTimeSec } from '../utils/playbackClock';
 import {
   formatBytes,
@@ -85,6 +90,7 @@ import {
   getCachedGlobalLyricOffset,
 } from '../services/lyricOffsets';
 import type {
+  AppLanguage,
   AppPreferences,
   ArtistAlbum,
   ArtistSummary,
@@ -163,11 +169,22 @@ function saveTvResumeSnapshot(snapshot: TvResumeSnapshot): void {
   }
 }
 
+function detectLowEndTvHardware(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const isTvDevice = /\b(AFT|AFTT|AFTS|AFTMM|AFTKM|AFTB|SmartTV|SMART-TV|Android TV|GoogleTV|CrKey|Tizen|Web0S|webOS|BRAVIA|MiBox|MIBOX|SHIELD|Roku|Viera|NetCast|MeloDixTV)\b/i.test(ua);
+  const cores = typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 8;
+  const mem = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : 8;
+  return (isTvDevice && (cores <= 4 || mem <= 3)) || mem <= 2 || cores <= 2;
+}
+
 function loadTvLocalPrefs(): TvLocalPrefs {
+  const defaultPerfMode: TvPerformanceMode = detectLowEndTvHardware() ? 'performance' : 'balanced';
   if (typeof window === 'undefined') {
     return {
       videoClipsEnabled: true,
-      performanceMode: 'balanced',
+      performanceMode: defaultPerfMode,
       infiniteRadio: true,
       screensaverMinutes: 5,
       recentSearches: [],
@@ -178,7 +195,7 @@ function loadTvLocalPrefs(): TvLocalPrefs {
     if (!raw) {
       return {
         videoClipsEnabled: true,
-        performanceMode: 'balanced',
+        performanceMode: defaultPerfMode,
         infiniteRadio: true,
         screensaverMinutes: 5,
         recentSearches: [],
@@ -190,7 +207,12 @@ function loadTvLocalPrefs(): TvLocalPrefs {
       ss === 0 || ss === 2 || ss === 5 || ss === 10 ? ss : 5;
     return {
       videoClipsEnabled: parsed.videoClipsEnabled !== false,
-      performanceMode: parsed.performanceMode === 'performance' ? 'performance' : 'balanced',
+      performanceMode:
+        parsed.performanceMode === 'performance'
+          ? 'performance'
+          : parsed.performanceMode === 'balanced'
+            ? 'balanced'
+            : defaultPerfMode,
       infiniteRadio: parsed.infiniteRadio !== false,
       screensaverMinutes,
       recentSearches: Array.isArray(parsed.recentSearches)
@@ -584,7 +606,7 @@ const TvTrackCard = memo(function TvTrackCard({
       onClick={onSelect}
       className={`tv-focus group ${
         fluid ? 'w-full' : 'w-[196px] sm:w-[216px] xl:w-[240px] shrink-0'
-      } text-left rounded-2xl p-3 transition-[transform,background-color] duration-150 will-change-transform ${
+      } text-left rounded-2xl p-3 transition-[transform,background-color] duration-150 ${
         isActive
           ? 'bg-white/[0.13] ring-1 ring-white/40'
           : 'bg-white/[0.045] hover:bg-white/[0.1]'
@@ -644,6 +666,32 @@ const TvPlaylistMosaic = memo(function TvPlaylistMosaic({
   );
 });
 
+const TvHeaderClock = memo(function TvHeaderClock({ language }: { language: AppLanguage }) {
+  const [text, setText] = useState(() =>
+    new Date().toLocaleTimeString(language === 'en' ? 'en-US' : 'es-ES', {
+      hour: '2-digit',
+      minute: '2-digit',
+    }),
+  );
+  useEffect(() => {
+    const update = () => {
+      const next = new Date().toLocaleTimeString(language === 'en' ? 'en-US' : 'es-ES', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setText((prev) => (prev === next ? prev : next));
+    };
+    update();
+    const id = window.setInterval(update, 30_000);
+    return () => window.clearInterval(id);
+  }, [language]);
+  return (
+    <span className="hidden xl:inline font-mono text-base tabular-nums text-white/75 pr-2">
+      {text}
+    </span>
+  );
+});
+
 /** Spatial D-Pad navigation helper: prefers staying inside horizontal carousels on Left/Right for crisp TV feel. */
 function pickBestSpatialCandidate(
   candidates: HTMLElement[],
@@ -653,12 +701,34 @@ function pickBestSpatialCandidate(
   const from = current.getBoundingClientRect();
   const fromCx = from.left + from.width / 2;
   const fromCy = from.top + from.height / 2;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 1080;
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1920;
+
+  // Read all bounding boxes in a single batched pass to prevent layout thrashing
+  const rects: Array<{ el: HTMLElement; rect: DOMRect }> = new Array(candidates.length);
+  for (let i = 0; i < candidates.length; i += 1) {
+    rects[i] = { el: candidates[i], rect: candidates[i].getBoundingClientRect() };
+  }
 
   let best: HTMLElement | null = null;
   let bestScore = Infinity;
 
-  for (const el of candidates) {
-    const rect = el.getBoundingClientRect();
+  for (let i = 0; i < rects.length; i += 1) {
+    const { el, rect } = rects[i];
+    if (rect.width === 0 || rect.height === 0) continue;
+    // Skip elements very far outside the active viewport band on vertical jumps
+    if (
+      (direction === 'ArrowUp' || direction === 'ArrowDown') &&
+      (rect.bottom < -vh * 0.75 || rect.top > vh * 1.75)
+    ) {
+      continue;
+    }
+    if (
+      (direction === 'ArrowLeft' || direction === 'ArrowRight') &&
+      (rect.right < -vw * 0.75 || rect.left > vw * 1.75)
+    ) {
+      continue;
+    }
     const toCx = rect.left + rect.width / 2;
     const toCy = rect.top + rect.height / 2;
     const dx = toCx - fromCx;
@@ -861,6 +931,17 @@ export function TvModeView({
   }, [currentUser]);
 
   const showQrGate = (!currentUser && authReady && !qrDismissed) || (!currentUser && forceQrOpen);
+  const tvUpdate = useTvUpdateChecker(true);
+  const [tvUpdateModalOpen, setTvUpdateModalOpen] = useState(false);
+  const [tvUpdateDismissed, setTvUpdateDismissed] = useState(false);
+
+  // Auto-open the TV update modal once when a newer release is found (never over the QR login screen)
+  useEffect(() => {
+    if (tvUpdate.hasUpdate && !tvUpdateDismissed && !showQrGate && !settingsOpen && !screensaverActive) {
+      setTvUpdateModalOpen(true);
+    }
+  }, [tvUpdate.hasUpdate, tvUpdateDismissed, showQrGate, settingsOpen, screensaverActive]);
+
   const [backdropError, setBackdropError] = useState(false);
   const [backdropUseOriginal, setBackdropUseOriginal] = useState(false);
   const [videoClipId, setVideoClipId] = useState<string | null>(null);
@@ -1216,12 +1297,7 @@ export function TvModeView({
     };
   }, [shouldMountClip, videoClipId, videoClipDurationSec, syncClipToAudio]);
 
-  const [clockText, setClockText] = useState(() =>
-    new Date().toLocaleTimeString(preferences.language === 'en' ? 'en-US' : 'es-ES', {
-      hour: '2-digit',
-      minute: '2-digit',
-    }),
-  );
+  const [greetingHour, setGreetingHour] = useState(() => new Date().getHours());
 
   // Offline tracks snapshot for Biblioteca card
   const [offlineTracks, setOfflineTracks] = useState(() => getOfflineTracksList());
@@ -1291,20 +1367,14 @@ export function TvModeView({
     setBackdropError(false);
   }, [currentTrack?.coverUrl]);
 
-  // Live clock
+  // Update greeting hour only once every 5 minutes (clock itself lives inside isolated TvHeaderClock)
   useEffect(() => {
-    const updateClock = () => {
-      setClockText(
-        new Date().toLocaleTimeString(preferences.language === 'en' ? 'en-US' : 'es-ES', {
-          hour: '2-digit',
-          minute: '2-digit',
-        }),
-      );
-    };
-    updateClock();
-    const id = window.setInterval(updateClock, 20_000);
+    const id = window.setInterval(() => {
+      const h = new Date().getHours();
+      setGreetingHour((prev) => (prev === h ? prev : h));
+    }, 300_000);
     return () => window.clearInterval(id);
-  }, [preferences.language]);
+  }, []);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -1726,11 +1796,10 @@ export function TvModeView({
   const nextUpTrack = upcomingQueueTracks[0] ?? null;
 
   const greetingText = useMemo(() => {
-    const h = new Date().getHours();
-    if (h >= 5 && h < 12) return copy.greetingMorning;
-    if (h >= 12 && h < 20) return copy.greetingAfternoon;
+    if (greetingHour >= 5 && greetingHour < 12) return copy.greetingMorning;
+    if (greetingHour >= 12 && greetingHour < 20) return copy.greetingAfternoon;
     return copy.greetingEvening;
-  }, [clockText, copy.greetingMorning, copy.greetingAfternoon, copy.greetingEvening]);
+  }, [greetingHour, copy.greetingMorning, copy.greetingAfternoon, copy.greetingEvening]);
 
   const quickAccessItems = useMemo(() => {
     const items: Array<{
@@ -1819,8 +1888,8 @@ export function TvModeView({
     tab === 'nowplaying' && Boolean(currentTrack) && !controlsVisible && !settingsOpen && !queueOpen;
 
   useEffect(() => {
-    if (!isStageIdle || preferences.reducedMotion) {
-      setBurnInOffset({ x: 0, y: 0 });
+    if (!isStageIdle || preferences.reducedMotion || isLowPower) {
+      setBurnInOffset((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }));
       return;
     }
     const points = [
@@ -1834,27 +1903,27 @@ export function TvModeView({
     const id = window.setInterval(() => {
       step = (step + 1) % points.length;
       setBurnInOffset(points[step]);
-    }, 45_000);
+    }, 60_000);
     return () => window.clearInterval(id);
-  }, [isStageIdle, preferences.reducedMotion]);
+  }, [isStageIdle, preferences.reducedMotion, isLowPower]);
 
-  // Persist "Continue where you left off" snapshot (track + active queue/playlist) on change & every 15s while playing
+  // Persist "Continue where you left off" snapshot quietly (avoid re-rendering TV root every 15s while playing!)
   useEffect(() => {
     if (!currentTrack) return;
-    const persist = () => {
+    const persist = (updateState: boolean) => {
       const snap: TvResumeSnapshot = {
         track: currentTrack,
         positionSec: Math.floor(getPlaybackTimeSec()),
         savedAtMs: Date.now(),
-        queue: effectiveQueue.slice(0, 40),
+        queue: effectiveQueue.slice(0, 30),
         collectionTitle: activeCollection?.title,
       };
       saveTvResumeSnapshot(snap);
-      setResumeSnapshot(snap);
+      if (updateState) setResumeSnapshot(snap);
     };
-    persist();
+    persist(!isPlaying);
     if (!isPlaying) return;
-    const id = window.setInterval(persist, 15_000);
+    const id = window.setInterval(() => persist(false), 30_000);
     return () => window.clearInterval(id);
   }, [currentTrack?.id, isPlaying, effectiveQueue, activeCollection?.title]);
 
@@ -2413,13 +2482,13 @@ export function TvModeView({
         [data-tv-focusable="true"]:focus {
           outline: 3px solid rgba(255, 255, 255, 0.96);
           outline-offset: 3px;
-          box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62);
+          ${isLowPower ? '' : 'box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5);'}
           z-index: 10;
         }
         ${
-          preferences.reducedMotion
+          preferences.reducedMotion || isLowPower
             ? ''
-            : `.tv-focus:focus { transform: scale(1.04); }`
+            : `.tv-focus:focus { transform: scale(1.035); will-change: transform; }`
         }
         [data-tv-focusable="true"][type="text"]:focus,
         [data-tv-focusable="true"][type="search"]:focus,
@@ -2440,10 +2509,12 @@ export function TvModeView({
         }
         .tv-cv-section {
           content-visibility: auto;
+          contain: layout style paint;
           contain-intrinsic-size: auto 340px;
         }
         .tv-cv-row {
           content-visibility: auto;
+          contain: layout style paint;
           contain-intrinsic-size: auto 76px;
         }
         @keyframes tvEqPulse {
@@ -2458,28 +2529,33 @@ export function TvModeView({
       {/* Cinematic Now Playing backdrop: silky HD ambient glow + muted official video clip OR crisp unstretched HD artwork */}
       {tab === 'nowplaying' && currentTrack && (
         <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#060409]">
-          {/* Layer 1: ultra-smooth ambient blur wash (simplified in High-Speed TV mode to save GPU) */}
-          {stageHdCoverUrl && !backdropError && (
-            <img
-              key={`ambient-${stageHdCoverUrl}`}
-              src={stageHdCoverUrl}
-              alt=""
-              referrerPolicy="no-referrer"
-              onError={() => {
-                if (!backdropUseOriginal && currentTrack.coverUrl && stageHdCoverUrl !== currentTrack.coverUrl) {
-                  setBackdropUseOriginal(true);
-                } else {
-                  setBackdropError(true);
-                }
+          {/* Layer 1: zero-blur ambient glow on low-power TVs; lightweight GPU-cheap wash otherwise */}
+          {isLowPower ? (
+            <div
+              className="h-full w-full"
+              style={{
+                background: `radial-gradient(circle at 68% 36%, rgba(${dominantRgb.r}, ${dominantRgb.g}, ${dominantRgb.b}, 0.42) 0%, transparent 58%), radial-gradient(circle at 20% 78%, rgba(${dominantRgb.r}, ${dominantRgb.g}, ${dominantRgb.b}, 0.24) 0%, transparent 60%), #060409`,
               }}
-              className={`h-full w-full object-cover object-center scale-125 will-change-transform transform-gpu transition-opacity duration-700 ${
-                isLowPower
-                  ? 'brightness-[0.22] saturate-[1.15]'
-                  : preferences.reducedMotion
-                    ? 'brightness-[0.36] saturate-[1.25] blur-[22px]'
-                    : 'brightness-[0.38] saturate-[1.3] blur-[40px]'
-              }`}
             />
+          ) : (
+            stageHdCoverUrl && !backdropError && (
+              <img
+                key={`ambient-${stageHdCoverUrl}`}
+                src={stageHdCoverUrl}
+                alt=""
+                loading="eager"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                onError={() => {
+                  if (!backdropUseOriginal && currentTrack.coverUrl && stageHdCoverUrl !== currentTrack.coverUrl) {
+                    setBackdropUseOriginal(true);
+                  } else {
+                    setBackdropError(true);
+                  }
+                }}
+                className="h-full w-full object-cover object-center scale-110 transition-opacity duration-500 brightness-[0.34] saturate-[1.2] blur-[14px]"
+              />
+            )
           )}
 
           {/* Layer 2A: Muted looping official music video clip (stays mounted on pause so it never restarts; fades in after YouTube controls clear) */}
@@ -2534,15 +2610,19 @@ export function TvModeView({
                 title="Video clip"
                 allow="autoplay; encrypted-media; picture-in-picture"
                 tabIndex={-1}
-                className="pointer-events-none absolute top-[55%] left-1/2 -translate-x-1/2 -translate-y-1/2 w-[122vw] h-[122vh] min-w-[216.89vh] min-h-[68.625vw] border-0 brightness-[0.95] contrast-[1.05] saturate-[1.08]"
+                className="pointer-events-none absolute top-[55%] left-1/2 -translate-x-1/2 -translate-y-1/2 w-[122vw] h-[122vh] min-w-[216.89vh] min-h-[68.625vw] border-0"
               />
             </div>
           )}
 
           {/* Layer 2B: Razor-sharp unstretched HD cover floating cleanly on the right (shown when no clip, clip disabled, loading, or paused) */}
           {(!shouldShowClip || !clipFrameVisible) && !showLyricsOnStage && stageHdCoverUrl && !backdropError && (
-            <div className="absolute inset-y-0 right-[6vw] lg:right-[8vw] flex items-center justify-end py-16 transition-opacity duration-500">
-              <div className="relative h-[52vh] w-[52vh] lg:h-[62vh] lg:w-[62vh] max-w-[44vw] max-h-[44vw] rounded-[28px] overflow-hidden shadow-[0_32px_96px_rgba(0,0,0,0.75)] ring-1 ring-white/15 transition-all duration-700">
+            <div className="absolute inset-y-0 right-[6vw] lg:right-[8vw] flex items-center justify-end py-16 transition-opacity duration-300">
+              <div
+                className={`relative h-[52vh] w-[52vh] lg:h-[62vh] lg:w-[62vh] max-w-[44vw] max-h-[44vw] rounded-[28px] overflow-hidden ring-1 ring-white/15 ${
+                  isLowPower ? '' : 'shadow-[0_14px_34px_rgba(0,0,0,0.58)]'
+                }`}
+              >
                 <img
                   key={`hero-hd-${stageHdCoverUrl}`}
                   src={stageHdCoverUrl}
@@ -2558,7 +2638,7 @@ export function TvModeView({
 
           {/* Legibility vignette scrims (clean bottom gradient also masks any burned-in original clip subtitles) */}
           <div
-            className="absolute inset-0 transition-all duration-500"
+            className="absolute inset-0 transition-opacity duration-300"
             style={{
               background: showLyricsOnStage && isClipActiveOnStage
                 ? 'linear-gradient(180deg, rgba(6,4,10,0.22) 0%, rgba(6,4,10,0.02) 38%, rgba(6,4,10,0.68) 72%, rgba(6,4,10,0.96) 100%)'
@@ -2642,9 +2722,7 @@ export function TvModeView({
               <span>{formatSleepTimerRemaining(sleepRemainingMs)}</span>
             </button>
           )}
-          <span className="hidden xl:inline font-mono text-base tabular-nums text-white/75 pr-2">
-            {clockText}
-          </span>
+          <TvHeaderClock language={preferences.language} />
           {tab === 'nowplaying' ? (
             <button
               type="button"
@@ -2652,7 +2730,7 @@ export function TvModeView({
               onClick={leaveNowPlayingStage}
               title={preferences.language === 'en' ? 'Close' : 'Cerrar'}
               aria-label={preferences.language === 'en' ? 'Close Now Playing' : 'Cerrar reproducción'}
-              className="flex h-11 w-11 items-center justify-center rounded-full bg-white/14 hover:bg-white/26 text-white backdrop-blur-md transition-colors shrink-0"
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-black/55 hover:bg-black/75 border border-white/15 text-white transition-colors shrink-0"
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -2676,9 +2754,15 @@ export function TvModeView({
                 title={copy.settings}
                 aria-label={copy.settings}
                 aria-expanded={settingsOpen}
-                className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors shrink-0"
+                className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors shrink-0"
               >
                 <Settings className="h-4 w-4 lg:h-5 lg:w-5" aria-hidden="true" />
+                {tvUpdate.hasUpdate && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1.5 right-1.5 h-2.5 w-2.5 rounded-full bg-[#C084FC] ring-2 ring-[#090611]"
+                  />
+                )}
               </button>
               <button
                 type="button"
@@ -2795,7 +2879,7 @@ export function TvModeView({
                     }
                     openNowPlayingStage();
                   }}
-                  className="tv-focus group flex flex-col sm:flex-row items-start sm:items-center gap-5 rounded-3xl bg-white/[0.08] hover:bg-white/[0.13] border border-white/15 p-4 pr-7 text-left transition-[transform,background-color] duration-150 will-change-transform"
+                  className="tv-focus group flex flex-col sm:flex-row items-start sm:items-center gap-5 rounded-3xl bg-white/[0.08] hover:bg-white/[0.13] border border-white/15 p-4 pr-7 text-left transition-[transform,background-color] duration-150"
                 >
                   <TvCoverArt
                     src={resumeSnapshot.track.coverUrl}
@@ -2851,7 +2935,7 @@ export function TvModeView({
                       setOpenCollectionId(item.id);
                       setTab('library');
                     }}
-                    className="tv-focus group flex items-center gap-4 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 overflow-hidden pr-4 text-left transition-[transform,background-color] duration-150 will-change-transform min-h-[72px]"
+                    className="tv-focus group flex items-center gap-4 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 overflow-hidden pr-4 text-left transition-[transform,background-color] duration-150 min-h-[72px]"
                   >
                     <div className="h-[72px] w-[72px] shrink-0 overflow-hidden bg-[#151023] flex items-center justify-center">
                       {item.kind === 'favorites' ? (
@@ -3240,7 +3324,7 @@ export function TvModeView({
                     type="button"
                     data-tv-focusable="true"
                     onClick={() => handleOpenArtistView(searchArtist.name, searchArtist.browseId)}
-                    className="tv-focus flex items-center justify-between gap-5 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 p-5 text-left transition-[transform,background-color] duration-150 will-change-transform"
+                    className="tv-focus flex items-center justify-between gap-5 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 p-5 text-left transition-[transform,background-color] duration-150"
                   >
                     <div className="flex items-center gap-5 min-w-0">
                       <TvCoverArt
@@ -3371,7 +3455,7 @@ export function TvModeView({
                       lastFocusedCollectionIdRef.current = 'favorites';
                       setOpenCollectionId('favorites');
                     }}
-                    className="tv-focus group text-left rounded-3xl bg-white/[0.045] hover:bg-white/[0.09] border border-white/10 p-4 transition-[transform,background-color] duration-150 will-change-transform"
+                    className="tv-focus group text-left rounded-3xl bg-white/[0.045] hover:bg-white/[0.09] border border-white/10 p-4 transition-[transform,background-color] duration-150"
                   >
                     <div className="relative aspect-square w-full overflow-hidden rounded-2xl bg-gradient-to-br from-[#2B1F4C] via-[#1C1433] to-[#120D22] flex items-center justify-center">
                       <Heart
@@ -3397,7 +3481,7 @@ export function TvModeView({
                       lastFocusedCollectionIdRef.current = 'offline';
                       setOpenCollectionId('offline');
                     }}
-                    className="tv-focus group text-left rounded-3xl bg-white/[0.045] hover:bg-white/[0.09] border border-white/10 p-4 transition-[transform,background-color] duration-150 will-change-transform"
+                    className="tv-focus group text-left rounded-3xl bg-white/[0.045] hover:bg-white/[0.09] border border-white/10 p-4 transition-[transform,background-color] duration-150"
                   >
                     <div className="relative aspect-square w-full overflow-hidden rounded-2xl bg-gradient-to-br from-[#0F2B28] via-[#0B1E1D] to-[#081314] flex items-center justify-center">
                       <WifiOff className="h-1/3 w-1/3 text-[#34D399]" aria-hidden="true" />
@@ -3427,7 +3511,7 @@ export function TvModeView({
                           lastFocusedCollectionIdRef.current = pl.id;
                           setOpenCollectionId(pl.id);
                         }}
-                        className="tv-focus group text-left rounded-3xl bg-white/[0.045] hover:bg-white/[0.09] border border-white/10 p-4 transition-[transform,background-color] duration-150 will-change-transform"
+                        className="tv-focus group text-left rounded-3xl bg-white/[0.045] hover:bg-white/[0.09] border border-white/10 p-4 transition-[transform,background-color] duration-150"
                       >
                         <div className="relative aspect-square w-full overflow-hidden rounded-2xl bg-[#130E1F]">
                           <TvPlaylistMosaic mosaic={mosaic} alt={pl.name} />
@@ -3452,7 +3536,7 @@ export function TvModeView({
                       lastFocusedCollectionIdRef.current = 'recent';
                       setOpenCollectionId('recent');
                     }}
-                    className="tv-focus group text-left rounded-3xl bg-white/[0.045] hover:bg-white/[0.09] border border-white/10 p-4 transition-[transform,background-color] duration-150 will-change-transform"
+                    className="tv-focus group text-left rounded-3xl bg-white/[0.045] hover:bg-white/[0.09] border border-white/10 p-4 transition-[transform,background-color] duration-150"
                   >
                     <div className="relative aspect-square w-full overflow-hidden rounded-2xl bg-gradient-to-br from-[#232042] via-[#16142B] to-[#0D0C1A] flex items-center justify-center">
                       <Disc3 className="h-1/3 w-1/3 text-[#C4B5FD]" aria-hidden="true" />
@@ -3670,7 +3754,7 @@ export function TvModeView({
 
                 {/* Bottom-Left Cinematic Track Identity Anchor with subtle OLED burn-in shift when idle */}
                 <div
-                  className="flex flex-col pt-4 transition-transform duration-1000 will-change-transform"
+                  className="flex flex-col pt-4 transition-transform duration-1000"
                   style={
                     isStageIdle && (burnInOffset.x !== 0 || burnInOffset.y !== 0)
                       ? { transform: `translate3d(${burnInOffset.x}px, ${burnInOffset.y}px, 0)` }
@@ -3950,7 +4034,7 @@ export function TvModeView({
       {/* Bottom Mini Transport Strip (only outside Now Playing) */}
       {tab !== 'nowplaying' && currentTrack && (
         <footer className={`fixed bottom-0 inset-x-0 z-30 border-t border-white/10 ${tvPadX} py-3.5 ${
-          isLowPower ? 'bg-[#08060D]/97' : 'bg-[#08060D]/92 backdrop-blur-xl'
+          isLowPower ? 'bg-[#08060D]/98' : 'bg-[#08060D]/94 backdrop-blur-sm'
         }`}>
           <TvMiniProgressBar durationSec={durationSec} />
           <div className="max-w-[1800px] mx-auto flex items-center justify-between gap-6">
@@ -4027,7 +4111,7 @@ export function TvModeView({
           aria-modal="true"
           aria-label={copy.tvSettingsTitle}
           className={`fixed inset-0 z-[170] flex items-center justify-center p-6 ${
-            isLowPower ? 'bg-black/82' : 'bg-black/70 backdrop-blur-md'
+            isLowPower ? 'bg-black/84' : 'bg-black/74 backdrop-blur-sm'
           }`}
           onClick={() => setSettingsOpen(false)}
         >
@@ -4392,6 +4476,16 @@ export function TvModeView({
                   {preferences.reducedMotion ? copy.on : copy.off}
                 </span>
               </button>
+
+              {/* In-app TV APK Updates (no need to re-enter Downloader code) */}
+              <TvUpdateSettingsCard
+                language={preferences.language}
+                update={tvUpdate}
+                onOpenUpdateModal={() => {
+                  setSettingsOpen(false);
+                  setTvUpdateModalOpen(true);
+                }}
+              />
             </div>
 
             <div className={`flex flex-wrap items-center gap-3 pt-1 border-t border-white/10 ${canExitTvMode ? 'justify-between' : 'justify-end'}`}>
@@ -4501,6 +4595,17 @@ export function TvModeView({
           canExitTvMode={canExitTvMode}
         />
       )}
+
+      {/* Remote-friendly TV APK Update Modal */}
+      <TvUpdateModal
+        open={tvUpdateModalOpen && !showQrGate}
+        language={preferences.language}
+        update={tvUpdate}
+        onClose={() => {
+          setTvUpdateModalOpen(false);
+          setTvUpdateDismissed(true);
+        }}
+      />
     </div>
   );
 }

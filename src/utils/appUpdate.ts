@@ -79,19 +79,22 @@ export function isNewerVersion(remoteVersion: string, currentVersion: string): b
 
 export function pickPlatformDownload(
   release: ReleaseUpdateInfo,
-  options?: { isPortable?: boolean },
+  options?: { isPortable?: boolean; forceTv?: boolean },
 ): PlatformDownloadTarget {
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
   const isAndroid = isCapacitorNative() || ua.includes('android');
   const isWindows = ua.includes('windows') || ua.includes('win32') || ua.includes('win64');
   const isLinux = ua.includes('linux') && !isAndroid;
 
-  if (isAndroid && release.available && release.downloadUrl) {
-    const isTv = isSmartTvDevice();
-    const chosenUrl = isTv && release.tvDownloadUrl ? release.tvDownloadUrl : release.downloadUrl;
-    const chosenFilename = isTv && release.tvDownloadUrl ? 'MeloDix-TV.apk' : 'MeloDix.apk';
-    const chosenSize =
-      isTv && release.tvDownloadUrl ? (release.tvSizeBytes ?? release.sizeBytes ?? null) : (release.sizeBytes ?? null);
+  if (options?.forceTv || (isAndroid && release.available && release.downloadUrl)) {
+    const isTv = Boolean(options?.forceTv) || isSmartTvDevice();
+    const tvFallbackUrl =
+      'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix-TV.apk';
+    const chosenUrl = isTv ? release.tvDownloadUrl || tvFallbackUrl : release.downloadUrl;
+    const chosenFilename = isTv ? 'MeloDix-TV.apk' : 'MeloDix.apk';
+    const chosenSize = isTv
+      ? (release.tvSizeBytes ?? null)
+      : (release.sizeBytes ?? null);
     return {
       platform: 'android',
       label: isTv ? 'Android TV APK' : 'Android APK',
@@ -99,7 +102,9 @@ export function pickPlatformDownload(
       filename: chosenFilename,
       sizeBytes: chosenSize,
       isDirectAsset: true,
-      installHint: `Descarga iniciada. Cuando termine, toca la notificación o abre Archivos → Descargas y pulsa ${chosenFilename} para actualizar encima sin perder tus datos.`,
+      installHint: isTv
+        ? `Descarga iniciada. Cuando termine, abre Notificaciones o Archivos → Descargas y pulsa ${chosenFilename} para actualizar encima sin perder tus datos ni volver a escribir el código.`
+        : `Descarga iniciada. Cuando termine, toca la notificación o abre Archivos → Descargas y pulsa ${chosenFilename} para actualizar encima sin perder tus datos.`,
     };
   }
 

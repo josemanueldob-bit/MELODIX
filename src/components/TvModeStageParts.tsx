@@ -454,7 +454,7 @@ export const TvRemoteOsd = memo(function TvRemoteOsd({
       role="status"
       aria-live="polite"
       className={`pointer-events-none fixed top-24 left-1/2 -translate-x-1/2 z-[190] flex items-center gap-3 rounded-2xl border border-white/20 px-6 py-3.5 text-white shadow-[0_16px_48px_rgba(0,0,0,0.65)] ${
-        lowPower ? 'bg-[#0D0A14]/96' : 'bg-[#0D0A14]/92 backdrop-blur-md'
+        lowPower ? 'bg-[#0D0A14]/97' : 'bg-[#0D0A14]/94 backdrop-blur-sm'
       }`}
     >
       {icon}
@@ -534,14 +534,14 @@ export const TvQueueDrawer = memo(function TvQueueDrawer({
       aria-label={title}
       onClick={onClose}
       className={`fixed inset-0 z-[165] flex justify-end ${
-        lowPower ? 'bg-black/75' : 'bg-black/60 backdrop-blur-sm'
+        lowPower ? 'bg-black/78' : 'bg-black/68'
       }`}
     >
       <div
         ref={drawerRef}
         onClick={(e) => e.stopPropagation()}
         className={`h-full w-full max-w-md lg:max-w-xl border-l border-white/15 shadow-2xl shadow-black/80 flex flex-col ${
-          lowPower ? 'bg-[#0E0A16]' : 'bg-[#0E0A16]/96 backdrop-blur-xl'
+          lowPower ? 'bg-[#0E0A16]' : 'bg-[#0E0A16]/97 backdrop-blur-sm'
         }`}
       >
         <div className="shrink-0 flex flex-col gap-3 px-6 py-5 border-b border-white/10">

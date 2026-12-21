@@ -266,7 +266,7 @@ export function TvArtistView({
                     type="button"
                     data-tv-focusable="true"
                     onClick={() => onOpenAlbum(album, profile.name)}
-                    className="tv-focus w-[196px] sm:w-[216px] shrink-0 text-left rounded-2xl bg-white/[0.045] hover:bg-white/[0.1] p-3 transition-[transform,background-color] duration-150 will-change-transform"
+                    className="tv-focus w-[196px] sm:w-[216px] shrink-0 text-left rounded-2xl bg-white/[0.045] hover:bg-white/[0.1] p-3 transition-[transform,background-color] duration-150"
                   >
                     <div className="aspect-square w-full overflow-hidden rounded-xl bg-[#120D1F]">
                       {album.coverUrl ? (
@@ -310,7 +310,7 @@ export function TvArtistView({
                     type="button"
                     data-tv-focusable="true"
                     onClick={() => onOpenArtist(rel.name, rel.browseId)}
-                    className="tv-focus w-[176px] shrink-0 text-center rounded-2xl bg-white/[0.045] hover:bg-white/[0.1] p-4 transition-[transform,background-color] duration-150 will-change-transform"
+                    className="tv-focus w-[176px] shrink-0 text-center rounded-2xl bg-white/[0.045] hover:bg-white/[0.1] p-4 transition-[transform,background-color] duration-150"
                   >
                     <div className="mx-auto h-28 w-28 overflow-hidden rounded-full bg-[#151023]">
                       {rel.avatarUrl ? (
