@@ -4,7 +4,9 @@
  */
 
 const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
+const https = require('node:https');
 const net = require('node:net');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -190,9 +192,213 @@ if (!gotLock) {
     }
   });
 
+  const ALLOWED_UPDATE_HOSTS = [
+    'github.com',
+    'objects.githubusercontent.com',
+    'release-assets.githubusercontent.com',
+  ];
+
+  function isAllowedUpdateUrl(rawUrl, requireRepoPath = false) {
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase();
+      if (!ALLOWED_UPDATE_HOSTS.includes(host)) return false;
+      if (requireRepoPath || host === 'github.com') {
+        if (!parsed.pathname.toLowerCase().startsWith('/josemanueldob-bit/melodix/')) {
+          return false;
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function sanitizeUpdateFilename(rawName) {
+    const base = path.basename(String(rawName || 'MeloDix-Windows-Setup.exe'));
+    const safe = base.replace(/[^A-Za-z0-9._-]/g, '');
+    if (!safe || safe === '.' || safe === '..') return 'MeloDix-Windows-Setup.exe';
+    return safe;
+  }
+
+  function sendUpdateProgress(payload) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('melodix:update-progress', payload);
+    }
+  }
+
+  function downloadHttpsFile(url, destPath, redirectsLeft = 8) {
+    return new Promise((resolve, reject) => {
+      if (!isAllowedUpdateUrl(url, false)) {
+        reject(new Error('URL de actualización no permitida.'));
+        return;
+      }
+
+      const req = https.get(
+        url,
+        {
+          headers: {
+            'User-Agent': 'MeloDix-Desktop-Updater',
+            Accept: 'application/octet-stream,*/*',
+          },
+        },
+        (res) => {
+          const status = res.statusCode || 0;
+          if (status >= 300 && status < 400 && res.headers.location) {
+            res.resume();
+            if (redirectsLeft <= 0) {
+              reject(new Error('Demasiadas redirecciones al descargar la actualización.'));
+              return;
+            }
+            const nextUrl = new URL(res.headers.location, url).toString();
+            downloadHttpsFile(nextUrl, destPath, redirectsLeft - 1).then(resolve, reject);
+            return;
+          }
+
+          if (status < 200 || status >= 300) {
+            res.resume();
+            reject(new Error(`Error al descargar la actualización (HTTP ${status}).`));
+            return;
+          }
+
+          const totalBytes = Number(res.headers['content-length'] || 0) || 0;
+          let receivedBytes = 0;
+          let lastEmitAt = 0;
+
+          const file = fs.createWriteStream(destPath);
+          const fail = (err) => {
+            try {
+              file.close();
+            } catch {
+              // ignore
+            }
+            try {
+              if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+            } catch {
+              // ignore
+            }
+            reject(err);
+          };
+
+          res.on('data', (chunk) => {
+            receivedBytes += chunk.length;
+            const now = Date.now();
+            if (now - lastEmitAt >= 120 || (totalBytes > 0 && receivedBytes >= totalBytes)) {
+              lastEmitAt = now;
+              const percent =
+                totalBytes > 0 ? Math.min(100, Math.round((receivedBytes / totalBytes) * 100)) : null;
+              sendUpdateProgress({
+                phase: 'downloading',
+                receivedBytes,
+                totalBytes,
+                percent,
+              });
+            }
+          });
+
+          res.on('error', fail);
+          file.on('error', fail);
+          file.on('finish', () => {
+            file.close((closeErr) => {
+              if (closeErr) {
+                fail(closeErr);
+                return;
+              }
+              resolve({ receivedBytes, totalBytes });
+            });
+          });
+          res.pipe(file);
+        },
+      );
+
+      req.setTimeout(30000, () => {
+        req.destroy(new Error('Tiempo de espera agotado al descargar la actualización.'));
+      });
+      req.on('error', (err) => {
+        try {
+          if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+        } catch {
+          // ignore
+        }
+        reject(err);
+      });
+    });
+  }
+
+  let updateInProgress = false;
+
   app.whenReady().then(() => {
     ipcMain.handle('melodix:quit', () => {
       app.quit();
+    });
+    ipcMain.handle('melodix:open-external', async (_event, url) => {
+      if (isAllowedUpdateUrl(url, true)) {
+        await shell.openExternal(url);
+        return { ok: true };
+      }
+      return { ok: false, error: 'URL no permitida.' };
+    });
+    ipcMain.handle('melodix:install-update', async (_event, payload) => {
+      if (updateInProgress) {
+        return { ok: false, error: 'Ya hay una actualización en curso.' };
+      }
+      const rawUrl = payload && typeof payload.url === 'string' ? payload.url : '';
+      if (!isAllowedUpdateUrl(rawUrl, true)) {
+        return { ok: false, error: 'Enlace de actualización no válido.' };
+      }
+      const safeName = sanitizeUpdateFilename(payload && payload.filename);
+      const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
+      const updateDir =
+        isPortable && process.platform === 'win32'
+          ? app.getPath('downloads')
+          : path.join(app.getPath('temp'), 'MeloDix-Update');
+      const destPath = path.join(updateDir, safeName);
+
+      updateInProgress = true;
+      try {
+        fs.mkdirSync(updateDir, { recursive: true });
+        sendUpdateProgress({ phase: 'downloading', receivedBytes: 0, totalBytes: 0, percent: 0 });
+        await downloadHttpsFile(rawUrl, destPath);
+
+        const stat = fs.statSync(destPath);
+        if (!stat || stat.size < 1024 * 100) {
+          throw new Error('El archivo descargado parece incompleto.');
+        }
+
+        if (process.platform === 'win32' && !isPortable && safeName.toLowerCase().endsWith('.exe')) {
+          sendUpdateProgress({ phase: 'launching', receivedBytes: stat.size, totalBytes: stat.size, percent: 100 });
+          const child = spawn(destPath, [], {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: false,
+          });
+          child.unref();
+          setTimeout(() => {
+            app.quit();
+          }, 450);
+          return { ok: true, mode: 'installer', path: destPath };
+        }
+
+        if (process.platform === 'linux' && safeName.toLowerCase().endsWith('.appimage')) {
+          try {
+            fs.chmodSync(destPath, 0o755);
+          } catch {
+            // ignore chmod failure
+          }
+        }
+
+        shell.showItemInFolder(destPath);
+        sendUpdateProgress({ phase: 'done', receivedBytes: stat.size, totalBytes: stat.size, percent: 100 });
+        return { ok: true, mode: 'downloaded', path: destPath };
+      } catch (err) {
+        const message = err && err.message ? err.message : 'No se pudo descargar la actualización.';
+        sendUpdateProgress({ phase: 'error', receivedBytes: 0, totalBytes: 0, percent: null, message });
+        return { ok: false, error: message };
+      } finally {
+        updateInProgress = false;
+      }
     });
     ipcMain.handle('melodix:discord-config', (_event, config) => {
       return discordRpc.setConfig(config || {});

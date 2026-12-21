@@ -18,14 +18,19 @@ export interface ReleaseUpdateInfo {
   desktopWindowsUrl?: string;
   desktopPortableUrl?: string;
   desktopLinuxUrl?: string;
+  desktopWindowsSizeBytes?: number | null;
+  desktopPortableSizeBytes?: number | null;
+  desktopLinuxSizeBytes?: number | null;
   releaseNotes?: string;
   publishedAt?: string | null;
 }
 
 export interface PlatformDownloadTarget {
+  platform: 'android' | 'windows-setup' | 'windows-portable' | 'linux' | 'other';
   label: string;
   url: string;
   filename: string;
+  sizeBytes: number | null;
   isDirectAsset: boolean;
   installHint: string;
 }
@@ -70,7 +75,10 @@ export function isNewerVersion(remoteVersion: string, currentVersion: string): b
   return compareVersions(remoteVersion, currentVersion) > 0;
 }
 
-export function pickPlatformDownload(release: ReleaseUpdateInfo): PlatformDownloadTarget {
+export function pickPlatformDownload(
+  release: ReleaseUpdateInfo,
+  options?: { isPortable?: boolean },
+): PlatformDownloadTarget {
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
   const isAndroid = isCapacitorNative() || ua.includes('android');
   const isWindows = ua.includes('windows') || ua.includes('win32') || ua.includes('win64');
@@ -78,38 +86,61 @@ export function pickPlatformDownload(release: ReleaseUpdateInfo): PlatformDownlo
 
   if (isAndroid && release.available && release.downloadUrl) {
     return {
+      platform: 'android',
       label: 'Android APK',
       url: release.downloadUrl,
       filename: 'MeloDix.apk',
+      sizeBytes: release.sizeBytes ?? null,
       isDirectAsset: true,
-      installHint: 'Descarga iniciada. Abre MeloDix.apk para instalar la nueva versión.',
+      installHint:
+        'Descarga iniciada. Cuando termine, toca la notificación o abre Archivos → Descargas y pulsa MeloDix.apk para actualizar encima sin perder tus datos.',
+    };
+  }
+
+  if (isWindows && options?.isPortable && release.desktopAvailable && release.desktopPortableUrl) {
+    return {
+      platform: 'windows-portable',
+      label: 'Windows Portable',
+      url: release.desktopPortableUrl,
+      filename: 'MeloDix-Windows-Portable.exe',
+      sizeBytes: release.desktopPortableSizeBytes ?? null,
+      isDirectAsset: true,
+      installHint:
+        'Descarga completada. Sustituye tu archivo MeloDix-Windows-Portable.exe anterior por el nuevo y ábrelo.',
     };
   }
 
   if (isWindows && release.desktopAvailable && release.desktopWindowsUrl) {
     return {
+      platform: 'windows-setup',
       label: 'Windows Setup',
       url: release.desktopWindowsUrl,
       filename: 'MeloDix-Windows-Setup.exe',
+      sizeBytes: release.desktopWindowsSizeBytes ?? null,
       isDirectAsset: true,
-      installHint: 'Descarga iniciada. Ejecuta MeloDix-Windows-Setup.exe para actualizar.',
+      installHint:
+        'Descarga iniciada. Cierra MeloDix y ejecuta MeloDix-Windows-Setup.exe desde Descargas para completar la actualización.',
     };
   }
 
   if (isLinux && release.desktopAvailable && release.desktopLinuxUrl) {
     return {
+      platform: 'linux',
       label: 'Linux AppImage',
       url: release.desktopLinuxUrl,
       filename: 'MeloDix-Linux.AppImage',
+      sizeBytes: release.desktopLinuxSizeBytes ?? null,
       isDirectAsset: true,
       installHint: 'Descarga iniciada. Sustituye tu AppImage anterior por la nueva versión.',
     };
   }
 
   return {
+    platform: 'other',
     label: 'GitHub Releases',
     url: release.releasesPageUrl || release.downloadUrl,
     filename: '',
+    sizeBytes: null,
     isDirectAsset: false,
     installHint: 'Abriendo la página oficial de descarga para instalar la última versión.',
   };
@@ -122,6 +153,7 @@ export function formatReleaseNotesPreview(body?: string): string[] {
     .map((line) => line.trim())
     .filter((line) => line.length > 0 && !line.startsWith('#'))
     .map((line) => line.replace(/^[-*•]\s+/, '').replace(/\*\*/g, '').replace(/`/g, ''))
+    .filter((line) => !/^(android|windows|linux)\s*(\([^)]*\))?\s*:\s*melodix/i.test(line))
     .filter((line) => line.length >= 4 && line.length <= 140)
     .slice(0, 4);
 }

@@ -4,7 +4,21 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowUpCircle, CheckCircle2, Download, RefreshCw, X } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowUpCircle,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  RefreshCw,
+  X,
+} from 'lucide-react';
+import {
+  getDesktopBridge,
+  isCapacitorNative,
+  isElectronDesktop,
+  type DesktopUpdateProgress,
+} from '../services/platform';
 import {
   formatReleaseNotesPreview,
   getCurrentAppVersion,
@@ -19,7 +33,7 @@ interface AppUpdateModalProps {
   onOpenDownloads?: () => void;
 }
 
-function formatSizeMb(bytes: number | null): string | null {
+function formatSizeMb(bytes: number | null | undefined): string | null {
   if (!bytes || bytes <= 0) return null;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
@@ -44,7 +58,17 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
   const [splashCleared, setSplashCleared] = useState(reducedMotion);
   const [dismissed, setDismissed] = useState(false);
   const [actionStatus, setActionStatus] = useState<string>('');
+  const [statusTone, setStatusTone] = useState<'info' | 'error'>('info');
   const [applyingSw, setApplyingSw] = useState(false);
+  const [checkingWebUpdate, setCheckingWebUpdate] = useState(false);
+  const [desktopUpdating, setDesktopUpdating] = useState(false);
+  const [desktopProgress, setDesktopProgress] = useState<DesktopUpdateProgress | null>(null);
+  const [downloadStarted, setDownloadStarted] = useState(false);
+
+  const isElectron = isElectronDesktop();
+  const isAndroidNative = isCapacitorNative();
+  const desktopBridge = isElectron ? getDesktopBridge() : null;
+  const canUseDesktopUpdater = Boolean(desktopBridge?.installUpdate);
 
   // Wait until the 3-second entrance splash finishes so the prompt never overlaps it
   useEffect(() => {
@@ -57,6 +81,31 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
     }, 3250);
     return () => window.clearTimeout(timer);
   }, [reducedMotion]);
+
+  // Subscribe to Electron in-app updater progress events
+  useEffect(() => {
+    if (!desktopBridge?.onUpdateProgress) return;
+    return desktopBridge.onUpdateProgress((progress) => {
+      setDesktopProgress(progress);
+      if (progress.phase === 'launching') {
+        setStatusTone('info');
+        setActionStatus('Descarga completada. Abriendo instalador y cerrando MeloDix...');
+      } else if (progress.phase === 'done') {
+        setDesktopUpdating(false);
+        setDownloadStarted(true);
+        setStatusTone('info');
+        setActionStatus(
+          'Descarga completada. Se ha abierto la carpeta con la nueva versión para que la ejecutes.',
+        );
+      } else if (progress.phase === 'error') {
+        setDesktopUpdating(false);
+        setStatusTone('error');
+        setActionStatus(
+          progress.message || 'No se pudo descargar la actualización dentro de la app.',
+        );
+      }
+    });
+  }, [desktopBridge]);
 
   // Check GitHub Releases every single time the user enters the app
   useEffect(() => {
@@ -151,8 +200,9 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
   const visible = splashCleared && hasUpdate && !dismissed;
 
   const handleDismiss = useCallback(() => {
+    if (desktopUpdating) return;
     setDismissed(true);
-  }, []);
+  }, [desktopUpdating]);
 
   useEffect(() => {
     if (!visible) return;
@@ -167,53 +217,187 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
 
   if (!visible) return null;
 
-  const platformTarget = releaseUpdate ? pickPlatformDownload(releaseUpdate) : null;
-  const sizeLabel = releaseUpdate ? formatSizeMb(releaseUpdate.sizeBytes) : null;
+  const platformTarget = releaseUpdate
+    ? pickPlatformDownload(releaseUpdate, { isPortable: Boolean(desktopBridge?.isPortable) })
+    : null;
+  const sizeLabel = platformTarget
+    ? formatSizeMb(platformTarget.sizeBytes)
+    : releaseUpdate
+      ? formatSizeMb(releaseUpdate.sizeBytes)
+      : null;
   const notesPreview = releaseUpdate ? formatReleaseNotesPreview(releaseUpdate.releaseNotes) : [];
+
+  const applyServiceWorker = (worker: ServiceWorker) => {
+    setApplyingSw(true);
+    setStatusTone('info');
+    setActionStatus('Instalando actualización y reiniciando MeloDix...');
+    const reloadOnSwitch = () => {
+      window.location.reload();
+    };
+    try {
+      if (typeof navigator !== 'undefined' && navigator.serviceWorker?.addEventListener) {
+        navigator.serviceWorker.addEventListener('controllerchange', reloadOnSwitch, {
+          once: true,
+        });
+      }
+      worker.postMessage({ type: 'SKIP_WAITING' });
+    } catch {
+      // Reload fallback runs right below
+    }
+    window.setTimeout(() => {
+      window.location.reload();
+    }, 1500);
+  };
+
+  const handleWebCheckAndUpdate = async () => {
+    setCheckingWebUpdate(true);
+    setStatusTone('info');
+    setActionStatus('Comprobando si la nueva versión web está lista...');
+    try {
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) {
+          await reg.update().catch(() => {});
+          if (reg.waiting) {
+            setWaitingWorker(reg.waiting);
+            applyServiceWorker(reg.waiting);
+            return;
+          }
+          if (reg.installing) {
+            const installing = reg.installing;
+            await new Promise<void>((resolve) => {
+              const timeout = window.setTimeout(resolve, 4500);
+              installing.addEventListener('statechange', () => {
+                if (installing.state === 'installed' || installing.state === 'redundant') {
+                  window.clearTimeout(timeout);
+                  resolve();
+                }
+              });
+            });
+            if (reg.waiting) {
+              setWaitingWorker(reg.waiting);
+              applyServiceWorker(reg.waiting);
+              return;
+            }
+          }
+        }
+      }
+      setStatusTone('info');
+      setActionStatus(
+        'La versión web aún no se ha actualizado en el servidor. Recarga la página en unos minutos o pulsa «Descargar» para instalar la app.',
+      );
+    } finally {
+      setCheckingWebUpdate(false);
+    }
+  };
 
   const handleInstallUpdate = () => {
     if (waitingWorker) {
-      setApplyingSw(true);
-      setActionStatus('Instalando actualización y reiniciando MeloDix...');
-      const reloadOnSwitch = () => {
-        window.location.reload();
-      };
-      try {
-        if (typeof navigator !== 'undefined' && navigator.serviceWorker?.addEventListener) {
-          navigator.serviceWorker.addEventListener('controllerchange', reloadOnSwitch, { once: true });
-        }
-        waitingWorker.postMessage({ type: 'SKIP_WAITING' });
-      } catch {
-        // Reload fallback runs right below
+      applyServiceWorker(waitingWorker);
+      return;
+    }
+
+    // 1. Electron desktop: real in-app download + progress + auto-launch installer + quit
+    if (canUseDesktopUpdater && desktopBridge?.installUpdate && platformTarget?.isDirectAsset) {
+      setDesktopUpdating(true);
+      setStatusTone('info');
+      setDesktopProgress({ phase: 'downloading', receivedBytes: 0, totalBytes: 0, percent: 0 });
+      setActionStatus(`Descargando ${platformTarget.filename}...`);
+      void desktopBridge
+        .installUpdate({
+          url: platformTarget.url,
+          filename: platformTarget.filename,
+        })
+        .then((res) => {
+          if (!res?.ok) {
+            setDesktopUpdating(false);
+            setStatusTone('error');
+            setActionStatus(
+              res?.error ||
+                'No se pudo actualizar automáticamente. Pulsa «Descargar» para bajarla desde el navegador.',
+            );
+          }
+        })
+        .catch(() => {
+          setDesktopUpdating(false);
+          setStatusTone('error');
+          setActionStatus(
+            'No se pudo actualizar automáticamente. Pulsa «Descargar» para bajarla desde el navegador.',
+          );
+        });
+      return;
+    }
+
+    // 2. Web / PWA (not native Android, not Electron): check SW first instead of looping downloads
+    if (!isElectron && !isAndroidNative) {
+      void handleWebCheckAndUpdate();
+      return;
+    }
+
+    // 3. Android APK or fallback external download
+    if (platformTarget) {
+      triggerFileDownload(platformTarget.url, platformTarget.filename);
+      setDownloadStarted(true);
+      setStatusTone('info');
+      setActionStatus(platformTarget.installHint);
+    }
+  };
+
+  const handleDownloadClick = () => {
+    if (!platformTarget) {
+      if (onOpenDownloads) {
+        setDismissed(true);
+        onOpenDownloads();
       }
-      window.setTimeout(() => {
-        window.location.reload();
-      }, 1500);
       return;
     }
-
-    if (platformTarget) {
+    if (isElectron && desktopBridge?.openExternalUpdate) {
+      void desktopBridge.openExternalUpdate(platformTarget.url).then((res) => {
+        if (!res?.ok) {
+          triggerFileDownload(platformTarget.url, platformTarget.filename);
+        }
+      });
+    } else {
       triggerFileDownload(platformTarget.url, platformTarget.filename);
-      setActionStatus(platformTarget.installHint);
     }
+    setDownloadStarted(true);
+    setStatusTone('info');
+    setActionStatus(platformTarget.installHint);
   };
 
-  const handleDownloadOnly = () => {
-    if (platformTarget) {
-      triggerFileDownload(platformTarget.url, platformTarget.filename);
-      setActionStatus(platformTarget.installHint);
-      return;
-    }
-    if (onOpenDownloads) {
-      setDismissed(true);
-      onOpenDownloads();
-    }
-  };
+  const isBusy = applyingSw || checkingWebUpdate || desktopUpdating;
+  const percent = desktopProgress?.percent ?? null;
 
-  const handleOpenDownloadsPortal = () => {
-    setDismissed(true);
-    onOpenDownloads?.();
-  };
+  let primaryLabel = 'Instalar actualización';
+  if (applyingSw) {
+    primaryLabel = 'Instalando...';
+  } else if (checkingWebUpdate) {
+    primaryLabel = 'Comprobando...';
+  } else if (desktopUpdating) {
+    primaryLabel =
+      desktopProgress?.phase === 'launching'
+        ? 'Abriendo instalador...'
+        : percent !== null
+          ? `Descargando ${percent}%...`
+          : 'Descargando...';
+  } else if (!waitingWorker && canUseDesktopUpdater && platformTarget?.isDirectAsset) {
+    primaryLabel =
+      platformTarget.platform === 'windows-setup'
+        ? 'Descargar e instalar ahora'
+        : 'Descargar nueva versión';
+  } else if (!waitingWorker && isAndroidNative && platformTarget?.isDirectAsset) {
+    primaryLabel = downloadStarted ? 'Volver a descargar APK' : 'Descargar e instalar APK';
+  } else if (!waitingWorker && !isElectron && !isAndroidNative) {
+    primaryLabel = 'Actualizar ahora';
+  }
+
+  const descriptionText = waitingWorker
+    ? 'Se ha descargado una nueva versión de la aplicación web. ¿Quieres instalarla ahora para aplicar los cambios?'
+    : canUseDesktopUpdater && platformTarget?.platform === 'windows-setup'
+      ? 'La nueva versión se descargará aquí mismo, se abrirá el instalador y MeloDix se cerrará para actualizarse correctamente.'
+      : isAndroidNative
+        ? 'Pulsa para descargar MeloDix.apk. Al terminar, ábrelo desde tus notificaciones o Descargas para actualizar encima sin perder tus datos.'
+        : 'Hay una nueva versión disponible. Pulsa actualizar para comprobar la web o descárgala directamente para tu dispositivo.';
 
   return (
     <div
@@ -249,8 +433,9 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
           <button
             type="button"
             onClick={handleDismiss}
+            disabled={desktopUpdating}
             aria-label="Cerrar aviso de actualización"
-            className="p-1.5 rounded-full text-[#A79EC4] hover:text-white hover:bg-white/10 transition-colors shrink-0"
+            className="p-1.5 rounded-full text-[#A79EC4] hover:text-white hover:bg-white/10 transition-colors shrink-0 disabled:opacity-40"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -275,11 +460,7 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
           )}
         </div>
 
-        <p className="text-xs sm:text-[13px] text-[#CFC6E8] leading-relaxed">
-          {releaseUpdate
-            ? 'Hay una nueva versión disponible. ¿Quieres instalar la actualización, descargarla ahora o continuar sin actualizar?'
-            : 'Se ha descargado una nueva versión de la aplicación web. ¿Quieres instalarla ahora para aplicar los cambios?'}
-        </p>
+        <p className="text-xs sm:text-[13px] text-[#CFC6E8] leading-relaxed">{descriptionText}</p>
 
         {notesPreview.length > 0 && (
           <ul className="rounded-xl border border-white/10 bg-black/25 px-3.5 py-2.5 space-y-1.5 text-xs text-[#CFC6E8]">
@@ -292,9 +473,41 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
           </ul>
         )}
 
+        {desktopUpdating && (
+          <div className="space-y-1.5">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#9333EA] to-[#C084FC] transition-[width] duration-150"
+                style={{ width: `${percent !== null ? Math.max(4, percent) : 25}%` }}
+              />
+            </div>
+            {desktopProgress && desktopProgress.receivedBytes > 0 && (
+              <p className="text-[11px] text-[#A79EC4] tabular-nums text-right">
+                {formatSizeMb(desktopProgress.receivedBytes)}
+                {desktopProgress.totalBytes > 0
+                  ? ` / ${formatSizeMb(desktopProgress.totalBytes)}`
+                  : ''}
+              </p>
+            )}
+          </div>
+        )}
+
         {actionStatus && (
-          <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/35 px-3.5 py-2.5 text-xs text-emerald-200 flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
+          <div
+            className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-start gap-2 leading-snug ${
+              statusTone === 'error'
+                ? 'border-rose-500/40 bg-rose-950/35 text-rose-200'
+                : 'border-emerald-500/35 bg-emerald-950/35 text-emerald-200'
+            }`}
+          >
+            {statusTone === 'error' ? (
+              <AlertCircle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+            ) : (
+              <CheckCircle2
+                className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+            )}
             <span>{actionStatus}</span>
           </div>
         )}
@@ -303,33 +516,39 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
           <button
             type="button"
             onClick={handleInstallUpdate}
-            disabled={applyingSw}
-            className="w-full py-2.5 px-4 rounded-xl bg-[#9333EA] hover:bg-[#A855F7] text-white text-sm font-semibold transition-colors flex items-center justify-center gap-2 disabled:opacity-60 whitespace-nowrap"
+            disabled={isBusy}
+            className="w-full py-2.5 px-4 rounded-xl bg-[#9333EA] hover:bg-[#A855F7] text-white text-sm font-semibold transition-colors flex items-center justify-center gap-2 disabled:opacity-65 whitespace-nowrap"
           >
-            {applyingSw ? (
+            {isBusy ? (
               <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
             ) : (
               <ArrowUpCircle className="h-4 w-4" aria-hidden="true" />
             )}
-            <span>{applyingSw ? 'Instalando...' : 'Instalar actualización'}</span>
+            <span>{primaryLabel}</span>
           </button>
 
           <div className="flex items-center gap-2">
             {releaseUpdate && (
               <button
                 type="button"
-                onClick={waitingWorker ? handleDownloadOnly : handleOpenDownloadsPortal}
-                className="flex-1 py-2.5 px-4 rounded-xl border border-[#453175] bg-[#1C1235] hover:bg-[#271949] text-[#E9D5FF] text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
+                onClick={handleDownloadClick}
+                disabled={desktopUpdating}
+                className="flex-1 py-2.5 px-4 rounded-xl border border-[#453175] bg-[#1C1235] hover:bg-[#271949] text-[#E9D5FF] text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
               >
-                <Download className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
-                <span>Descargar</span>
+                {platformTarget?.isDirectAsset ? (
+                  <Download className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+                ) : (
+                  <ExternalLink className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+                )}
+                <span>{statusTone === 'error' ? 'Abrir descarga' : 'Descargar'}</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={handleDismiss}
-              className="flex-1 py-2.5 px-4 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-xs font-semibold text-[#D5CCEE] transition-colors whitespace-nowrap"
+              disabled={desktopUpdating}
+              className="flex-1 py-2.5 px-4 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-xs font-semibold text-[#D5CCEE] transition-colors whitespace-nowrap disabled:opacity-50"
             >
               No
             </button>

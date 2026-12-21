@@ -7,9 +7,30 @@ interface CapacitorGlobal {
   isNativePlatform?: () => boolean;
 }
 
-interface MeloDixDesktopBridge {
+export interface DesktopUpdateProgress {
+  phase: 'downloading' | 'launching' | 'done' | 'error';
+  receivedBytes: number;
+  totalBytes: number;
+  percent: number | null;
+  message?: string;
+}
+
+export interface MeloDixDesktopBridge {
   isElectron?: boolean;
+  isPortable?: boolean;
   quitApp?: () => Promise<void> | void;
+  installUpdate?: (payload: {
+    url: string;
+    filename: string;
+  }) => Promise<{ ok: boolean; mode?: 'installer' | 'downloaded'; path?: string; error?: string }>;
+  openExternalUpdate?: (url: string) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateProgress?: (cb: (progress: DesktopUpdateProgress) => void) => () => void;
+}
+
+export function getDesktopBridge(): MeloDixDesktopBridge | null {
+  if (typeof window === 'undefined') return null;
+  const desktop = (window as unknown as { melodixDesktop?: MeloDixDesktopBridge }).melodixDesktop;
+  return desktop && typeof desktop === 'object' ? desktop : null;
 }
 
 export function isCapacitorNative(): boolean {
@@ -20,7 +41,7 @@ export function isCapacitorNative(): boolean {
 
 export function isElectronDesktop(): boolean {
   if (typeof window === 'undefined') return false;
-  const desktop = (window as unknown as { melodixDesktop?: MeloDixDesktopBridge }).melodixDesktop;
+  const desktop = getDesktopBridge();
   return Boolean(desktop?.isElectron) || /Electron/i.test(navigator.userAgent);
 }
 

@@ -6273,6 +6273,9 @@ export async function startServer() {
     desktopWindowsUrl?: string;
     desktopPortableUrl?: string;
     desktopLinuxUrl?: string;
+    desktopWindowsSizeBytes?: number | null;
+    desktopPortableSizeBytes?: number | null;
+    desktopLinuxSizeBytes?: number | null;
     releaseNotes?: string;
     publishedAt?: string | null;
   } | null = null;
@@ -6343,6 +6346,9 @@ export async function startServer() {
             desktopWindowsUrl: winSetupAsset?.browser_download_url || fallbackWinUrl,
             desktopPortableUrl: winPortableAsset?.browser_download_url || fallbackWinPortableUrl,
             desktopLinuxUrl: linuxAsset?.browser_download_url || fallbackLinuxUrl,
+            desktopWindowsSizeBytes: typeof winSetupAsset?.size === 'number' ? winSetupAsset.size : null,
+            desktopPortableSizeBytes: typeof winPortableAsset?.size === 'number' ? winPortableAsset.size : null,
+            desktopLinuxSizeBytes: typeof linuxAsset?.size === 'number' ? linuxAsset.size : null,
             releaseNotes: typeof release.body === 'string' ? release.body.trim().slice(0, 2000) : '',
             publishedAt: release.published_at || null,
           };
