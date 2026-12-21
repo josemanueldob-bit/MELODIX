@@ -25,6 +25,14 @@ export interface NativePlaybackSnapshot {
   isPlaying: boolean;
 }
 
+export interface AndroidUpdateProgress {
+  phase: 'downloading' | 'launching' | 'permission' | 'error';
+  receivedBytes: number;
+  totalBytes: number;
+  percent: number;
+  message?: string;
+}
+
 type ListenerHandle = { remove?: () => Promise<void> | void };
 
 interface CapacitorMediaPlugin {
@@ -46,6 +54,10 @@ interface CapacitorMediaPlugin {
   signInWithGoogle?: (opts: { webClientId: string }) => Promise<{ idToken?: string }> | { idToken?: string };
   signOutGoogle?: () => Promise<void> | void;
   readClipboardText?: () => Promise<{ text?: string }> | { text?: string };
+  installApkUpdate?: (opts: {
+    url: string;
+    filename?: string;
+  }) => Promise<{ ok?: boolean; needsPermission?: boolean; error?: string }> | { ok?: boolean; needsPermission?: boolean; error?: string };
   addListener?: (
     eventName: string,
     listener: (data: Record<string, unknown>) => void,
@@ -179,6 +191,94 @@ export async function nativeReadClipboardText(): Promise<string | null> {
     return typeof res?.text === 'string' ? res.text : '';
   } catch {
     return null;
+  }
+}
+
+export function canUseNativeApkUpdater(): boolean {
+  const plugin = getNativeMediaPlugin();
+  return typeof plugin?.installApkUpdate === 'function';
+}
+
+export function subscribeNativeApkUpdateProgress(
+  listener: (progress: AndroidUpdateProgress) => void,
+): () => void {
+  const plugin = getNativeMediaPlugin();
+  if (!plugin?.addListener) {
+    return () => {};
+  }
+  let removed = false;
+  let handleRef: ListenerHandle | null = null;
+  safeAddPluginListener(
+    plugin,
+    'updateProgress',
+    (data) => {
+      if (removed) return;
+      const rawPhase = typeof data?.phase === 'string' ? data.phase : '';
+      const phase: AndroidUpdateProgress['phase'] =
+        rawPhase === 'launching' || rawPhase === 'permission' || rawPhase === 'error'
+          ? rawPhase
+          : 'downloading';
+      const receivedBytes =
+        typeof data?.receivedBytes === 'number' && Number.isFinite(data.receivedBytes)
+          ? Math.max(0, data.receivedBytes)
+          : 0;
+      const totalBytes =
+        typeof data?.totalBytes === 'number' && Number.isFinite(data.totalBytes)
+          ? Math.max(0, data.totalBytes)
+          : 0;
+      const percent =
+        typeof data?.percent === 'number' && Number.isFinite(data.percent)
+          ? Math.max(0, Math.min(100, Math.round(data.percent)))
+          : totalBytes > 0
+            ? Math.max(0, Math.min(100, Math.round((receivedBytes * 100) / totalBytes)))
+            : 0;
+      const message = typeof data?.message === 'string' && data.message.trim() ? data.message : undefined;
+      listener({ phase, receivedBytes, totalBytes, percent, message });
+    },
+    (handle) => {
+      if (removed) safeRemoveHandle(handle);
+      else handleRef = handle;
+    },
+  );
+  return () => {
+    removed = true;
+    safeRemoveHandle(handleRef);
+    handleRef = null;
+  };
+}
+
+export async function startNativeApkUpdate(opts: {
+  url: string;
+  filename?: string;
+}): Promise<{ ok: boolean; needsPermission?: boolean; unimplemented?: boolean; error?: string }> {
+  const plugin = getNativeMediaPlugin();
+  if (typeof plugin?.installApkUpdate !== 'function') {
+    return { ok: false, unimplemented: true };
+  }
+  try {
+    const res = await plugin.installApkUpdate(opts);
+    return {
+      ok: Boolean(res?.ok),
+      needsPermission: Boolean(res?.needsPermission),
+      error: typeof res?.error === 'string' ? res.error : undefined,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err ?? '');
+    const code =
+      err && typeof err === 'object' && 'code' in err
+        ? String((err as { code?: unknown }).code ?? '')
+        : '';
+    if (
+      /not implemented/i.test(msg) ||
+      /does not have an implementation/i.test(msg) ||
+      /UNIMPLEMENTED/i.test(code)
+    ) {
+      return { ok: false, unimplemented: true };
+    }
+    return {
+      ok: false,
+      error: msg || 'No se pudo descargar la actualización dentro de la app.',
+    };
   }
 }
 

@@ -42,7 +42,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v2.2.0',
+  version: 'v2.2.1',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -61,7 +61,18 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v2.2.0 · Versión actual',
+    version: 'v2.2.1 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Actualizador integrado en Android con barra de progreso y mejoras de audio en segundo plano',
+    bullets: [
+      'Actualizador nativo dentro del APK de Android: descarga la nueva versión con barra de progreso y abre automáticamente el instalador del sistema sin pasar por el navegador.',
+      'Resolución paralela más rápida en segundo plano (JioSaavn, SoundCloud y Audius en paralelo) para reducir cortes y saltos al bloquear la pantalla.',
+      'Migración del respaldo de audio JioSaavn a servidor activo y reintentos inteligentes al recuperar conexión.',
+      'Pequeño ajuste en los gestos del reproductor móvil para evitar arrastres accidentales al pulsar botones y cerrar bien las animaciones al salir de la app.',
+    ],
+  },
+  {
+    version: 'v2.2.0',
     date: 'Diciembre 2026',
     title: 'Precarga inteligente en segundo plano, salto automático sin silencios y favoritas en caché Wi-Fi',
     bullets: [

@@ -271,7 +271,7 @@ export const TransportBar = memo(function TransportBar({
       if (!hasTrackRef.current || hideOnMobileRef.current) return;
       if (window.innerWidth >= 1024 || e.touches.length !== 1) return;
       const target = e.target as HTMLElement | null;
-      if (target?.closest('[data-no-swipe="true"], input[type="range"]')) return;
+      if (target?.closest('[data-no-swipe="true"], input[type="range"], button')) return;
       const touch = e.touches[0];
       if (!touch) return;
       if (active && mode === 'up') {

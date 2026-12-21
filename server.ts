@@ -102,13 +102,18 @@ interface AudiusTrackRaw {
 interface SaavnSongRaw {
   id?: string;
   name?: string;
+  title?: string;
   duration?: string | number;
   year?: string;
   primaryArtists?: string;
   featuredArtists?: string;
+  artists?: {
+    primary?: { name?: string }[];
+    featured?: { name?: string }[];
+  };
   album?: { name?: string };
-  image?: { quality?: string; link?: string }[];
-  downloadUrl?: { quality?: string; link?: string }[];
+  image?: { quality?: string; link?: string; url?: string }[];
+  downloadUrl?: { quality?: string; link?: string; url?: string }[];
 }
 
 interface LrcLibRecord {
@@ -601,27 +606,39 @@ function mapAudiusTrack(item: AudiusTrackRaw): ApiTrack | null {
 }
 
 function mapSaavnSong(item: SaavnSongRaw): ApiTrack | null {
-  if (!item?.id || !item.name) return null;
+  const rawTitle = item?.name || item?.title;
+  if (!item?.id || !rawTitle) return null;
   const durationSec = Number(item.duration) || 0;
   if (durationSec < 60) return null;
 
   const downloads = item.downloadUrl ?? [];
+  const pickUrl = (d?: { link?: string; url?: string }) => d?.url || d?.link || '';
   const bestAudio =
-    downloads.find((d) => d.quality === '320kbps')?.link ||
-    downloads.find((d) => d.quality === '160kbps')?.link ||
-    downloads.find((d) => d.quality === '96kbps')?.link;
+    pickUrl(downloads.find((d) => d.quality === '320kbps')) ||
+    pickUrl(downloads.find((d) => d.quality === '160kbps')) ||
+    pickUrl(downloads.find((d) => d.quality === '96kbps')) ||
+    pickUrl(downloads[downloads.length - 1]);
 
   if (!bestAudio) return null;
 
   const images = item.image ?? [];
+  const pickImg = (i?: { link?: string; url?: string }) => i?.url || i?.link || '';
   const coverUrl =
-    images.find((i) => i.quality === '500x500')?.link ||
-    images[images.length - 1]?.link;
+    pickImg(images.find((i) => i.quality === '500x500')) ||
+    pickImg(images[images.length - 1]) ||
+    undefined;
 
   const year = item.year && /^\d{4}$/.test(item.year) ? Number(item.year) : new Date().getFullYear();
-  const title = decodeHtmlEntities(item.name);
-  const artistParts = [item.primaryArtists, item.featuredArtists]
-    .flatMap((part) => (part ? decodeHtmlEntities(part).split(',') : []))
+  const title = decodeHtmlEntities(rawTitle);
+  const newArtists = [
+    ...(item.artists?.primary ?? []).map((a) => a.name ?? ''),
+    ...(item.artists?.featured ?? []).map((a) => a.name ?? ''),
+  ];
+  const artistParts = [
+    ...(item.primaryArtists ? decodeHtmlEntities(item.primaryArtists).split(',') : []),
+    ...(item.featuredArtists ? decodeHtmlEntities(item.featuredArtists).split(',') : []),
+    ...newArtists.map((n) => (n ? decodeHtmlEntities(n) : '')),
+  ]
     .map((part) => part.trim())
     .filter(Boolean);
   const dedupedArtists = Array.from(new Set(artistParts));
@@ -647,9 +664,9 @@ function mapSaavnSong(item: SaavnSongRaw): ApiTrack | null {
 }
 
 async function searchSaavn(query: string, timeoutMs = 4500): Promise<ApiTrack[]> {
-  const params = new URLSearchParams({ query });
+  const params = new URLSearchParams({ query, limit: '10' });
   const payload = await fetchJson<{ data?: { results?: SaavnSongRaw[] } }>(
-    `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?${params.toString()}`,
+    `https://saavn.sumit.co/api/search/songs?${params.toString()}`,
     undefined,
     timeoutMs,
   );
@@ -1421,11 +1438,19 @@ function isDisallowedScFallbackTitle(candidateTitle: string, targetTitle: string
   return false;
 }
 
+function stripTitleDecorations(raw: string): string {
+  return raw
+    .replace(/\s*[\(\[]\s*(?:official|oficial|video|audio|lyric(?:s)?|letra|hd|4k|remaster(?:ed)?|visualizer|music\s*video|videoclip|mv|feat\.?|ft\.?|con\s+[^)\]]*)[^)\]]*[\)\]]/gi, ' ')
+    .replace(/\s+(?:feat\.?|ft\.?)\s+.*$/i, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 async function searchSoundCloudDirectTrack(
   title: string,
   artist: string,
   targetDurationSec?: number,
-  timeoutMs = 3000,
+  timeoutMs = 3500,
 ): Promise<{
   scId: string;
   streamUrl: string;
@@ -1433,17 +1458,38 @@ async function searchSoundCloudDirectTrack(
   formatLabel: string;
   sampleRateLabel: string;
 } | null> {
-  const cleanTitle = normalizeMatchText(title);
+  const cleanTitleRaw = stripTitleDecorations(title) || title;
+  const cleanTitle = normalizeMatchText(cleanTitleRaw);
   const primaryArtist = extractPrimaryArtistToken(artist);
   if (!cleanTitle || !primaryArtist) return null;
+
+  const titleTokens = cleanTitle.split(' ').filter((w) => w.length >= 2);
+  const artistTokens = primaryArtist.split(' ').filter((w) => w.length >= 2);
+  const hasFullTitleMatch = (normCand: string): boolean => {
+    if (normCand.includes(cleanTitle)) return true;
+    if (titleTokens.length === 0) return false;
+    const matched = titleTokens.filter((tok) => normCand.includes(tok)).length;
+    return matched === titleTokens.length;
+  };
+  const hasArtistMatch = (text: string): boolean => {
+    if (!text) return false;
+    if (text.includes(primaryArtist)) return true;
+    if (artistTokens.length >= 2) {
+      return artistTokens.every((tok) => text.includes(tok));
+    }
+    // Single-word artist name without spaces/hyphens (e.g. "badbunny" vs "bad bunny")
+    const compactText = text.replace(/\s+/g, '');
+    const compactArtist = primaryArtist.replace(/\s+/g, '');
+    return compactArtist.length >= 4 && compactText.includes(compactArtist);
+  };
 
   const clientId = await getSoundCloudClientId();
   if (!clientId) return null;
 
-  const query = `${title} ${primaryArtist}`.trim();
+  const query = `${cleanTitleRaw} ${primaryArtist}`.trim();
   try {
     let res = await fetch(
-      `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(query)}&client_id=${encodeURIComponent(clientId)}&limit=25`,
+      `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(query)}&client_id=${encodeURIComponent(clientId)}&limit=40`,
       {
         headers: { 'User-Agent': USER_AGENT },
         signal: AbortSignal.timeout(timeoutMs),
@@ -1453,7 +1499,7 @@ async function searchSoundCloudDirectTrack(
       const freshId = await getSoundCloudClientId(true);
       if (!freshId) return null;
       res = await fetch(
-        `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(query)}&client_id=${encodeURIComponent(freshId)}&limit=25`,
+        `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(query)}&client_id=${encodeURIComponent(freshId)}&limit=40`,
         {
           headers: { 'User-Agent': USER_AGENT },
           signal: AbortSignal.timeout(timeoutMs),
@@ -1469,33 +1515,43 @@ async function searchSoundCloudDirectTrack(
       if (!item.id || !item.title || item.policy === 'SNIP') continue;
       const tr = pickBestScTranscoding(item);
       if (!tr?.url) continue;
-      const durSec = Math.round(((item.full_duration ?? item.duration ?? 0) / 1000));
-      if (!Number.isFinite(durSec) || durSec < 60 || durSec > 900) continue;
-      if (targetDurationSec && targetDurationSec > 60 && Math.abs(durSec - targetDurationSec) > 30) {
+      const durSec = Math.round((item.full_duration ?? item.duration ?? 0) / 1000);
+      if (!Number.isFinite(durSec) || durSec < 75 || durSec > 900) continue;
+      const hasTargetDur = Boolean(targetDurationSec && targetDurationSec > 60);
+      if (hasTargetDur && Math.abs(durSec - targetDurationSec!) > 48) {
         continue;
       }
       if (isDisallowedScFallbackTitle(item.title, title)) continue;
 
       const normCandTitle = normalizeMatchText(item.title);
       const normCandUser = normalizeMatchText(item.user?.username ?? '');
-      if (!normCandTitle.includes(cleanTitle)) continue;
+      if (!hasFullTitleMatch(normCandTitle)) continue;
 
-      // Require the uploader itself to match the artist to avoid muffled copyright-evasion fan reuploads
-      const isOfficialUploader = normCandUser.includes(primaryArtist);
-      if (!isOfficialUploader) continue;
+      const isOfficialUploader = hasArtistMatch(normCandUser);
+      const hasArtistInTitle = hasArtistMatch(normCandTitle);
+      // Accept official artist upload OR clean full audio upload that explicitly names the artist in the title
+      if (!isOfficialUploader && !hasArtistInTitle) continue;
+      // For community uploads without an explicit target duration, avoid short snippets/edits
+      if (!isOfficialUploader && !hasTargetDur && durSec < 110) continue;
 
       let score = 0;
+      if (isOfficialUploader) score += 60;
       if (tr.format?.protocol === 'progressive') score += 20;
       if (normCandTitle === cleanTitle) score += 40;
-      if (/\b(original|audio|official|oficial)\b/i.test(item.title)) score += 18;
+      else if (normCandTitle.includes(cleanTitle)) score += 20;
+      if (/\b(original|audio|official|oficial|studio)\b/i.test(item.title)) score += 18;
       if (normCandUser === primaryArtist) score += 30;
-      if (targetDurationSec && targetDurationSec > 60) {
-        const diff = Math.abs(durSec - targetDurationSec);
-        if (diff <= 5) score += 40;
-        else if (diff <= 15) score += 25;
-        else if (diff <= 25) score += 10;
+      if (hasTargetDur) {
+        const diff = Math.abs(durSec - targetDurationSec!);
+        if (diff <= 5) score += 45;
+        else if (diff <= 15) score += 28;
+        else if (diff <= 30) score += 12;
+        else score -= 12;
       }
-      score += Math.min(12, Math.log10(Math.max(10, item.playback_count ?? 10)) * 2);
+      // Slightly prefer shorter extra text in title (avoids noisy descriptions)
+      const extraLen = Math.max(0, normCandTitle.length - cleanTitle.length - primaryArtist.length);
+      score -= Math.min(18, Math.floor(extraLen / 10));
+      score += Math.min(14, Math.log10(Math.max(10, item.playback_count ?? 10)) * 2.2);
       scored.push({ track: item, tr, score });
     }
 
@@ -1503,7 +1559,7 @@ async function searchSoundCloudDirectTrack(
     scored.sort((a, b) => b.score - a.score);
     const best = scored[0];
     const scId = String(best.track.id);
-    const durationSec = Math.round(((best.track.full_duration ?? best.track.duration ?? 0) / 1000));
+    const durationSec = Math.round((best.track.full_duration ?? best.track.duration ?? 0) / 1000);
     const isProgressive = best.tr.format?.protocol === 'progressive';
     if (scTrackMetaCache.size > 500) {
       const oldest = scTrackMetaCache.keys().next().value;
@@ -1750,8 +1806,8 @@ async function fetchAudiusTrending(genre?: string): Promise<ApiTrack[]> {
   return (payload.data ?? []).map(mapAudiusTrack).filter((t): t is ApiTrack => Boolean(t));
 }
 
-async function searchAudius(query: string, timeoutMs = 1200): Promise<ApiTrack[]> {
-  const params = new URLSearchParams({ query, limit: '10', app_name: 'MeloDix' });
+async function searchAudius(query: string, timeoutMs = 1200, limit = 10): Promise<ApiTrack[]> {
+  const params = new URLSearchParams({ query, limit: String(limit), app_name: 'MeloDix' });
   const payload = await fetchJson<{ data?: AudiusTrackRaw[] }>(
     `https://api.audius.co/v1/tracks/search?${params.toString()}`,
     undefined,
@@ -3025,24 +3081,26 @@ export async function startServer() {
         };
 
         if (preferStream) {
-          let saavnDirect = await searchSaavn(cleanSaavnQuery, 3000)
-            .then((list) => pickExactSaavn(list))
-            .catch(() => undefined);
-          if (!saavnDirect && shortArtistQuery && shortArtistQuery !== cleanSaavnQuery) {
-            saavnDirect = await searchSaavn(shortArtistQuery, 2400)
+          const cleanTitleOnly = stripTitleDecorations(title) || title;
+          const cleanQuery = `${cleanTitleOnly} ${extractPrimaryArtistToken(artist) || artist}`.trim();
+
+          // Run JioSaavn, SoundCloud, and Audius IN PARALLEL so slow/missing providers
+          // never cause the client to abort before a valid SoundCloud/Audius stream responds.
+          const [saavnRes, scRes, audRes] = await Promise.allSettled([
+            searchSaavn(cleanSaavnQuery, 2400)
               .then((list) => pickExactSaavn(list))
-              .catch(() => undefined);
-          }
+              .catch(() => undefined),
+            searchSoundCloudDirectTrack(cleanTitleOnly, artist, targetDurationSec, 3400),
+            searchAudius(cleanQuery || shortArtistQuery || cleanSaavnQuery, 2400, 15).catch(() => []),
+          ]);
+
+          const saavnDirect = saavnRes.status === 'fulfilled' ? saavnRes.value : undefined;
           if (saavnDirect?.streamUrl) {
             const fast = buildResolved(undefined, saavnDirect);
             storeCache(fast);
             return fast;
           }
-          // Run full-length unencrypted SoundCloud and Audius direct-stream lookups in parallel
-          const [scRes, audRes] = await Promise.allSettled([
-            searchSoundCloudDirectTrack(title, artist, targetDurationSec, 3800),
-            searchAudius(shortArtistQuery || cleanSaavnQuery, 2600).catch(() => []),
-          ]);
+
           const scDirect = scRes.status === 'fulfilled' ? scRes.value : null;
           if (scDirect?.streamUrl) {
             const scResolved: ResolvedStreamMedia = {
@@ -3054,8 +3112,16 @@ export async function startServer() {
             storeCache(scResolved);
             return scResolved;
           }
+
           const audCandidates = audRes.status === 'fulfilled' ? audRes.value : [];
-          const audDirect = pickExactSaavn(audCandidates);
+          const validAudius = audCandidates.filter((cand) => {
+            if (!cand.streamUrl || isDisallowedScFallbackTitle(cand.title, title)) return false;
+            if (targetDurationSec && targetDurationSec > 60) {
+              return Math.abs(cand.durationSec - targetDurationSec) <= 35;
+            }
+            return cand.durationSec >= 105;
+          });
+          const audDirect = pickExactSaavn(validAudius);
           if (audDirect?.streamUrl) {
             const audResolved: ResolvedStreamMedia = {
               streamUrl: audDirect.streamUrl,
@@ -5181,7 +5247,7 @@ export async function startServer() {
             url.searchParams.set('artist_name', track.artist);
             const lrRes = await fetch(url.toString(), {
               signal: AbortSignal.timeout(1600),
-              headers: { 'User-Agent': 'MeloDix/2.2.0 (LyricsSearch)' },
+              headers: { 'User-Agent': 'MeloDix/2.2.1 (LyricsSearch)' },
             });
             if (lrRes.ok) {
               const lrData = (await lrRes.json()) as { plainLyrics?: string; syncedLyrics?: string };
@@ -6525,7 +6591,7 @@ export async function startServer() {
             checkedAt: Date.now(),
             available: Boolean(apkAsset?.browser_download_url),
             downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-            version: release.tag_name || 'v2.2.0',
+            version: release.tag_name || 'v2.2.1',
             sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
             releasesPageUrl: release.html_url || releasesPageUrl,
             actionsPageUrl,

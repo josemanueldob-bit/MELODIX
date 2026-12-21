@@ -1050,7 +1050,20 @@ export default function App() {
   const failedYtIdsRef = useRef<Map<string, Set<string>>>(new Map());
   const ytAltAttemptsRef = useRef<Map<string, number>>(new Map());
   const streamLookupTriedRef = useRef<Set<string>>(new Set());
-  const streamLookupFailedRef = useRef<Set<string>>(new Set());
+  const streamLookupFailedRef = useRef<Map<string, number>>(new Map());
+  const STREAM_FAIL_TTL_MS = 2 * 60 * 1000;
+  const isStreamLookupRecentlyFailed = (trackId: string): boolean => {
+    const ts = streamLookupFailedRef.current.get(trackId);
+    if (!ts) return false;
+    if (Date.now() - ts > STREAM_FAIL_TTL_MS) {
+      streamLookupFailedRef.current.delete(trackId);
+      return false;
+    }
+    return true;
+  };
+  const markStreamLookupFailed = (trackId: string): void => {
+    streamLookupFailedRef.current.set(trackId, Date.now());
+  };
   const resolveInFlightRef = useRef<Map<string, Promise<Track | null>>>(new Map());
   const preloadQueueRef = useRef<() => void>(() => {});
   const nativeRetryTriedRef = useRef<Set<string>>(new Set());
@@ -2777,8 +2790,8 @@ export default function App() {
             if (!engineRef.current.tryUpgradeToDirectStream(candidate)) {
               skipInBackground();
             }
-          } else if (streamLookupFailedRef.current.has(targetId)) {
-            // Already confirmed while foregrounded that this track has no direct audio backup
+          } else if (isStreamLookupRecentlyFailed(targetId)) {
+            // Recently confirmed while foregrounded that this track has no direct audio backup
             skipInBackground();
           } else {
             // Backup stream wasn't cached yet — resolve it quickly on the fly, or skip cleanly
@@ -2800,13 +2813,13 @@ export default function App() {
               if (settled) return;
               settled = true;
               window.clearTimeout(timeoutId);
-              if (markFailed) streamLookupFailedRef.current.add(targetId);
+              if (markFailed) markStreamLookupFailed(targetId);
               skipInBackground();
             };
             const timeoutId = window.setTimeout(() => {
               controller.abort();
               failAndSkip(false);
-            }, 3000);
+            }, 4200);
 
             void fetch(`/api/music/resolve?${params.toString()}`, { signal: controller.signal })
               .then((res) => (res.ok ? res.json() : null))
@@ -3098,7 +3111,7 @@ export default function App() {
             if (settled) return;
             settled = true;
             window.clearTimeout(timeoutId);
-            if (markFailed) streamLookupFailedRef.current.add(stalledTrack.id);
+            if (markFailed) markStreamLookupFailed(stalledTrack.id);
             if (currentTrackIdRef.current !== stalledTrack.id) return;
             if (isPlayingRef.current && bgSkipStreakRef.current < MAX_BG_SKIPS) {
               bgSkipStreakRef.current += 1;
@@ -3110,7 +3123,7 @@ export default function App() {
           const timeoutId = window.setTimeout(() => {
             controller.abort();
             failAndSkip(false);
-          }, 3500);
+          }, 4500);
 
           void fetch(`/api/music/resolve?${directParams.toString()}`, { signal: controller.signal })
             .then((res) => (res.ok ? res.json() : null))
@@ -3659,7 +3672,7 @@ export default function App() {
           .then((res) => (res.ok ? res.json() : null))
           .then((resolved: { streamUrl?: string; durationSec?: number; formatLabel?: string; sampleRateLabel?: string } | null) => {
             if (!resolved?.streamUrl) {
-              streamLookupFailedRef.current.add(effectiveTrack.id);
+              markStreamLookupFailed(effectiveTrack.id);
               return;
             }
             streamLookupFailedRef.current.delete(effectiveTrack.id);
@@ -3696,7 +3709,7 @@ export default function App() {
             }
           })
           .catch(() => {
-            streamLookupFailedRef.current.add(effectiveTrack.id);
+            markStreamLookupFailed(effectiveTrack.id);
           });
         return;
       }
@@ -3768,8 +3781,8 @@ export default function App() {
 
       if (effectiveTrack.ytVideoId && !native) {
         if (isMobileBrowser && autoPlay && isHiddenNow) {
-          // If we already know this track has no direct audio backup, skip immediately (0ms)
-          if (streamLookupFailedRef.current.has(effectiveTrack.id)) {
+          // If we recently confirmed this track has no direct audio backup, skip immediately (0ms)
+          if (isStreamLookupRecentlyFailed(effectiveTrack.id)) {
             if (isPlayingRef.current && bgSkipStreakRef.current < MAX_BG_SKIPS) {
               bgSkipStreakRef.current += 1;
               advanceRef.current('next', true);
@@ -3798,7 +3811,7 @@ export default function App() {
             if (settled) return;
             settled = true;
             window.clearTimeout(timeoutId);
-            if (markFailed) streamLookupFailedRef.current.add(effectiveTrack.id);
+            if (markFailed) markStreamLookupFailed(effectiveTrack.id);
             if (currentTrackIdRef.current !== track.id) return;
             if (isPlayingRef.current && bgSkipStreakRef.current < MAX_BG_SKIPS) {
               bgSkipStreakRef.current += 1;
@@ -3810,7 +3823,7 @@ export default function App() {
           const timeoutId = window.setTimeout(() => {
             controller.abort();
             failAndSkip(false);
-          }, 3500);
+          }, 4500);
 
           void fetch(`/api/music/resolve?${params.toString()}`, { signal: controller.signal })
             .then((res) => (res.ok ? res.json() : null))
@@ -4016,17 +4029,22 @@ export default function App() {
     const onPrefChange = () => {
       setAutoCacheFavsEnabled(loadAutoCacheFavoritesWifi());
     };
+    const onOnline = () => {
+      streamLookupFailedRef.current.clear();
+      streamLookupTriedRef.current.clear();
+      setNetTick((n) => n + 1);
+    };
     const onNetChange = () => {
       setNetTick((n) => n + 1);
     };
     const conn = getNetworkConnection();
     window.addEventListener(AUTO_CACHE_FAVS_EVENT, onPrefChange);
-    window.addEventListener('online', onNetChange);
+    window.addEventListener('online', onOnline);
     window.addEventListener('offline', onNetChange);
     conn?.addEventListener?.('change', onNetChange);
     return () => {
       window.removeEventListener(AUTO_CACHE_FAVS_EVENT, onPrefChange);
-      window.removeEventListener('online', onNetChange);
+      window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onNetChange);
       conn?.removeEventListener?.('change', onNetChange);
     };
@@ -4052,7 +4070,7 @@ export default function App() {
           t.sourceType === 'stream' &&
           !hasOfflineTrack(t.id) &&
           !hasTempCachedTrack(t.id) &&
-          !streamLookupFailedRef.current.has(t.id),
+          !isStreamLookupRecentlyFailed(t.id),
       )
       .slice(0, MAX_PINNED_FAV_TRACKS);
 
@@ -4106,7 +4124,7 @@ export default function App() {
 
           if (cancelled) return;
           if (!resolved?.streamUrl) {
-            streamLookupFailedRef.current.add(candidate.id);
+            markStreamLookupFailed(candidate.id);
           } else {
             streamLookupFailedRef.current.delete(candidate.id);
             const patch: Partial<Track> = {

@@ -20,6 +20,12 @@ import {
   type DesktopUpdateProgress,
 } from '../services/platform';
 import {
+  canUseNativeApkUpdater,
+  startNativeApkUpdate,
+  subscribeNativeApkUpdateProgress,
+  type AndroidUpdateProgress,
+} from '../services/nativeMedia';
+import {
   formatReleaseNotesPreview,
   getCurrentAppVersion,
   isNewerVersion,
@@ -63,12 +69,16 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
   const [checkingWebUpdate, setCheckingWebUpdate] = useState(false);
   const [desktopUpdating, setDesktopUpdating] = useState(false);
   const [desktopProgress, setDesktopProgress] = useState<DesktopUpdateProgress | null>(null);
+  const [androidUpdating, setAndroidUpdating] = useState(false);
+  const [androidProgress, setAndroidProgress] = useState<AndroidUpdateProgress | null>(null);
+  const [androidNeedsPermission, setAndroidNeedsPermission] = useState(false);
   const [downloadStarted, setDownloadStarted] = useState(false);
 
   const isElectron = isElectronDesktop();
   const isAndroidNative = isCapacitorNative();
   const desktopBridge = isElectron ? getDesktopBridge() : null;
   const canUseDesktopUpdater = Boolean(desktopBridge?.installUpdate);
+  const canUseAndroidUpdater = isAndroidNative && canUseNativeApkUpdater();
 
   // Wait until the 3-second entrance splash finishes so the prompt never overlaps it
   useEffect(() => {
@@ -106,6 +116,40 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
       }
     });
   }, [desktopBridge]);
+
+  // Subscribe to Android native APK in-app updater progress events
+  useEffect(() => {
+    if (!isAndroidNative) return;
+    return subscribeNativeApkUpdateProgress((progress) => {
+      setAndroidProgress(progress);
+      if (progress.phase === 'downloading') {
+        setStatusTone('info');
+        if (progress.message) {
+          setActionStatus(progress.message);
+        }
+      } else if (progress.phase === 'permission') {
+        setAndroidUpdating(false);
+        setAndroidNeedsPermission(true);
+        setStatusTone('info');
+        setActionStatus(
+          progress.message ||
+            'Activa «Instalar apps desconocidas» para MeloDix y pulsa de nuevo para instalar el APK descargado.',
+        );
+      } else if (progress.phase === 'launching') {
+        setAndroidUpdating(false);
+        setAndroidNeedsPermission(false);
+        setDownloadStarted(true);
+        setStatusTone('info');
+        setActionStatus('Descarga completada. Abriendo instalador de Android...');
+      } else if (progress.phase === 'error') {
+        setAndroidUpdating(false);
+        setStatusTone('error');
+        setActionStatus(
+          progress.message || 'No se pudo descargar la actualización dentro de la app.',
+        );
+      }
+    });
+  }, [isAndroidNative]);
 
   // Check GitHub Releases every single time the user enters the app
   useEffect(() => {
@@ -205,10 +249,12 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
   const hasUpdate = Boolean(releaseUpdate || waitingWorker);
   const visible = splashCleared && hasUpdate && !dismissed;
 
+  const isUpdating = desktopUpdating || androidUpdating;
+
   const handleDismiss = useCallback(() => {
-    if (desktopUpdating) return;
+    if (isUpdating) return;
     setDismissed(true);
-  }, [desktopUpdating]);
+  }, [isUpdating]);
 
   useEffect(() => {
     if (!visible) return;
@@ -334,13 +380,62 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
       return;
     }
 
-    // 2. Web / PWA (not native Android, not Electron): check SW first instead of looping downloads
+    // 2. Android native APK: in-app download + progress + FileProvider system installer
+    if (canUseAndroidUpdater && platformTarget?.isDirectAsset) {
+      setAndroidUpdating(true);
+      setStatusTone('info');
+      setAndroidProgress({
+        phase: 'downloading',
+        receivedBytes: 0,
+        totalBytes: platformTarget.sizeBytes ?? 0,
+        percent: 0,
+      });
+      setActionStatus(
+        androidNeedsPermission
+          ? 'Abriendo instalador de Android...'
+          : `Descargando ${platformTarget.filename}...`,
+      );
+      void startNativeApkUpdate({
+        url: platformTarget.url,
+        filename: platformTarget.filename,
+      }).then((res) => {
+        if (res.unimplemented) {
+          setAndroidUpdating(false);
+          setAndroidProgress(null);
+          triggerFileDownload(platformTarget.url, platformTarget.filename);
+          setDownloadStarted(true);
+          setStatusTone('info');
+          setActionStatus(platformTarget.installHint);
+          return;
+        }
+        if (res.needsPermission) {
+          setAndroidUpdating(false);
+          setAndroidNeedsPermission(true);
+          setStatusTone('info');
+          setActionStatus(
+            'Activa «Instalar apps desconocidas» para MeloDix y pulsa de nuevo para instalar el APK descargado.',
+          );
+          return;
+        }
+        if (!res.ok) {
+          setAndroidUpdating(false);
+          setStatusTone('error');
+          setActionStatus(
+            res.error ||
+              'No se pudo actualizar automáticamente. Pulsa «Descargar» para bajarla desde el navegador.',
+          );
+        }
+      });
+      return;
+    }
+
+    // 3. Web / PWA (not native Android, not Electron): check SW first instead of looping downloads
     if (!isElectron && !isAndroidNative) {
       void handleWebCheckAndUpdate();
       return;
     }
 
-    // 3. Android APK or fallback external download
+    // 4. Older Android APK or fallback external download
     if (platformTarget) {
       triggerFileDownload(platformTarget.url, platformTarget.filename);
       setDownloadStarted(true);
@@ -371,17 +466,18 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
     setActionStatus(platformTarget.installHint);
   };
 
-  const isBusy = applyingSw || checkingWebUpdate || desktopUpdating;
-  const percent = desktopProgress?.percent ?? null;
+  const activeProgress = desktopUpdating ? desktopProgress : androidProgress;
+  const isBusy = applyingSw || checkingWebUpdate || isUpdating;
+  const percent = activeProgress?.percent ?? null;
 
   let primaryLabel = 'Instalar actualización';
   if (applyingSw) {
     primaryLabel = 'Instalando...';
   } else if (checkingWebUpdate) {
     primaryLabel = 'Comprobando...';
-  } else if (desktopUpdating) {
+  } else if (isUpdating) {
     primaryLabel =
-      desktopProgress?.phase === 'launching'
+      activeProgress?.phase === 'launching'
         ? 'Abriendo instalador...'
         : percent !== null
           ? `Descargando ${percent}%...`
@@ -392,7 +488,11 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
         ? 'Descargar e instalar ahora'
         : 'Descargar nueva versión';
   } else if (!waitingWorker && isAndroidNative && platformTarget?.isDirectAsset) {
-    primaryLabel = downloadStarted ? 'Volver a descargar APK' : 'Descargar e instalar APK';
+    if (androidNeedsPermission) {
+      primaryLabel = 'Instalar APK descargado';
+    } else {
+      primaryLabel = downloadStarted ? 'Volver a descargar APK' : 'Descargar e instalar APK';
+    }
   } else if (!waitingWorker && !isElectron && !isAndroidNative) {
     primaryLabel = 'Actualizar ahora';
   }
@@ -402,7 +502,7 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
     : canUseDesktopUpdater && platformTarget?.platform === 'windows-setup'
       ? 'La nueva versión se descargará aquí mismo, se abrirá el instalador y MeloDix se cerrará para actualizarse correctamente.'
       : isAndroidNative
-        ? 'Pulsa para descargar MeloDix.apk. Al terminar, ábrelo desde tus notificaciones o Descargas para actualizar encima sin perder tus datos.'
+        ? 'La nueva versión se descargará aquí mismo y se abrirá el instalador de Android para actualizar encima sin perder tus datos.'
         : 'Hay una nueva versión disponible. Pulsa actualizar para comprobar la web o descárgala directamente para tu dispositivo.';
 
   return (
@@ -439,7 +539,7 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
           <button
             type="button"
             onClick={handleDismiss}
-            disabled={desktopUpdating}
+            disabled={isUpdating}
             aria-label="Cerrar aviso de actualización"
             className="p-1.5 rounded-full text-[#A79EC4] hover:text-white hover:bg-white/10 transition-colors shrink-0 disabled:opacity-40"
           >
@@ -479,7 +579,7 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
           </ul>
         )}
 
-        {desktopUpdating && (
+        {isUpdating && (
           <div className="space-y-1.5">
             <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
               <div
@@ -487,11 +587,11 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
                 style={{ width: `${percent !== null ? Math.max(4, percent) : 25}%` }}
               />
             </div>
-            {desktopProgress && desktopProgress.receivedBytes > 0 && (
+            {activeProgress && activeProgress.receivedBytes > 0 && (
               <p className="text-[11px] text-[#A79EC4] tabular-nums text-right">
-                {formatSizeMb(desktopProgress.receivedBytes)}
-                {desktopProgress.totalBytes > 0
-                  ? ` / ${formatSizeMb(desktopProgress.totalBytes)}`
+                {formatSizeMb(activeProgress.receivedBytes)}
+                {activeProgress.totalBytes > 0
+                  ? ` / ${formatSizeMb(activeProgress.totalBytes)}`
                   : ''}
               </p>
             )}
@@ -538,7 +638,7 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
               <button
                 type="button"
                 onClick={handleDownloadClick}
-                disabled={desktopUpdating}
+                disabled={isUpdating}
                 className="flex-1 py-2.5 px-4 rounded-xl border border-[#453175] bg-[#1C1235] hover:bg-[#271949] text-[#E9D5FF] text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
               >
                 {platformTarget?.isDirectAsset ? (
@@ -553,7 +653,7 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
             <button
               type="button"
               onClick={handleDismiss}
-              disabled={desktopUpdating}
+              disabled={isUpdating}
               className="flex-1 py-2.5 px-4 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-xs font-semibold text-[#D5CCEE] transition-colors whitespace-nowrap disabled:opacity-50"
             >
               No

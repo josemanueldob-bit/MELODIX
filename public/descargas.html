@@ -34,7 +34,7 @@
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "MeloDix",
-        "softwareVersion": "2.2.0",
+        "softwareVersion": "2.2.1",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Android, Windows, Linux, macOS, iOS, Web",
         "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -1331,7 +1331,7 @@
 
         <div class="dl-panel">
           <div class="dl-panel-head">
-            <h3 id="apk-heading">Descarga MeloDix v2.2.0</h3>
+            <h3 id="apk-heading">Descarga MeloDix v2.2.1</h3>
             <p id="apk-sub">Detectando la mejor versión para tu dispositivo...</p>
           </div>
 
@@ -1406,7 +1406,21 @@
         <div class="changelog">
           <article class="chg-card">
             <div class="chg-top">
-              <span>v2.2.0 · Versión actual</span>
+              <span>v2.2.1 · Versión actual</span>
+              <span>Diciembre 2026</span>
+            </div>
+            <h3>Actualizador integrado en Android y mejoras de audio en segundo plano</h3>
+            <ul>
+              <li>Descarga e instalación de actualizaciones dentro del propio APK de Android con barra de progreso y apertura automática del instalador.</li>
+              <li>Búsqueda en paralelo de respaldos de audio (JioSaavn, SoundCloud y Audius) para que muchas más canciones suenen al instante al bloquear la pantalla.</li>
+              <li>Respaldo JioSaavn actualizado a servidor activo y reintento automático al recuperar conexión.</li>
+              <li>Gestos del reproductor móvil más precisos al tocar botones y transiciones limpias al minimizar la app.</li>
+            </ul>
+          </article>
+
+          <article class="chg-card">
+            <div class="chg-top">
+              <span>v2.2.0</span>
               <span>Diciembre 2026</span>
             </div>
             <h3>Precarga inteligente en segundo plano, salto sin silencios y favoritas en Wi-Fi</h3>
@@ -1714,7 +1728,7 @@
           apkState = data;
           var best = getBestDownload();
           if (best) {
-            subEl.textContent = 'Última versión ' + (data.version || 'v2.2.0') + ' lista para tu dispositivo.';
+            subEl.textContent = 'Última versión ' + (data.version || 'v2.2.1') + ' lista para tu dispositivo.';
             heroBtnLabel.textContent = best.label;
             navCta.textContent = best.navLabel;
           } else {
@@ -1766,7 +1780,7 @@
                 return a.name && a.name.toLowerCase().endsWith('.appimage');
               });
               applyReleaseData({
-                version: rel.tag_name || 'v2.2.0',
+                version: rel.tag_name || 'v2.2.1',
                 available: Boolean(apkAsset && apkAsset.browser_download_url),
                 downloadUrl: (apkAsset && apkAsset.browser_download_url) || apkState.downloadUrl,
                 desktopAvailable: Boolean((winAsset && winAsset.browser_download_url) || (linuxAsset && linuxAsset.browser_download_url)),

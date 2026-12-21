@@ -1,5 +1,17 @@
 # Historial de cambios de MeloDix
 
+## v2.2.1
+
+### Actualizador integrado en Android
+- **Descarga e instalación directa dentro del APK**: al salir una nueva versión en Android, MeloDix la descarga dentro de la propia app con barra de progreso y abre automáticamente el instalador del sistema (actualiza encima sin perder tus datos).
+- **Gestión guiada del permiso de instalación**: si Android aún no ha dado permiso para instalar apps desconocidas, te lleva al ajuste y conserva el APK ya descargado para continuar al instante.
+- **Compatibilidad con versiones anteriores**: los APK antiguos sin este módulo siguen pudiendo actualizarse desde el navegador con normalidad.
+
+### Audio en segundo plano y gestos
+- **Resolución paralela más rápida**: busca copias de respaldo en JioSaavn, SoundCloud y Audius en paralelo para mejorar la reproducción al cambiar de app o bloquear el móvil.
+- **JioSaavn migrado a servidor activo y TTL en fallos**: evita bloqueos permanentes de pistas tras un corte de red puntual.
+- **Gestos móviles afinados**: excluye los botones del inicio del arrastre y liquida cualquier animación pendiente cuando la app pasa a segundo plano.
+
 ## v2.2.0
 
 ### Reproducción en segundo plano y precarga inteligente

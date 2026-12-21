@@ -160,6 +160,14 @@ export class MobileSheetController {
     if (this.dragging) {
       this.endDrag(null, true);
     }
+    if (
+      typeof document !== 'undefined' &&
+      document.visibilityState === 'hidden' &&
+      this.springRafId !== null
+    ) {
+      this.cancelSpring();
+      this.settleSpring();
+    }
   };
 
   private handleTouchCancel = (): void => {
