@@ -40,7 +40,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v1.9.8',
+  version: 'v1.9.9',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -59,7 +59,18 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v1.9.8 · Versión actual',
+    version: 'v1.9.9 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Actualizador automático mejorado y gestos del reproductor móvil ultra fluidos',
+    bullets: [
+      'Nuevo actualizador integrado en Windows: descarga la nueva versión dentro de la propia app con barra de progreso, abre el instalador y cierra MeloDix automáticamente para completar la actualización.',
+      'Mejoras en el aviso de actualización para web y móvil: comprueba primero si la nueva versión web está lista en lugar de repetir descargas, muestra el tamaño real de cada plataforma y guía paso a paso en Android.',
+      'Notas de actualización más limpias en el aviso emergente (sin la lista repetida de nombres de archivo).',
+      'Gestos de deslizar arriba y abajo en el reproductor móvil mucho más suaves y sin quedarse pillados a mitad de pantalla.',
+    ],
+  },
+  {
+    version: 'v1.9.8',
     date: 'Diciembre 2026',
     title: 'Wrapped con música en todas las pestañas, sin parpadeos y reproductor más fluido',
     bullets: [

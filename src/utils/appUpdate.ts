@@ -43,12 +43,12 @@ export function getCurrentAppVersion(): string {
   } catch {
     // Fallback when constant is undefined
   }
-  return '1.9.8';
+  return '1.9.9';
 }
 
 export function normalizeVersionLabel(raw: string): string {
   const clean = typeof raw === 'string' ? raw.trim().replace(/^v/i, '') : '';
-  return clean ? `v${clean}` : 'v1.9.8';
+  return clean ? `v${clean}` : 'v1.9.9';
 }
 
 export function parseVersionParts(raw: string): [number, number, number] {

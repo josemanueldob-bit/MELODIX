@@ -1,5 +1,15 @@
 # Historial de cambios de MeloDix
 
+## v1.9.9
+
+### Actualizador automático mejorado
+- **Actualización integrada en Windows**: la app de escritorio ahora descarga la nueva versión dentro de la propia ventana con barra de progreso, ejecuta el instalador y se cierra sola para actualizarse de verdad sin quedarse en bucle.
+- **Aviso inteligente en web y móvil**: comprueba si ya hay una nueva versión web antes de descargar, muestra el tamaño real de cada plataforma (en lugar del tamaño del APK en Windows) y muestra pasos claros en Android para instalar el APK encima sin perder datos.
+- **Notas más limpias**: se ocultaron los nombres de archivo repetidos en el aviso de actualización para dejar el resumen más claro.
+
+### Fluidez del reproductor en móvil
+- **Deslizar arriba y abajo sin tirones**: se eliminaron los bloqueos y parones en la animación del reproductor móvil y se blindaron los gestos táctiles para que la pantalla nunca se quede pillada a mitad de camino.
+
 ## v1.9.8
 
 ### Wrapped con música en todas las pestañas y sin parpadeos en móvil
