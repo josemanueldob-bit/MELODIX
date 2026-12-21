@@ -34,7 +34,7 @@
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "MeloDix",
-        "softwareVersion": "2.0.0",
+        "softwareVersion": "2.1.0",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Android, Windows, Linux, macOS, iOS, Web",
         "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -1225,7 +1225,7 @@
               <div class="dots" aria-hidden="true">
                 <span></span><span></span><span></span>
               </div>
-              <span class="mock-url">melodix.app · Interfaz v2.0</span>
+              <span class="mock-url">melodix.app · Interfaz v2.1</span>
             </div>
 
             <div class="mock-panel active" id="panel-player">
@@ -1331,7 +1331,7 @@
 
         <div class="dl-panel">
           <div class="dl-panel-head">
-            <h3 id="apk-heading">Descarga MeloDix v2.0.0</h3>
+            <h3 id="apk-heading">Descarga MeloDix v2.1.0</h3>
             <p id="apk-sub">Detectando la mejor versión para tu dispositivo...</p>
           </div>
 
@@ -1406,7 +1406,21 @@
         <div class="changelog">
           <article class="chg-card">
             <div class="chg-top">
-              <span>v2.0.0 · Versión actual</span>
+              <span>v2.1.0 · Versión actual</span>
+              <span>Diciembre 2026</span>
+            </div>
+            <h3>APK de móvil corregido, gestos 1:1, memoria de scroll y carga visual</h3>
+            <ul>
+              <li>Descarga directa garantizada de MeloDix.apk (~12 MB) para móvil, manteniendo MeloDix-TV.apk separado para Smart TV.</li>
+              <li>Movimiento más fluido y preciso al subir, bajar y arrastrar el reproductor en móvil.</li>
+              <li>Al salir de un álbum de vuelta al artista o pulsar atrás, recuperas exactamente la posición donde estabas.</li>
+              <li>Transiciones suaves entre vistas e indicador de carga animado en la barra de progreso cuando una canción tarda en arrancar.</li>
+            </ul>
+          </article>
+
+          <article class="chg-card">
+            <div class="chg-top">
+              <span>v2.0.0</span>
               <span>Diciembre 2026</span>
             </div>
             <h3>Tarjetas Wrapped, compartir por WhatsApp, gestos móviles y Audio Pro</h3>
@@ -1686,7 +1700,7 @@
           apkState = data;
           var best = getBestDownload();
           if (best) {
-            subEl.textContent = 'Última versión ' + (data.version || 'v2.0.0') + ' lista para tu dispositivo.';
+            subEl.textContent = 'Última versión ' + (data.version || 'v2.1.0') + ' lista para tu dispositivo.';
             heroBtnLabel.textContent = best.label;
             navCta.textContent = best.navLabel;
           } else {
@@ -1718,9 +1732,18 @@
                 applyReleaseData({ available: false, desktopAvailable: false, downloadUrl: apkState.downloadUrl, actionsPageUrl: apkState.actionsPageUrl, sizeBytes: null });
                 return;
               }
-              var apkAsset = rel.assets.find(function (a) {
-                return a.name && a.name.toLowerCase().endsWith('.apk');
+              var isTvApkName = function (name) {
+                var n = (name || '').toLowerCase();
+                return n.endsWith('.apk') && (n.indexOf('tv') !== -1 || n.indexOf('leanback') !== -1);
+              };
+              var mobileApks = rel.assets.filter(function (a) {
+                var n = (a.name || '').toLowerCase();
+                return n.endsWith('.apk') && !isTvApkName(n) && Boolean(a.browser_download_url);
               });
+              var apkAsset =
+                mobileApks.find(function (a) { return (a.name || '').toLowerCase() === 'melodix.apk'; }) ||
+                mobileApks.find(function (a) { return (a.name || '').toLowerCase().indexOf('universal') !== -1; }) ||
+                mobileApks[0];
               var winAsset = rel.assets.find(function (a) {
                 var n = (a.name || '').toLowerCase();
                 return n.indexOf('setup') !== -1 && n.endsWith('.exe');
@@ -1729,7 +1752,7 @@
                 return a.name && a.name.toLowerCase().endsWith('.appimage');
               });
               applyReleaseData({
-                version: rel.tag_name || 'v2.0.0',
+                version: rel.tag_name || 'v2.1.0',
                 available: Boolean(apkAsset && apkAsset.browser_download_url),
                 downloadUrl: (apkAsset && apkAsset.browser_download_url) || apkState.downloadUrl,
                 desktopAvailable: Boolean((winAsset && winAsset.browser_download_url) || (linuxAsset && linuxAsset.browser_download_url)),

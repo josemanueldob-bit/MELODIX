@@ -42,6 +42,7 @@ const FALLBACK_ART = '/pwa-512x512.png';
 interface TransportBarProps {
   currentTrack: Track | null;
   isPlaying: boolean;
+  isBuffering?: boolean;
   currentTimeSec?: number;
   volume: number;
   muted: boolean;
@@ -73,7 +74,7 @@ interface TransportBarProps {
   onStartRadio?: () => void;
   onDislikeCurrent?: () => void;
   onFooterElChange?: (el: HTMLElement | null) => void;
-  onSheetDragBegin?: (mode: 'up' | 'down', clientY: number) => void;
+  onSheetDragBegin?: (mode: 'up' | 'down', clientY: number, seedY?: number, seedTimeMs?: number) => void;
   onSheetDragMove?: (clientY: number) => void;
   onSheetDragEnd?: (clientY: number | null, cancelled: boolean) => void;
   onOpenSleepTimer?: () => void;
@@ -83,6 +84,7 @@ interface TransportBarProps {
 export const TransportBar = memo(function TransportBar({
   currentTrack,
   isPlaying,
+  isBuffering = false,
   currentTimeSec: currentTimeSecProp,
   volume,
   muted,
@@ -241,6 +243,7 @@ export const TransportBar = memo(function TransportBar({
     let mode: 'none' | 'up' | 'horizontal' = 'none';
     let startX = 0;
     let startY = 0;
+    let startT = 0;
     let lastX = 0;
     let lastY = 0;
     let crossedHaptic = false;
@@ -285,6 +288,7 @@ export const TransportBar = memo(function TransportBar({
       crossedHaptic = false;
       startX = touch.clientX;
       startY = touch.clientY;
+      startT = performance.now();
       lastX = touch.clientX;
       lastY = touch.clientY;
       suppressClickRef.current = false;
@@ -358,10 +362,10 @@ export const TransportBar = memo(function TransportBar({
       const rawDy = startY - touch.clientY;
 
       if (mode === 'none') {
-        if (rawDy > 6 && rawDy > Math.abs(rawDx) * 1.1 && onSheetDragBeginRef.current) {
+        if (rawDy > 5 && rawDy > Math.abs(rawDx) * 1.05 && onSheetDragBeginRef.current) {
           mode = 'up';
           suppressClickRef.current = true;
-          onSheetDragBeginRef.current('up', touch.clientY);
+          onSheetDragBeginRef.current('up', touch.clientY, startY, startT);
         } else if (Math.abs(rawDx) > 8 && Math.abs(rawDx) > Math.abs(rawDy) * 1.25) {
           mode = 'horizontal';
           suppressClickRef.current = true;
@@ -449,12 +453,14 @@ export const TransportBar = memo(function TransportBar({
       style={{ touchAction: 'pan-x' }}
       className={`${
         hideOnMobile ? 'hidden lg:block ' : ''
-      }glass-chrome relative shrink-0 border-t border-[#2D204D] bg-gradient-to-r from-[#1A0E33] via-[#10091E] to-[#1A0E33] px-3 pt-2.5 pb-[calc(0.625rem+var(--safe-bottom))] sm:px-5 sm:pt-3 sm:pb-[calc(0.75rem+var(--safe-bottom))] lg:px-6 lg:py-3.5 xl:px-7`}
+      }glass-chrome relative shrink-0 border-t border-[#2D204D] bg-gradient-to-r from-[#1A0E33] via-[#10091E] to-[#1A0E33] px-3 pt-2.5 pb-[calc(0.625rem+var(--safe-bottom))] sm:px-5 sm:pt-3 sm:pb-[calc(0.75rem+var(--safe-bottom))] lg:px-6 lg:py-3.5 xl:px-7 will-change-[transform,opacity] lg:will-change-auto`}
     >
       {/* Slim mobile progress hairline at top of mini-player */}
       <div
         aria-hidden="true"
-        className="sm:hidden pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-white/10"
+        className={`sm:hidden pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-white/10 ${
+          isBuffering ? 'melodix-seek-buffering' : ''
+        }`}
       >
         <div
           className="h-full w-full origin-left bg-[#C084FC] transition-transform duration-200 will-change-transform"
@@ -673,40 +679,48 @@ export const TransportBar = memo(function TransportBar({
             >
               {formatDuration(displayTimeSec)}
             </span>
-            <input
-              type="range"
-              min={0}
-              max={duration || 1}
-              step={0.1}
-              value={clampedTime}
-              disabled={!currentTrack}
-              onPointerDown={() => {
-                isPointerScrubbingRef.current = true;
-              }}
-              onTouchStart={() => {
-                isPointerScrubbingRef.current = true;
-              }}
-              onChange={(e) => {
-                const nextSec = Number(e.target.value);
-                if (!isPointerScrubbingRef.current) {
-                  scrubTimeRef.current = null;
-                  setScrubTimeSec(null);
-                  onSeek(nextSec);
-                  return;
-                }
-                scrubTimeRef.current = nextSec;
-                setScrubTimeSec(nextSec);
-              }}
-              onPointerUp={commitScrub}
-              onPointerCancel={commitScrub}
-              onTouchEnd={commitScrub}
-              onTouchCancel={commitScrub}
-              onKeyUp={commitScrub}
-              onBlur={commitScrub}
-              aria-label={t.seekLabel}
-              style={{ '--slider-progress': `${seekPercent}%` } as CSSProperties}
-              className="studio-slider flex-1 min-w-0 touch-none"
-            />
+            <div className="relative flex-1 min-w-0 flex items-center">
+              <input
+                type="range"
+                min={0}
+                max={duration || 1}
+                step={0.1}
+                value={clampedTime}
+                disabled={!currentTrack}
+                onPointerDown={() => {
+                  isPointerScrubbingRef.current = true;
+                }}
+                onTouchStart={() => {
+                  isPointerScrubbingRef.current = true;
+                }}
+                onChange={(e) => {
+                  const nextSec = Number(e.target.value);
+                  if (!isPointerScrubbingRef.current) {
+                    scrubTimeRef.current = null;
+                    setScrubTimeSec(null);
+                    onSeek(nextSec);
+                    return;
+                  }
+                  scrubTimeRef.current = nextSec;
+                  setScrubTimeSec(nextSec);
+                }}
+                onPointerUp={commitScrub}
+                onPointerCancel={commitScrub}
+                onTouchEnd={commitScrub}
+                onTouchCancel={commitScrub}
+                onKeyUp={commitScrub}
+                onBlur={commitScrub}
+                aria-label={t.seekLabel}
+                style={{ '--slider-progress': `${seekPercent}%` } as CSSProperties}
+                className="studio-slider w-full touch-none"
+              />
+              {isBuffering && currentTrack && (
+                <div
+                  aria-hidden="true"
+                  className="melodix-seek-buffering pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 h-[4px] lg:h-[5px] rounded-full"
+                />
+              )}
+            </div>
             <span className="font-mono text-[11px] lg:text-xs tabular-nums text-[#B6A9D6] w-10 lg:w-11 shrink-0">
               {formatDuration(duration)}
             </span>

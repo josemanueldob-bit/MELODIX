@@ -196,7 +196,7 @@ export const CanvasBackdrop = memo(function CanvasBackdrop({
     ro?.observe(canvas);
 
     const loop = (ts: number) => {
-      if (document.hidden) {
+      if (document.hidden || document.body.dataset.melodixSheetMoving === '1') {
         rafId = requestAnimationFrame(loop);
         return;
       }

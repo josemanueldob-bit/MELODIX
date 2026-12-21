@@ -2255,58 +2255,203 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     const allowed = new Set(['es', 'mx', 'ar', 'co', 'cl', 'pe', 'us', 'br', 'gb', 'fr', 'it', 'de', 'pt', 'jp', 'kr']);
     const rawCountry = (url.searchParams.get('country') || 'es').trim().toLowerCase();
     const country = allowed.has(rawCountry) ? rawCountry : 'es';
+
+    const normChartKey = (value: string): string =>
+      String(value || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .normalize('NFC')
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const dedupeTracks = (list: ApiTrack[]): ApiTrack[] => {
+      const seen = new Set<string>();
+      const out: ApiTrack[] = [];
+      for (const item of list) {
+        const key = `${normChartKey(item.title)}|${normChartKey(item.artist)}`;
+        if (key === '|' || seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          ...item,
+          trackNumber: out.length + 1,
+          sampleRateLabel: `Top ${out.length + 1} · ${country.toUpperCase()}`,
+        });
+      }
+      return out.slice(0, 100);
+    };
+
     let tracks: ApiTrack[] = [];
-    let source = 'itunes';
+    let source = 'apple-music';
 
-    try {
-      const rss = await httpJson<{
-        feed?: {
-          entry?: Array<{
-            id?: { attributes?: { 'im:id'?: string } };
-            'im:name'?: { label?: string };
-            'im:artist'?: { label?: string };
-            'im:collection'?: { 'im:name'?: { label?: string } };
-            'im:image'?: Array<{ label?: string }>;
-            'im:releaseDate'?: { label?: string };
-            category?: { attributes?: { label?: string } };
-          }>;
-        };
-      }>(`https://itunes.apple.com/${country}/rss/topsongs/limit=100/json`, { timeoutMs: 6000 });
+    type AppleChartResult = {
+      id?: string;
+      name?: string;
+      artistName?: string;
+      releaseDate?: string;
+      artworkUrl100?: string;
+      genres?: Array<{ name?: string; genreId?: string }>;
+    };
+    let appleResults: AppleChartResult[] = [];
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const data = await httpJson<{ feed?: { results?: AppleChartResult[] } }>(
+          `https://rss.marketingtools.apple.com/api/v2/${country}/music/most-played/100/songs.json`,
+          { timeoutMs: 6500 },
+        );
+        const list = data?.feed?.results ?? [];
+        if (list.length > 0) {
+          appleResults = list;
+          break;
+        }
+      } catch {
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 350));
+        }
+      }
+    }
 
-      tracks = (rss?.feed?.entry ?? [])
-        .map((entry, idx): ApiTrack | null => {
-          const title = entry['im:name']?.label?.trim();
-          const artist = entry['im:artist']?.label?.trim();
-          if (!title || !artist) return null;
-          const id = entry.id?.attributes?.['im:id'] || `${country}-${idx + 1}`;
-          const imgs = entry['im:image'] ?? [];
-          const bestImg = imgs[imgs.length - 1]?.label || imgs[0]?.label;
-          const coverUrl = bestImg ? bestImg.replace(/\/\d+x\d+bb\./i, '/600x600bb.') : undefined;
-          const album = entry['im:collection']?.['im:name']?.label?.trim() || title;
-          const releaseDate = entry['im:releaseDate']?.label?.slice(0, 10);
-          const year = releaseDate ? Number(releaseDate.slice(0, 4)) || new Date().getFullYear() : new Date().getFullYear();
-          const rawGenre = entry.category?.attributes?.label?.trim() || '';
-          return {
-            id: `top-${country}-${id}`,
-            trackNumber: idx + 1,
-            title,
-            artist,
-            album,
-            genre: rawGenre || normalizeMusicGenre(undefined, { title, artist, album }),
-            durationSec: 200,
-            year,
-            releaseDate,
-            coverUrl,
-            sourceType: 'stream',
-            streamProvider: 'YouTube Music',
-            isPreview: false,
-            formatLabel: 'Audio HD · Completa',
-            sampleRateLabel: `Top ${idx + 1} · ${country.toUpperCase()}`,
+    if (appleResults.length > 0) {
+      const lookupById = new Map<
+        string,
+        {
+          collectionName?: string;
+          trackTimeMillis?: number;
+          primaryGenreName?: string;
+          artworkUrl100?: string;
+          releaseDate?: string;
+        }
+      >();
+      try {
+        const ids = appleResults
+          .map((item) => item.id?.trim())
+          .filter((id): id is string => Boolean(id && /^\d+$/.test(id)));
+        if (ids.length > 0) {
+          const lookup = await httpJson<{
+            results?: Array<{
+              trackId?: number;
+              collectionName?: string;
+              trackTimeMillis?: number;
+              primaryGenreName?: string;
+              artworkUrl100?: string;
+              releaseDate?: string;
+            }>;
+          }>(
+            `https://itunes.apple.com/lookup?id=${encodeURIComponent(ids.join(','))}&country=${country}`,
+            { timeoutMs: 5500 },
+          );
+          for (const row of lookup?.results ?? []) {
+            if (row?.trackId) {
+              lookupById.set(String(row.trackId), row);
+            }
+          }
+        }
+      } catch {
+        // Non-fatal: still return chart order and covers
+      }
+
+      const currentYear = new Date().getFullYear();
+      tracks = dedupeTracks(
+        appleResults
+          .map((item, idx): ApiTrack | null => {
+            const title = item.name?.trim();
+            const artist = item.artistName?.trim();
+            if (!title || !artist) return null;
+            const id = item.id?.trim() || `${country}-${idx + 1}`;
+            const meta = lookupById.get(id);
+            const rawImg = meta?.artworkUrl100 || item.artworkUrl100;
+            const coverUrl = rawImg ? rawImg.replace(/\/\d+x\d+bb\./i, '/600x600bb.') : undefined;
+            const album = meta?.collectionName?.trim() || title;
+            const specificGenre =
+              meta?.primaryGenreName?.trim() ||
+              item.genres?.find((g) => g.genreId !== '34' && g.name)?.name?.trim() ||
+              item.genres?.[0]?.name?.trim() ||
+              '';
+            const durationMs = Number(meta?.trackTimeMillis);
+            const durationSec =
+              Number.isFinite(durationMs) && durationMs > 15_000
+                ? Math.round(durationMs / 1000)
+                : 200;
+            const releaseDate = (meta?.releaseDate || item.releaseDate)?.slice(0, 10);
+            const year = releaseDate ? Number(releaseDate.slice(0, 4)) || currentYear : currentYear;
+            return {
+              id: `top-${country}-${id}`,
+              trackNumber: idx + 1,
+              title,
+              artist,
+              album,
+              genre: specificGenre || normalizeMusicGenre(undefined, { title, artist, album }),
+              durationSec,
+              year,
+              releaseDate,
+              coverUrl,
+              sourceType: 'stream',
+              streamProvider: 'YouTube Music',
+              isPreview: false,
+              formatLabel: 'Audio HD · Completa',
+              sampleRateLabel: `Top ${idx + 1} · ${country.toUpperCase()}`,
+            };
+          })
+          .filter((t): t is ApiTrack => Boolean(t)),
+      );
+    }
+
+    if (tracks.length < 20) {
+      source = 'itunes';
+      try {
+        const rss = await httpJson<{
+          feed?: {
+            entry?: Array<{
+              id?: { attributes?: { 'im:id'?: string } };
+              'im:name'?: { label?: string };
+              'im:artist'?: { label?: string };
+              'im:collection'?: { 'im:name'?: { label?: string } };
+              'im:image'?: Array<{ label?: string }>;
+              'im:releaseDate'?: { label?: string };
+              category?: { attributes?: { label?: string } };
+            }>;
           };
-        })
-        .filter((t): t is ApiTrack => Boolean(t));
-    } catch {
-      tracks = [];
+        }>(`https://itunes.apple.com/${country}/rss/topsongs/limit=100/json`, { timeoutMs: 6000 });
+
+        const currentYear = new Date().getFullYear();
+        tracks = dedupeTracks(
+          (rss?.feed?.entry ?? [])
+            .map((entry, idx): ApiTrack | null => {
+              const title = entry['im:name']?.label?.trim();
+              const artist = entry['im:artist']?.label?.trim();
+              if (!title || !artist) return null;
+              const id = entry.id?.attributes?.['im:id'] || `${country}-${idx + 1}`;
+              const imgs = entry['im:image'] ?? [];
+              const bestImg = imgs[imgs.length - 1]?.label || imgs[0]?.label;
+              const coverUrl = bestImg ? bestImg.replace(/\/\d+x\d+bb\./i, '/600x600bb.') : undefined;
+              const album = entry['im:collection']?.['im:name']?.label?.trim() || title;
+              const releaseDate = entry['im:releaseDate']?.label?.slice(0, 10);
+              const year = releaseDate ? Number(releaseDate.slice(0, 4)) || currentYear : currentYear;
+              const rawGenre = entry.category?.attributes?.label?.trim() || '';
+              return {
+                id: `top-${country}-${id}`,
+                trackNumber: idx + 1,
+                title,
+                artist,
+                album,
+                genre: rawGenre || normalizeMusicGenre(undefined, { title, artist, album }),
+                durationSec: 200,
+                year,
+                releaseDate,
+                coverUrl,
+                sourceType: 'stream',
+                streamProvider: 'YouTube Music',
+                isPreview: false,
+                formatLabel: 'Audio HD · Completa',
+                sampleRateLabel: `Top ${idx + 1} · ${country.toUpperCase()}`,
+              };
+            })
+            .filter((t): t is ApiTrack => Boolean(t)),
+        );
+      } catch {
+        tracks = [];
+      }
     }
 
     if (tracks.length < 20) {
@@ -2322,25 +2467,27 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
           }>;
         }>('https://api.deezer.com/chart/0/tracks?limit=100', { timeoutMs: 5000 });
         const currentYear = new Date().getFullYear();
-        tracks = (dz?.data ?? [])
-          .filter((t) => Boolean(t?.id && t?.title && t?.artist?.name))
-          .map((t, idx) => ({
-            id: `dz-${t.id}`,
-            trackNumber: idx + 1,
-            title: t.title!.trim(),
-            artist: t.artist!.name!.trim(),
-            artistBrowseId: t.artist?.id ? `dz-${t.artist.id}` : undefined,
-            album: t.album?.title?.trim() || t.title!.trim(),
-            genre: normalizeMusicGenre(undefined, { title: t.title, artist: t.artist?.name, album: t.album?.title }),
-            durationSec: Number(t.duration) || 180,
-            year: currentYear,
-            coverUrl: t.album?.cover_big || t.album?.cover_medium,
-            sourceType: 'stream',
-            streamProvider: 'YouTube Music',
-            isPreview: false,
-            formatLabel: 'Audio HD · Completa',
-            sampleRateLabel: `Top ${idx + 1} · ${country.toUpperCase()}`,
-          }));
+        tracks = dedupeTracks(
+          (dz?.data ?? [])
+            .filter((t) => Boolean(t?.id && t?.title && t?.artist?.name))
+            .map((t, idx) => ({
+              id: `dz-${t.id}`,
+              trackNumber: idx + 1,
+              title: t.title!.trim(),
+              artist: t.artist!.name!.trim(),
+              artistBrowseId: t.artist?.id ? `dz-${t.artist.id}` : undefined,
+              album: t.album?.title?.trim() || t.title!.trim(),
+              genre: normalizeMusicGenre(undefined, { title: t.title, artist: t.artist?.name, album: t.album?.title }),
+              durationSec: Number(t.duration) || 180,
+              year: currentYear,
+              coverUrl: t.album?.cover_big || t.album?.cover_medium,
+              sourceType: 'stream',
+              streamProvider: 'YouTube Music',
+              isPreview: false,
+              formatLabel: 'Audio HD · Completa',
+              sampleRateLabel: `Top ${idx + 1} · ${country.toUpperCase()}`,
+            })),
+        );
       } catch {
         // Ignore fallback error
       }
@@ -2639,7 +2786,22 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
           }>;
         };
         const assets = release.assets ?? [];
-        const apkAsset = assets.find((a) => (a.name ?? '').toLowerCase().endsWith('.apk'));
+        const isTvApkName = (name: string): boolean => {
+          const n = name.toLowerCase();
+          return n.endsWith('.apk') && (n.includes('tv') || n.includes('leanback'));
+        };
+        const mobileApks = assets.filter((a) => {
+          const n = (a.name ?? '').toLowerCase();
+          return n.endsWith('.apk') && !isTvApkName(n) && Boolean(a.browser_download_url);
+        });
+        const apkAsset =
+          mobileApks.find((a) => (a.name ?? '').toLowerCase() === 'melodix.apk') ||
+          mobileApks.find((a) => (a.name ?? '').toLowerCase().includes('universal')) ||
+          mobileApks[0];
+        const tvApks = assets.filter((a) => isTvApkName(a.name ?? '') && Boolean(a.browser_download_url));
+        const tvApkAsset =
+          tvApks.find((a) => (a.name ?? '').toLowerCase() === 'melodix-tv.apk') ||
+          tvApks[0];
         const winSetupAsset = assets.find(
           (a) =>
             (a.name ?? '').toLowerCase().includes('setup') &&
@@ -2655,8 +2817,10 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
         return jsonResponse({
           available: Boolean(apkAsset?.browser_download_url),
           downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-          version: release.tag_name || 'v2.0.0',
+          version: release.tag_name || 'v2.1.0',
           sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
+          tvDownloadUrl: tvApkAsset?.browser_download_url || undefined,
+          tvSizeBytes: typeof tvApkAsset?.size === 'number' ? tvApkAsset.size : null,
           releasesPageUrl: release.html_url || releasesPageUrl,
           actionsPageUrl,
           desktopAvailable: Boolean(
@@ -2692,6 +2856,65 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
       releaseNotes: '',
       publishedAt: null,
     });
+  }
+
+  if (pathname === '/api/music/video-clip') {
+    const title = (url.searchParams.get('title') || '').trim().slice(0, 160);
+    const artist = (url.searchParams.get('artist') || '').trim().slice(0, 160);
+    const durationSec = Math.max(0, Math.min(1800, Number(url.searchParams.get('durationSec')) || 0));
+    if (!title || !artist) {
+      return jsonResponse({ found: false, ytVideoId: null }, 400);
+    }
+    try {
+      const candidates = await searchYouTubeMusic(`${artist} ${title} official video`, 12, 'videos');
+      const targetTitle = normText(title);
+      const targetArtist = normText(artist);
+      const primaryArtist = normText(artist.split(/,|&|\bfeat\.?\b|\bft\.?\b|\bx\b/i)[0] || artist);
+      let best: { score: number; track: ApiTrack } | null = null;
+      for (const c of candidates) {
+        if (!c.ytVideoId || !/^[A-Za-z0-9_-]{11}$/.test(c.ytVideoId)) continue;
+        const cTitle = normText(c.title);
+        const cArtist = normText(c.artist);
+        if (/\b(lyric|lyrics|letra|karaoke|cover|reaction|reaccion|tutorial|parody|parodia|slowed|sped up|nightcore)\b/.test(cTitle)) {
+          continue;
+        }
+        let score = 0;
+        if (cTitle.includes(targetTitle) || targetTitle.includes(cTitle)) score += 45;
+        if (cArtist.includes(primaryArtist) || primaryArtist.includes(cArtist) || cTitle.includes(primaryArtist)) {
+          score += 35;
+        }
+        if (targetArtist && cArtist.includes(targetArtist)) score += 10;
+        if (/\b(official video|video oficial|official music video|music video)\b/.test(cTitle)) {
+          score += 20;
+        }
+        if (durationSec > 45 && c.durationSec > 45) {
+          const diff = Math.abs(c.durationSec - durationSec);
+          if (diff <= 15) score += 12;
+          else if (diff <= 45) score += 6;
+          else if (diff > 180) score -= 25;
+        }
+        if (score >= 70 && (!best || score > best.score)) {
+          best = { score, track: c };
+        }
+      }
+      if (best?.track.ytVideoId) {
+        return jsonResponse({
+          found: true,
+          ytVideoId: best.track.ytVideoId,
+          title: best.track.title,
+          channel: best.track.artist,
+          thumbnailUrl: `https://i.ytimg.com/vi/${best.track.ytVideoId}/maxresdefault.jpg`,
+          durationSec: best.track.durationSec > 0 ? best.track.durationSec : undefined,
+        });
+      }
+    } catch {
+      // Silent fallback to HD cover art
+    }
+    return jsonResponse({ found: false, ytVideoId: null });
+  }
+
+  if (pathname === '/api/music/video-clip-sync') {
+    return jsonResponse({ matched: false, offsetSec: 0, matchCount: 0, source: 'none' });
   }
 
   return jsonResponse({ error: 'Ruta no disponible en modo local' }, 404);

@@ -42,7 +42,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v2.0.0',
+  version: 'v2.1.0',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -61,7 +61,18 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v2.0.0 · Versión actual',
+    version: 'v2.1.0 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'APK de móvil corregido, reproductor móvil ultra fluido, memoria de scroll e indicador de carga',
+    bullets: [
+      'Descarga corregida en móvil: el servidor y el portal entregan siempre MeloDix.apk (~12 MB) en móvil y separan MeloDix-TV.apk para Smart TV.',
+      'Movimiento 1:1 más fluido y natural al abrir, bajar o arrastrar el reproductor en móvil.',
+      'Al salir de un álbum de vuelta al perfil del artista o usar atrás/adelante, vuelves exactamente al punto donde estabas.',
+      'Transiciones más finas al cambiar de vista y brillo animado en la barra de progreso mientras una canción está cargando.',
+    ],
+  },
+  {
+    version: 'v2.0.0',
     date: 'Diciembre 2026',
     title: 'Tarjetas para compartir, gestos en mini-reproductor, temporizador de apagado y arranque ultrarrápido',
     bullets: [

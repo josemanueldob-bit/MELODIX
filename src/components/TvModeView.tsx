@@ -864,6 +864,19 @@ export function TvModeView({
   const [backdropError, setBackdropError] = useState(false);
   const [backdropUseOriginal, setBackdropUseOriginal] = useState(false);
   const [videoClipId, setVideoClipId] = useState<string | null>(null);
+  const [videoClipDurationSec, setVideoClipDurationSec] = useState<number>(0);
+  const [autoClipOffsetSec, setAutoClipOffsetSec] = useState<number>(0);
+  const [clipSyncSource, setClipSyncSource] = useState<'captions' | 'manual' | 'none'>('none');
+  const [manualClipOffsets, setManualClipOffsets] = useState<Record<string, number>>(() => {
+    try {
+      const raw = localStorage.getItem('melodix_tv_clip_offsets_v1');
+      if (!raw) return {};
+      const parsed = JSON.parse(raw) as unknown;
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
+    } catch {
+      return {};
+    }
+  });
   const [videoClipEnabled, setVideoClipEnabled] = useState<boolean>(
     initialTvLocalPrefs.videoClipsEnabled,
   );
@@ -871,6 +884,39 @@ export function TvModeView({
   const videoIframeRef = useRef<HTMLIFrameElement | null>(null);
   const clipReadyTimerRef = useRef<number | null>(null);
   const clipPlayerStateRef = useRef<number>(-1);
+  const clipHasPlayedRef = useRef(false);
+  const clipLoadedRef = useRef(false);
+  const clipCurrentTimeRef = useRef<number>(0);
+  const clipDurationRef = useRef<number>(0);
+  const lastClipSeekMsRef = useRef<number>(0);
+  const clipSyncKeyRef = useRef<string>('');
+  const clipIsPlayingRef = useRef(isPlaying);
+  clipIsPlayingRef.current = isPlaying;
+
+  const hasManualClipOffset = Boolean(videoClipId && Object.prototype.hasOwnProperty.call(manualClipOffsets, videoClipId));
+  const effectiveClipOffsetSec = videoClipId && hasManualClipOffset
+    ? manualClipOffsets[videoClipId]
+    : autoClipOffsetSec;
+  const clipOffsetRef = useRef(effectiveClipOffsetSec);
+  clipOffsetRef.current = effectiveClipOffsetSec;
+
+  const updateManualClipOffset = useCallback((videoId: string, nextOffset: number | null) => {
+    setManualClipOffsets((prev) => {
+      const copyMap = { ...prev };
+      if (nextOffset === null) {
+        delete copyMap[videoId];
+      } else {
+        copyMap[videoId] = Math.max(-60, Math.min(180, Math.round(nextOffset * 2) / 2));
+      }
+      try {
+        localStorage.setItem('melodix_tv_clip_offsets_v1', JSON.stringify(copyMap));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return copyMap;
+    });
+    setClipSyncSource(nextOffset === null ? 'none' : 'manual');
+  }, []);
 
   useEffect(() => {
     saveTvLocalPrefs({
@@ -890,13 +936,13 @@ export function TvModeView({
     };
   }, []);
 
-  const shouldShowClip = Boolean(
+  const shouldMountClip = Boolean(
     tab === 'nowplaying' &&
       videoClipId &&
       videoClipEnabled &&
-      !isLowPower &&
-      isPlaying,
+      !isLowPower,
   );
+  const shouldShowClip = Boolean(shouldMountClip && isPlaying);
   const isClipActiveOnStage = Boolean(shouldShowClip && clipFrameVisible);
 
   const stageHdCoverUrl = useMemo(
@@ -917,8 +963,17 @@ export function TvModeView({
     }
     let cancelled = false;
     setVideoClipId(null);
+    setVideoClipDurationSec(0);
+    setAutoClipOffsetSec(0);
+    setClipSyncSource('none');
     setClipFrameVisible(false);
     clipPlayerStateRef.current = -1;
+    clipHasPlayedRef.current = false;
+    clipLoadedRef.current = false;
+    clipCurrentTimeRef.current = 0;
+    clipDurationRef.current = 0;
+    lastClipSeekMsRef.current = 0;
+    clipSyncKeyRef.current = '';
     if (clipReadyTimerRef.current !== null) {
       window.clearTimeout(clipReadyTimerRef.current);
       clipReadyTimerRef.current = null;
@@ -930,10 +985,11 @@ export function TvModeView({
     });
     fetch(`/api/music/video-clip?${params.toString()}`)
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { found?: boolean; ytVideoId?: string | null } | null) => {
+      .then((data: { found?: boolean; ytVideoId?: string | null; durationSec?: number } | null) => {
         if (cancelled) return;
         if (data?.found && data.ytVideoId) {
           setVideoClipId(data.ytVideoId);
+          setVideoClipDurationSec(typeof data.durationSec === 'number' && data.durationSec > 0 ? data.durationSec : 0);
         }
       })
       .catch(() => {
@@ -944,21 +1000,90 @@ export function TvModeView({
     };
   }, [tab, currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.durationSec]);
 
-  // Clear clip visibility immediately whenever paused, hidden, lyrics open, or clip unavailable
+  const sendClipCommand = useCallback((func: string, args: unknown[] = []) => {
+    const iframeWin = videoIframeRef.current?.contentWindow;
+    if (!iframeWin || !clipLoadedRef.current) return;
+    try {
+      iframeWin.postMessage(
+        JSON.stringify({ event: 'command', func, args }),
+        'https://www.youtube-nocookie.com',
+      );
+    } catch {
+      // Ignore cross-origin postMessage hiccups
+    }
+  }, []);
+
+  // Keep the clip aligned with the song timeline whenever audio time jumps or drifts
+  const syncClipToAudio = useCallback(
+    (force = false) => {
+      if (!clipLoadedRef.current) return;
+      const now = Date.now();
+      if (!force && now - lastClipSeekMsRef.current < 4500) return;
+
+      const audioSec = Math.max(0, getPlaybackTimeSec());
+      const expectedSec = Math.max(0, audioSec + clipOffsetRef.current);
+      const knownDur = clipDurationRef.current || videoClipDurationSec;
+      if (knownDur > 10 && expectedSec >= knownDur - 2.5) {
+        if (clipReadyTimerRef.current !== null) {
+          window.clearTimeout(clipReadyTimerRef.current);
+          clipReadyTimerRef.current = null;
+        }
+        setClipFrameVisible(false);
+        return;
+      }
+
+      const drift = Math.abs(clipCurrentTimeRef.current - expectedSec);
+      const threshold = force ? 2.0 : 4.0;
+      if (drift > threshold) {
+        lastClipSeekMsRef.current = now;
+        clipCurrentTimeRef.current = expectedSec;
+        if (clipReadyTimerRef.current !== null) {
+          window.clearTimeout(clipReadyTimerRef.current);
+          clipReadyTimerRef.current = null;
+        }
+        setClipFrameVisible(false);
+        sendClipCommand('seekTo', [expectedSec, true]);
+      }
+    },
+    [sendClipCommand, videoClipDurationSec],
+  );
+
+  // Pause/resume the SAME mounted iframe cleanly so pausing never restarts the video clip from 0:00
   useEffect(() => {
-    if (!shouldShowClip) {
+    if (!shouldMountClip) {
       if (clipReadyTimerRef.current !== null) {
         window.clearTimeout(clipReadyTimerRef.current);
         clipReadyTimerRef.current = null;
       }
       clipPlayerStateRef.current = -1;
+      clipHasPlayedRef.current = false;
+      clipLoadedRef.current = false;
       setClipFrameVisible(false);
+      return;
     }
-  }, [shouldShowClip]);
+
+    if (!isPlaying) {
+      if (clipReadyTimerRef.current !== null) {
+        window.clearTimeout(clipReadyTimerRef.current);
+        clipReadyTimerRef.current = null;
+      }
+      setClipFrameVisible(false);
+      sendClipCommand('pauseVideo');
+    } else {
+      syncClipToAudio(true);
+      sendClipCommand('playVideo');
+    }
+  }, [shouldMountClip, isPlaying, videoClipId, sendClipCommand, syncClipToAudio]);
+
+  // Immediately re-seek clip when manual/auto offset updates
+  useEffect(() => {
+    if (!shouldMountClip || !clipLoadedRef.current) return;
+    syncClipToAudio(true);
+  }, [effectiveClipOffsetSec, shouldMountClip, syncClipToAudio]);
 
   // Listen strictly to YouTube iframe postMessage state so startup/buffering/loop/pause controls never appear
   useEffect(() => {
-    if (!shouldShowClip) return;
+    if (!shouldMountClip || !videoClipId) return;
 
     const clearRevealTimer = () => {
       if (clipReadyTimerRef.current !== null) {
@@ -967,7 +1092,7 @@ export function TvModeView({
       }
     };
 
-    const enforceClipQualityAndNoCaptions = () => {
+    const disableCaptionsOnly = () => {
       const iframeWin = videoIframeRef.current?.contentWindow;
       if (!iframeWin) return;
       const cmds = [
@@ -975,8 +1100,6 @@ export function TvModeView({
         { event: 'command', func: 'unloadModule', args: ['cc'] },
         { event: 'command', func: 'setOption', args: ['captions', 'track', {}] },
         { event: 'command', func: 'setOption', args: ['cc', 'track', {}] },
-        { event: 'command', func: 'setPlaybackQuality', args: ['hd1080'] },
-        { event: 'command', func: 'setPlaybackQualityRange', args: ['hd1080', 'highres'] },
       ];
       for (const cmd of cmds) {
         try {
@@ -988,15 +1111,19 @@ export function TvModeView({
     };
 
     const scheduleReveal = () => {
+      if (!clipIsPlayingRef.current) return;
       if (clipReadyTimerRef.current !== null) return;
-      enforceClipQualityAndNoCaptions();
+      // Wait long enough for YouTube's center play/pause/prev/next overlay & title card to fully fade out.
+      // Never switch quality here, because setPlaybackQuality triggers a re-buffer flash.
+      const delayMs = clipHasPlayedRef.current ? 2200 : 4500;
       clipReadyTimerRef.current = window.setTimeout(() => {
         clipReadyTimerRef.current = null;
-        if (clipPlayerStateRef.current === 1) {
-          enforceClipQualityAndNoCaptions();
+        if (clipIsPlayingRef.current && clipPlayerStateRef.current === 1) {
+          disableCaptionsOnly();
+          clipHasPlayedRef.current = true;
           setClipFrameVisible(true);
         }
-      }, 2400);
+      }, delayMs);
     };
 
     const handleMessage = (event: MessageEvent) => {
@@ -1025,6 +1152,12 @@ export function TvModeView({
       }
       if (!payload) return;
 
+      if (payload.event === 'onError') {
+        clearRevealTimer();
+        setClipFrameVisible(false);
+        return;
+      }
+
       // Hide just before loop restart so YouTube never flashes controls at the loop seam
       if (
         payload.event === 'infoDelivery' &&
@@ -1032,19 +1165,33 @@ export function TvModeView({
         typeof payload.info === 'object'
       ) {
         const { playerState, currentTime, duration } = payload.info;
-        if (
-          typeof duration === 'number' &&
-          duration > 10 &&
-          typeof currentTime === 'number' &&
-          currentTime >= duration - 1.5
-        ) {
-          clearRevealTimer();
-          setClipFrameVisible(false);
-          return;
+        if (typeof duration === 'number' && duration > 10) {
+          clipDurationRef.current = duration;
+        }
+        if (typeof currentTime === 'number' && Number.isFinite(currentTime)) {
+          clipCurrentTimeRef.current = currentTime;
+          const knownDur = clipDurationRef.current || videoClipDurationSec;
+          if (knownDur > 10 && currentTime >= knownDur - 2.0) {
+            clearRevealTimer();
+            setClipFrameVisible(false);
+            return;
+          }
+          if (clipIsPlayingRef.current) {
+            const expectedSec = Math.max(0, getPlaybackTimeSec() + clipOffsetRef.current);
+            if (knownDur <= 10 || expectedSec < knownDur - 2.5) {
+              const drift = Math.abs(currentTime - expectedSec);
+              if (drift > 4.0 && Date.now() - lastClipSeekMsRef.current >= 4500) {
+                clearRevealTimer();
+                setClipFrameVisible(false);
+                syncClipToAudio(true);
+                return;
+              }
+            }
+          }
         }
         if (typeof playerState === 'number') {
           clipPlayerStateRef.current = playerState;
-          if (playerState === 1) {
+          if (playerState === 1 && clipIsPlayingRef.current) {
             scheduleReveal();
           } else {
             clearRevealTimer();
@@ -1053,7 +1200,7 @@ export function TvModeView({
         }
       } else if (payload.event === 'onStateChange' && typeof payload.info === 'number') {
         clipPlayerStateRef.current = payload.info;
-        if (payload.info === 1) {
+        if (payload.info === 1 && clipIsPlayingRef.current) {
           scheduleReveal();
         } else {
           clearRevealTimer();
@@ -1067,7 +1214,7 @@ export function TvModeView({
       window.removeEventListener('message', handleMessage);
       clearRevealTimer();
     };
-  }, [shouldShowClip, videoClipId]);
+  }, [shouldMountClip, videoClipId, videoClipDurationSec, syncClipToAudio]);
 
   const [clockText, setClockText] = useState(() =>
     new Date().toLocaleTimeString(preferences.language === 'en' ? 'en-US' : 'es-ES', {
@@ -1249,7 +1396,8 @@ export function TvModeView({
       return;
     }
     setLyricsPayload(null);
-    if (tab !== 'nowplaying' || !showLyricsOnStage) {
+    const needLyricsForClipSync = Boolean(videoClipId && videoClipEnabled && !isLowPower);
+    if (tab !== 'nowplaying' || (!showLyricsOnStage && !needLyricsForClipSync)) {
       setLyricsLoading(false);
       return;
     }
@@ -1277,6 +1425,9 @@ export function TvModeView({
   }, [
     tab,
     showLyricsOnStage,
+    videoClipId,
+    videoClipEnabled,
+    isLowPower,
     currentTrack?.id,
     currentTrack?.title,
     currentTrack?.artist,
@@ -1288,6 +1439,48 @@ export function TvModeView({
     if (!lyricsPayload?.syncedLyrics) return [];
     return parseLrc(lyricsPayload.syncedLyrics);
   }, [lyricsPayload?.syncedLyrics]);
+
+  // Automatically align the music video clip against the song's synced lyrics via YouTube captions
+  useEffect(() => {
+    if (!videoClipId || !videoClipEnabled || isLowPower || parsedLines.length < 3) {
+      return;
+    }
+    if (hasManualClipOffset) {
+      setClipSyncSource('manual');
+      return;
+    }
+    const syncKey = `${videoClipId}::${parsedLines.length}`;
+    if (clipSyncKeyRef.current === syncKey) return;
+    clipSyncKeyRef.current = syncKey;
+
+    let cancelled = false;
+    fetch('/api/music/video-clip-sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ytVideoId: videoClipId,
+        lyrics: parsedLines.slice(0, 140).map((line) => ({
+          timeSec: line.timeSec,
+          text: line.text,
+        })),
+      }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { matched?: boolean; offsetSec?: number; source?: 'captions' | 'none' } | null) => {
+        if (cancelled || !data) return;
+        if (data.matched && typeof data.offsetSec === 'number' && Number.isFinite(data.offsetSec)) {
+          setAutoClipOffsetSec(data.offsetSec);
+          setClipSyncSource('captions');
+        }
+      })
+      .catch(() => {
+        // Silent fallback to 0s offset
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [videoClipId, videoClipEnabled, isLowPower, parsedLines, hasManualClipOffset]);
 
   const plainLines = useMemo(() => {
     if (!lyricsPayload?.plainLyrics || parsedLines.length > 0) return [];
@@ -2289,29 +2482,42 @@ export function TvModeView({
             />
           )}
 
-          {/* Layer 2A: Muted looping official music video clip (stays live behind pro lyrics, crops burned-in bottom subtitles, forces HD & disables CC) */}
-          {shouldShowClip && videoClipId && (
+          {/* Layer 2A: Muted looping official music video clip (stays mounted on pause so it never restarts; fades in after YouTube controls clear) */}
+          {shouldMountClip && videoClipId && (
             <div
               className={`absolute inset-0 overflow-hidden transition-opacity ${
-                clipFrameVisible ? 'opacity-100 duration-700' : 'opacity-0 duration-75'
+                isClipActiveOnStage ? 'opacity-100 duration-700' : 'opacity-0 duration-150 pointer-events-none'
               }`}
             >
               <iframe
                 ref={videoIframeRef}
                 key={`clip-${videoClipId}`}
                 onLoad={() => {
+                  clipLoadedRef.current = true;
                   const win = videoIframeRef.current?.contentWindow;
                   if (!win) return;
+                  const initialTargetSec = Math.max(0, getPlaybackTimeSec() + clipOffsetRef.current);
                   const initCmds = [
                     { event: 'listening', id: 'tvclip', channel: 'widget' },
                     { event: 'command', func: 'addEventListener', args: ['onStateChange'] },
+                    { event: 'command', func: 'addEventListener', args: ['onError'] },
                     { event: 'command', func: 'unloadModule', args: ['captions'] },
                     { event: 'command', func: 'unloadModule', args: ['cc'] },
                     { event: 'command', func: 'setOption', args: ['captions', 'track', {}] },
                     { event: 'command', func: 'setOption', args: ['cc', 'track', {}] },
                     { event: 'command', func: 'setPlaybackQuality', args: ['hd1080'] },
                     { event: 'command', func: 'setPlaybackQualityRange', args: ['hd1080', 'highres'] },
+                    ...(initialTargetSec > 2.0
+                      ? [{ event: 'command', func: 'seekTo', args: [initialTargetSec, true] }]
+                      : []),
+                    ...(!clipIsPlayingRef.current
+                      ? [{ event: 'command', func: 'pauseVideo', args: [] }]
+                      : []),
                   ];
+                  if (initialTargetSec > 2.0) {
+                    clipCurrentTimeRef.current = initialTargetSec;
+                    lastClipSeekMsRef.current = Date.now();
+                  }
                   for (const cmd of initCmds) {
                     try {
                       win.postMessage(JSON.stringify(cmd), 'https://www.youtube-nocookie.com');
@@ -2320,9 +2526,11 @@ export function TvModeView({
                     }
                   }
                 }}
-                src={`https://www.youtube-nocookie.com/embed/${videoClipId}?autoplay=1&mute=1&controls=0&loop=1&playlist=${videoClipId}&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&cc_load_policy=0&cc_lang_pref=none&hl=und&fs=0&vq=hd1080&disablekb=1&enablejsapi=1&widgetid=1&origin=${encodeURIComponent(
-                  typeof window !== 'undefined' ? window.location.origin : '',
-                )}`}
+                src={`https://www.youtube-nocookie.com/embed/${videoClipId}?autoplay=1&mute=1&controls=0&loop=1&playlist=${videoClipId}&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&cc_load_policy=0&cc_lang_pref=none&hl=und&fs=0&vq=hd1080&disablekb=1&enablejsapi=1&widgetid=1${
+                  typeof window !== 'undefined' && /^https?:\/\//i.test(window.location.origin)
+                    ? `&origin=${encodeURIComponent(window.location.origin)}`
+                    : ''
+                }`}
                 title="Video clip"
                 allow="autoplay; encrypted-media; picture-in-picture"
                 tabIndex={-1}
@@ -4003,6 +4211,50 @@ export function TvModeView({
                   {videoClipEnabled ? copy.on : copy.off}
                 </span>
               </button>
+
+              {/* Clip sync fine-tuner (auto-aligned with YouTube captions when available) */}
+              {videoClipId && videoClipEnabled && !isLowPower && (
+                <div className="flex flex-col gap-3 rounded-2xl bg-white/[0.05] px-5 py-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-medium text-white">
+                      {preferences.language === 'en' ? 'Video clip sync' : 'Ajuste del videoclip'}
+                    </span>
+                    <span className="font-mono text-xs tabular-nums text-white/75">
+                      {effectiveClipOffsetSec > 0 ? `+${effectiveClipOffsetSec}s` : `${effectiveClipOffsetSec}s`}
+                      {clipSyncSource === 'captions'
+                        ? preferences.language === 'en'
+                          ? ' · auto'
+                          : ' · auto'
+                        : clipSyncSource === 'manual'
+                          ? preferences.language === 'en'
+                            ? ' · manual'
+                            : ' · manual'
+                          : ''}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {([-2, -0.5, 0.5, 2] as const).map((delta) => (
+                      <button
+                        key={delta}
+                        type="button"
+                        data-tv-focusable="true"
+                        onClick={() => updateManualClipOffset(videoClipId, effectiveClipOffsetSec + delta)}
+                        className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white/10 text-white/85 hover:bg-white/20 transition-colors tabular-nums"
+                      >
+                        {delta > 0 ? `+${delta}s` : `${delta}s`}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      data-tv-focusable="true"
+                      onClick={() => updateManualClipOffset(videoClipId, null)}
+                      className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white/10 text-white/75 hover:bg-white/20 transition-colors"
+                    >
+                      Auto
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Sleep Timer */}
               <div className="flex flex-col gap-3 rounded-2xl bg-white/[0.05] px-5 py-4">

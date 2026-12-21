@@ -109,6 +109,7 @@ export interface AudioEngineCallbacks {
   onPlaybackStarted?: (track: Track) => void;
   onRemoteStallFallback?: (track: Track) => void;
   onYouTubeFallback?: (track: Track, failedVideoId?: string, errorCode?: number) => void;
+  onBufferingChange?: (buffering: boolean) => void;
 }
 
 export class SonataAudioEngine {
@@ -141,6 +142,8 @@ export class SonataAudioEngine {
 
   private currentTrack: Track | null = null;
   private isPlaying = false;
+  private isBuffering = false;
+  private lastNativePosForBuffer = -1;
   private currentTimeSec = 0;
   private playbackRate = 1;
   private volume = 0.8;
@@ -494,11 +497,15 @@ export class SonataAudioEngine {
     el.addEventListener('loadeddata', () => {
       if (el === this.remoteAudioEl) {
         this.clearRemoteStallTimer();
+        if (this.activeMode === 'remote') {
+          this.setBuffering(false);
+        }
       }
     });
     el.addEventListener('ended', () => {
       if (el === this.remoteAudioEl && this.activeMode === 'remote') {
         this.isPlaying = false;
+        this.setBuffering(false);
         this.stopLoop();
         this.callbacks.onTrackEnded();
       }
@@ -508,6 +515,7 @@ export class SonataAudioEngine {
       this.remoteRetryCount = 0;
       this.clearRemoteRetryTimer();
       this.clearRemoteStallTimer();
+      this.setBuffering(false);
       const provider = detectStreamProviderKey(
         this.currentTrack?.streamUrl,
         this.currentTrack?.streamProvider,
@@ -519,6 +527,9 @@ export class SonataAudioEngine {
     el.addEventListener('canplay', () => {
       if (el === this.remoteAudioEl) {
         this.clearRemoteStallTimer();
+        if (this.activeMode === 'remote') {
+          this.setBuffering(false);
+        }
       }
     });
     el.addEventListener('timeupdate', () => {
@@ -533,15 +544,20 @@ export class SonataAudioEngine {
     });
     el.addEventListener('waiting', () => {
       if (el !== this.remoteAudioEl || this.activeMode !== 'remote' || !this.isPlaying) return;
+      this.setBuffering(true);
       this.armRemoteStallTimer();
     });
     el.addEventListener('stalled', () => {
       if (el !== this.remoteAudioEl || this.activeMode !== 'remote' || !this.isPlaying) return;
+      this.setBuffering(true);
       this.armRemoteStallTimer();
     });
     el.addEventListener('error', () => {
       if (el !== this.remoteAudioEl) return;
       this.clearRemoteStallTimer();
+      if (this.activeMode === 'remote') {
+        this.setBuffering(false);
+      }
       if (this.activeMode === 'remote' && this.currentTrack) {
         const provider = detectStreamProviderKey(
           this.currentTrack.streamUrl,
@@ -628,7 +644,14 @@ export class SonataAudioEngine {
     if (!this.currentTrack) return;
     if (this.startedNotifyTrackId === this.currentTrack.id) return;
     this.startedNotifyTrackId = this.currentTrack.id;
+    this.setBuffering(false);
     this.callbacks.onPlaybackStarted?.(this.currentTrack);
+  }
+
+  private setBuffering(next: boolean): void {
+    if (this.isBuffering === next) return;
+    this.isBuffering = next;
+    this.callbacks.onBufferingChange?.(next);
   }
 
   private ensureAudioElement(isRemote: boolean): HTMLAudioElement | null {
@@ -768,6 +791,7 @@ export class SonataAudioEngine {
             if (this.activeMode !== 'youtube' || !this.ytPlayer) return;
             if (ev.data === YT.PlayerState.PLAYING) {
               this.clearYtStallTimer();
+              this.setBuffering(false);
               if (this.currentTrack) {
                 this.ytPlayingTrackId = this.currentTrack.id;
               }
@@ -776,8 +800,15 @@ export class SonataAudioEngine {
               if (this.currentTrack && Number.isFinite(dur) && dur > 10) {
                 this.callbacks.onDurationChange?.(this.currentTrack.id, Math.round(dur));
               }
+            } else if (ev.data === YT.PlayerState.BUFFERING) {
+              if (this.isPlaying) {
+                this.setBuffering(true);
+              }
+            } else if (ev.data === YT.PlayerState.PAUSED || ev.data === 5) {
+              this.setBuffering(false);
             } else if (ev.data === YT.PlayerState.ENDED) {
               this.clearYtStallTimer();
+              this.setBuffering(false);
               this.isPlaying = false;
               this.stopLoop();
               this.callbacks.onTrackEnded();
@@ -786,6 +817,7 @@ export class SonataAudioEngine {
           onError: (ev) => {
             if (this.activeMode === 'youtube') {
               this.clearYtStallTimer();
+              this.setBuffering(false);
               const failedId = this.activeYtVideoId ?? this.pendingYtVideoId ?? this.currentTrack?.ytVideoId;
               const code = typeof ev?.data === 'number' ? ev.data : undefined;
               if (failedId && (code === 2 || code === 5 || code === 100 || code === 101 || code === 150)) {
@@ -838,8 +870,10 @@ export class SonataAudioEngine {
     this.ytPlayingTrackId = null;
 
     if (autoPlay) {
+      this.setBuffering(true);
       this.armYtStallTimer();
     } else {
+      this.setBuffering(false);
       this.clearYtStallTimer();
     }
 
@@ -1005,7 +1039,9 @@ export class SonataAudioEngine {
 
     this.callbacks.onTimeUpdate(0);
 
+    this.lastNativePosForBuffer = -1;
     if (autoPlay) {
+      this.setBuffering(willUseNative || willUseRemote || willUseYouTube);
       if (ytAlreadyStarted) {
         this.isPlaying = true;
         this.startLoop();
@@ -1013,6 +1049,7 @@ export class SonataAudioEngine {
         this.play();
       }
     } else {
+      this.setBuffering(false);
       this.isPlaying = false;
     }
   }
@@ -1029,6 +1066,7 @@ export class SonataAudioEngine {
       if (targetUrl && this.nativeLoadedUrl === targetUrl) {
         nativeAudioResume();
       } else if (targetUrl) {
+        this.setBuffering(true);
         this.nativeLoadedUrl = targetUrl;
         nativeAudioPlayStream({
           url: targetUrl,
@@ -1045,12 +1083,16 @@ export class SonataAudioEngine {
     if (this.activeMode === 'remote' && this.remoteAudioEl) {
       const playingTrack = this.currentTrack;
       this.remoteAudioEl.playbackRate = this.playbackRate;
+      if (this.remoteAudioEl.readyState < 3) {
+        this.setBuffering(true);
+      }
       this.armRemoteStallTimer();
       void this.remoteAudioEl.play().catch((err: unknown) => {
         const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : '';
         if (name === 'AbortError') return;
         if (this.activeMode === 'remote' && this.isPlaying && this.currentTrack?.id === playingTrack.id) {
           this.clearRemoteStallTimer();
+          this.setBuffering(false);
           if (typeof document !== 'undefined' && document.hidden) {
             if (this.remoteAudioEl && !this.retryRemotePlayback(playingTrack, this.remoteAudioEl)) {
               this.callbacks.onRemoteStallFallback?.(playingTrack);
@@ -1061,10 +1103,12 @@ export class SonataAudioEngine {
         }
       });
     } else if (this.activeMode === 'local' && this.audioEl) {
+      this.setBuffering(false);
       this.audioEl.playbackRate = this.playbackRate;
       void this.audioEl.play().catch(() => {});
     } else if (this.activeMode === 'youtube') {
       this.pendingYtPlay = true;
+      this.setBuffering(true);
       this.armYtStallTimer();
       if (this.ytPlayer && this.ytReady) {
         this.ytPlayer.playVideo();
@@ -1077,6 +1121,7 @@ export class SonataAudioEngine {
         }
       }
     } else if (this.activeMode === 'synth' && this.currentTrack.composition) {
+      this.setBuffering(false);
       this.triggerSynthStep(this.currentTrack.composition, this.synthStepIndex);
     }
 
@@ -1086,6 +1131,7 @@ export class SonataAudioEngine {
   public pause(): void {
     this.isPlaying = false;
     this.pendingYtPlay = false;
+    this.setBuffering(false);
     this.stopLoop();
     if (this.activeMode === 'native') {
       nativeAudioPause();
@@ -1222,6 +1268,10 @@ export class SonataAudioEngine {
       if (!this.shouldAcceptReportedTime(positionSec)) {
         return;
       }
+      if (this.isBuffering && this.isPlaying && positionSec > this.lastNativePosForBuffer + 0.05) {
+        this.setBuffering(false);
+      }
+      this.lastNativePosForBuffer = positionSec;
       this.currentTimeSec = positionSec;
       this.callbacks.onTimeUpdate(positionSec);
     }
@@ -1230,6 +1280,7 @@ export class SonataAudioEngine {
   public handleNativeEnded(): void {
     if (this.activeMode !== 'native') return;
     this.isPlaying = false;
+    this.setBuffering(false);
     this.stopLoop();
     this.callbacks.onTrackEnded();
   }
@@ -1237,6 +1288,7 @@ export class SonataAudioEngine {
   public handleNativeError(): void {
     if (this.activeMode !== 'native' || !this.currentTrack) return;
     this.nativeLoadedUrl = null;
+    this.setBuffering(false);
     if (this.callbacks.onNativeStreamError) {
       this.callbacks.onNativeStreamError(this.currentTrack);
       return;

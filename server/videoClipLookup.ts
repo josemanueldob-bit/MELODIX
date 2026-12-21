@@ -17,6 +17,7 @@ interface VideoClipResult {
   title?: string;
   channel?: string;
   thumbnailUrl?: string;
+  durationSec?: number;
 }
 
 interface CacheEntry {
@@ -318,6 +319,7 @@ async function searchOfficialMusicVideo(
     title: string;
     channel: string;
     thumbnailUrl: string;
+    durationSec: number;
   } | null = null;
 
   for (const sec of sections) {
@@ -352,6 +354,7 @@ async function searchOfficialMusicVideo(
           title: vTitle,
           channel,
           thumbnailUrl: `https://i.ytimg.com/vi/${v.videoId}/maxresdefault.jpg`,
+          durationSec: dur,
         };
       }
     }
@@ -367,11 +370,289 @@ async function searchOfficialMusicVideo(
     title: best.title,
     channel: best.channel,
     thumbnailUrl: best.thumbnailUrl,
+    durationSec: best.durationSec > 0 ? best.durationSec : undefined,
+  };
+}
+
+interface CaptionCue {
+  timeSec: number;
+  text: string;
+}
+
+interface VideoClipSyncResult {
+  matched: boolean;
+  offsetSec: number;
+  matchCount: number;
+  source: 'captions' | 'none';
+}
+
+interface CaptionCacheEntry {
+  cues: CaptionCue[];
+  expiresAt: number;
+}
+
+const CAPTION_STOP_TOKENS = new Set([
+  'music',
+  'musica',
+  'instrumental',
+  'applause',
+  'cheering',
+  'singing',
+  'intro',
+  'outro',
+  'chorus',
+  'verse',
+]);
+
+function tokenizeLyricLine(text: string): string[] {
+  const cleaned = text
+    .replace(/\[[^\]]*\]|\([^)]*\)|♪|♫/g, ' ')
+    .trim();
+  const norm = normalizeText(cleaned);
+  if (!norm) return [];
+  return norm
+    .split(' ')
+    .filter((tok) => tok.length >= 2 && !CAPTION_STOP_TOKENS.has(tok));
+}
+
+function lyricTokenSimilarity(a: string[], b: string[]): number {
+  if (a.length < 2 || b.length < 2) return 0;
+  const setA = new Set(a);
+  const setB = new Set(b);
+  let overlap = 0;
+  for (const tok of setA) {
+    if (setB.has(tok)) overlap += 1;
+  }
+  if (overlap < 2) return 0;
+  const minLen = Math.min(setA.size, setB.size);
+  const unionLen = setA.size + setB.size - overlap;
+  const containment = overlap / minLen;
+  const jaccard = overlap / unionLen;
+  return containment * 0.65 + jaccard * 0.35;
+}
+
+function parseJson3Captions(raw: unknown): CaptionCue[] {
+  const events = (raw as { events?: Array<{ tStartMs?: number; segs?: Array<{ utf8?: string }> }> })?.events;
+  if (!Array.isArray(events)) return [];
+  const cues: CaptionCue[] = [];
+  for (const ev of events) {
+    if (typeof ev.tStartMs !== 'number' || !Array.isArray(ev.segs)) continue;
+    const text = ev.segs
+      .map((s) => (typeof s.utf8 === 'string' ? s.utf8 : ''))
+      .join('')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!text || text.length < 3) continue;
+    if (tokenizeLyricLine(text).length < 2) continue;
+    cues.push({
+      timeSec: ev.tStartMs / 1000,
+      text,
+    });
+  }
+  return cues;
+}
+
+function extractCaptionTracksFromWatchHtml(html: string): Array<{ baseUrl?: string; kind?: string; languageCode?: string }> {
+  const marker = '"captionTracks":';
+  const idx = html.indexOf(marker);
+  if (idx === -1) return [];
+  const start = html.indexOf('[', idx + marker.length);
+  if (start === -1) return [];
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < html.length && i < start + 60_000; i += 1) {
+    const ch = html[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '[') depth += 1;
+    else if (ch === ']') {
+      depth -= 1;
+      if (depth === 0) {
+        try {
+          const parsed = JSON.parse(html.slice(start, i + 1));
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          return [];
+        }
+      }
+    }
+  }
+  return [];
+}
+
+async function fetchYouTubeCaptions(ytVideoId: string): Promise<CaptionCue[]> {
+  let tracks: Array<{ baseUrl?: string; kind?: string; languageCode?: string }> = [];
+
+  const clients = [
+    { clientName: 'WEB', clientVersion: '2.20250101.00.00', hl: 'es', gl: 'ES' },
+    { clientName: 'IOS', clientVersion: '19.45.4', hl: 'en', gl: 'US' },
+  ];
+
+  for (const client of clients) {
+    try {
+      const res = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': USER_AGENT,
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          context: { client },
+          videoId: ytVideoId,
+        }),
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!res.ok) continue;
+      const data = (await res.json()) as {
+        captions?: {
+          playerCaptionsTracklistRenderer?: {
+            captionTracks?: Array<{ baseUrl?: string; kind?: string; languageCode?: string }>;
+          };
+        };
+      };
+      const found = data?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+      if (Array.isArray(found) && found.length > 0) {
+        tracks = found;
+        break;
+      }
+    } catch {
+      // Try next client
+    }
+  }
+
+  if (tracks.length === 0) {
+    try {
+      const htmlRes = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(ytVideoId)}`, {
+        headers: {
+          'User-Agent': USER_AGENT,
+          'Accept-Language': 'es-ES,es;q=0.9,en-US;q=0.8,en;q=0.7',
+        },
+        signal: AbortSignal.timeout(4500),
+      });
+      if (htmlRes.ok) {
+        const html = await htmlRes.text();
+        tracks = extractCaptionTracksFromWatchHtml(html);
+      }
+    } catch {
+      // Silent fallback
+    }
+  }
+
+  const usable = tracks
+    .filter((t): t is { baseUrl: string; kind?: string; languageCode?: string } => typeof t.baseUrl === 'string' && t.baseUrl.startsWith('https://'))
+    .sort((a, b) => {
+      // Prefer manual (non-ASR) captions over auto-generated ones
+      const aAsr = a.kind === 'asr' ? 1 : 0;
+      const bAsr = b.kind === 'asr' ? 1 : 0;
+      return aAsr - bAsr;
+    });
+
+  for (const track of usable.slice(0, 2)) {
+    try {
+      const captionUrl = track.baseUrl.includes('fmt=')
+        ? track.baseUrl
+        : `${track.baseUrl}&fmt=json3`;
+      const capRes = await fetch(captionUrl, {
+        headers: { 'User-Agent': USER_AGENT },
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!capRes.ok) continue;
+      const json = await capRes.json();
+      const cues = parseJson3Captions(json);
+      if (cues.length >= 4) return cues;
+    } catch {
+      // Try next track
+    }
+  }
+
+  return [];
+}
+
+function estimateOffsetFromCaptions(
+  lyrics: Array<{ timeSec: number; text: string }>,
+  cues: CaptionCue[],
+): VideoClipSyncResult {
+  if (lyrics.length < 3 || cues.length < 3) {
+    return { matched: false, offsetSec: 0, matchCount: 0, source: 'none' };
+  }
+
+  const lyricTokens = lyrics
+    .map((line) => ({ timeSec: line.timeSec, tokens: tokenizeLyricLine(line.text) }))
+    .filter((entry) => entry.tokens.length >= 2);
+  const cueTokens = cues
+    .map((cue) => ({ timeSec: cue.timeSec, tokens: tokenizeLyricLine(cue.text) }))
+    .filter((entry) => entry.tokens.length >= 2);
+
+  if (lyricTokens.length < 3 || cueTokens.length < 3) {
+    return { matched: false, offsetSec: 0, matchCount: 0, source: 'none' };
+  }
+
+  const diffs: Array<{ diff: number; score: number }> = [];
+  for (const line of lyricTokens) {
+    let bestScore = 0;
+    let bestDiff = 0;
+    for (const cue of cueTokens) {
+      const diff = cue.timeSec - line.timeSec;
+      if (diff < -60 || diff > 180) continue;
+      const sim = lyricTokenSimilarity(line.tokens, cue.tokens);
+      if (sim > bestScore) {
+        bestScore = sim;
+        bestDiff = diff;
+      }
+    }
+    if (bestScore >= 0.58) {
+      diffs.push({ diff: bestDiff, score: bestScore });
+    }
+  }
+
+  if (diffs.length < 2) {
+    return { matched: false, offsetSec: 0, matchCount: 0, source: 'none' };
+  }
+
+  // Find the largest agreeing cluster within ±2.5s
+  let bestCluster: Array<{ diff: number; score: number }> = [];
+  for (const anchor of diffs) {
+    const cluster = diffs.filter((d) => Math.abs(d.diff - anchor.diff) <= 2.5);
+    if (cluster.length > bestCluster.length) {
+      bestCluster = cluster;
+    }
+  }
+
+  const avgScore =
+    bestCluster.reduce((sum, item) => sum + item.score, 0) / Math.max(1, bestCluster.length);
+  const hasConsensus = bestCluster.length >= 3 || (bestCluster.length >= 2 && avgScore >= 0.8);
+  if (!hasConsensus) {
+    return { matched: false, offsetSec: 0, matchCount: bestCluster.length, source: 'none' };
+  }
+
+  const sorted = bestCluster.map((d) => d.diff).sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const median =
+    sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+  const rounded = Math.round(median * 2) / 2;
+
+  return {
+    matched: true,
+    offsetSec: Math.max(-60, Math.min(180, rounded)),
+    matchCount: bestCluster.length,
+    source: 'captions',
   };
 }
 
 export function registerVideoClipRoutes(app: Express): void {
   const cache = new Map<string, CacheEntry>();
+  const captionCache = new Map<string, CaptionCacheEntry>();
 
   app.get('/api/music/video-clip', async (req: Request, res: Response) => {
     const title = typeof req.query.title === 'string' ? req.query.title.trim().slice(0, 160) : '';
@@ -383,7 +664,7 @@ export function registerVideoClipRoutes(app: Express): void {
       return;
     }
 
-    const key = `v4::${normalizeText(artist)}::${normalizeText(title)}`;
+    const key = `v5::${normalizeText(artist)}::${normalizeText(title)}`;
     const now = Date.now();
     const cached = cache.get(key);
     if (cached && now < cached.expiresAt) {
@@ -407,5 +688,53 @@ export function registerVideoClipRoutes(app: Express): void {
     } catch {
       res.json({ found: false, ytVideoId: null });
     }
+  });
+
+  app.post('/api/music/video-clip-sync', async (req: Request, res: Response) => {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+      ytVideoId?: unknown;
+      lyrics?: unknown;
+    };
+    const ytVideoId = typeof body.ytVideoId === 'string' ? body.ytVideoId.trim() : '';
+    if (!/^[A-Za-z0-9_-]{11}$/.test(ytVideoId)) {
+      res.status(400).json({ matched: false, offsetSec: 0, matchCount: 0, source: 'none' });
+      return;
+    }
+    const rawLyrics = Array.isArray(body.lyrics) ? body.lyrics : [];
+    const lyrics = rawLyrics
+      .slice(0, 200)
+      .map((item) => {
+        const row = item as { timeSec?: unknown; text?: unknown };
+        const timeSec = Number(row?.timeSec);
+        const text = typeof row?.text === 'string' ? row.text.trim().slice(0, 240) : '';
+        return { timeSec, text };
+      })
+      .filter((row) => Number.isFinite(row.timeSec) && row.timeSec >= 0 && row.text.length >= 3);
+
+    if (lyrics.length < 3) {
+      res.json({ matched: false, offsetSec: 0, matchCount: 0, source: 'none' });
+      return;
+    }
+
+    const now = Date.now();
+    let cues: CaptionCue[];
+    const cached = captionCache.get(ytVideoId);
+    if (cached && now < cached.expiresAt) {
+      cues = cached.cues;
+    } else {
+      cues = await fetchYouTubeCaptions(ytVideoId);
+      if (captionCache.size >= MAX_CACHE_ENTRIES) {
+        const oldest = captionCache.keys().next().value;
+        if (oldest) captionCache.delete(oldest);
+      }
+      captionCache.set(ytVideoId, {
+        cues,
+        expiresAt: now + (cues.length > 0 ? CACHE_TTL_MS : NEGATIVE_CACHE_TTL_MS),
+      });
+    }
+
+    const syncResult = estimateOffsetFromCaptions(lyrics, cues);
+    res.setHeader('Cache-Control', 'public, max-age=1800');
+    res.json(syncResult);
   });
 }

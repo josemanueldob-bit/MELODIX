@@ -5170,7 +5170,7 @@ export async function startServer() {
             url.searchParams.set('artist_name', track.artist);
             const lrRes = await fetch(url.toString(), {
               signal: AbortSignal.timeout(1600),
-              headers: { 'User-Agent': 'MeloDix/2.0.0 (LyricsSearch)' },
+              headers: { 'User-Agent': 'MeloDix/2.1.0 (LyricsSearch)' },
             });
             if (lrRes.ok) {
               const lrData = (await lrRes.json()) as { plainLyrics?: string; syncedLyrics?: string };
@@ -5662,69 +5662,227 @@ export async function startServer() {
   app.get('/api/music/top100', async (req: Request, res: Response) => {
     const rawCountry = typeof req.query.country === 'string' ? req.query.country.trim().toLowerCase() : 'es';
     const country = ALLOWED_TOP100_COUNTRIES.has(rawCountry) ? rawCountry : 'es';
+    const forceFresh = req.query.fresh === '1';
     const cached = top100Cache.get(country);
-    if (cached && cached.expiresAt > Date.now()) {
+    if (!forceFresh && cached && cached.expiresAt > Date.now()) {
       res.json({ country, source: cached.source, tracks: cached.tracks });
       return;
     }
 
+    const normChartKey = (value: string): string =>
+      String(value || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .normalize('NFC')
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const dedupeTracks = (list: ApiTrack[]): ApiTrack[] => {
+      const seen = new Set<string>();
+      const out: ApiTrack[] = [];
+      for (const item of list) {
+        const key = `${normChartKey(item.title)}|${normChartKey(item.artist)}`;
+        if (key === '|' || seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          ...item,
+          trackNumber: out.length + 1,
+          sampleRateLabel: `Top ${out.length + 1} · ${country.toUpperCase()}`,
+        });
+      }
+      return out.slice(0, 100);
+    };
+
     let tracks: ApiTrack[] = [];
-    let source = 'itunes';
+    let source = 'apple-music';
 
-    try {
-      const rss = await fetchJson<{
-        feed?: {
-          entry?: Array<{
-            id?: { attributes?: { 'im:id'?: string } };
-            'im:name'?: { label?: string };
-            'im:artist'?: { label?: string };
-            'im:collection'?: { 'im:name'?: { label?: string } };
-            'im:image'?: Array<{ label?: string; attributes?: { height?: string } }>;
-            'im:releaseDate'?: { label?: string };
-            category?: { attributes?: { label?: string; term?: string } };
-          }>;
-        };
-      }>(`https://itunes.apple.com/${country}/rss/topsongs/limit=100/json`, undefined, 6000);
-
-      const entries = rss?.feed?.entry ?? [];
-      tracks = entries
-        .map((entry, idx): ApiTrack | null => {
-          const title = entry['im:name']?.label?.trim();
-          const artist = entry['im:artist']?.label?.trim();
-          if (!title || !artist) return null;
-          const id = entry.id?.attributes?.['im:id'] || `${country}-${idx + 1}`;
-          const imgs = entry['im:image'] ?? [];
-          const bestImg = imgs[imgs.length - 1]?.label || imgs[0]?.label;
-          const coverUrl = bestImg ? bestImg.replace(/\/\d+x\d+bb\./i, '/600x600bb.') : undefined;
-          const album = entry['im:collection']?.['im:name']?.label?.trim() || title;
-          const rawGenre = entry.category?.attributes?.label?.trim() || '';
-          const releaseDate = entry['im:releaseDate']?.label?.slice(0, 10);
-          const year = releaseDate ? Number(releaseDate.slice(0, 4)) || new Date().getFullYear() : new Date().getFullYear();
-
-          return {
-            id: `top-${country}-${id}`,
-            trackNumber: idx + 1,
-            title,
-            artist,
-            album,
-            genre: rawGenre || inferServerMusicGenre({ title, artist, album }),
-            durationSec: 200,
-            year,
-            releaseDate,
-            coverUrl,
-            sourceType: 'stream' as const,
-            streamProvider: 'YouTube Music' as const,
-            isPreview: false as const,
-            formatLabel: 'Audio HD · Completa',
-            sampleRateLabel: `Top ${idx + 1} · ${country.toUpperCase()}`,
-          };
-        })
-        .filter((t): t is ApiTrack => Boolean(t));
-    } catch {
-      tracks = [];
+    // 1. Primary source: Apple Music Most Played Top 100 (real streaming charts per country)
+    type AppleChartResult = {
+      id?: string;
+      name?: string;
+      artistName?: string;
+      releaseDate?: string;
+      artworkUrl100?: string;
+      genres?: Array<{ name?: string; genreId?: string }>;
+    };
+    const appleUrl = `https://rss.marketingtools.apple.com/api/v2/${country}/music/most-played/100/songs.json`;
+    let appleResults: AppleChartResult[] = [];
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const data = await fetchJson<{ feed?: { results?: AppleChartResult[] } }>(
+          appleUrl,
+          undefined,
+          6500,
+        );
+        const list = data?.feed?.results ?? [];
+        if (list.length > 0) {
+          appleResults = list;
+          break;
+        }
+      } catch {
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 350));
+        }
+      }
     }
 
-    // Fallback to Deezer chart if iTunes RSS returns empty
+    if (appleResults.length > 0) {
+      // Enrich real durations, album titles and specific genres in a single batch lookup
+      const lookupById = new Map<
+        string,
+        {
+          collectionName?: string;
+          trackTimeMillis?: number;
+          primaryGenreName?: string;
+          artworkUrl100?: string;
+          releaseDate?: string;
+        }
+      >();
+      try {
+        const ids = appleResults
+          .map((item) => item.id?.trim())
+          .filter((id): id is string => Boolean(id && /^\d+$/.test(id)));
+        if (ids.length > 0) {
+          const lookup = await fetchJson<{
+            results?: Array<{
+              trackId?: number;
+              collectionName?: string;
+              trackTimeMillis?: number;
+              primaryGenreName?: string;
+              artworkUrl100?: string;
+              releaseDate?: string;
+            }>;
+          }>(
+            `https://itunes.apple.com/lookup?id=${encodeURIComponent(ids.join(','))}&country=${country}`,
+            undefined,
+            5500,
+          );
+          for (const row of lookup?.results ?? []) {
+            if (row?.trackId) {
+              lookupById.set(String(row.trackId), row);
+            }
+          }
+        }
+      } catch {
+        // Non-fatal: still return full Apple Music chart order and covers
+      }
+
+      const currentYear = new Date().getFullYear();
+      tracks = dedupeTracks(
+        appleResults
+          .map((item, idx): ApiTrack | null => {
+            const title = item.name?.trim();
+            const artist = item.artistName?.trim();
+            if (!title || !artist) return null;
+            const id = item.id?.trim() || `${country}-${idx + 1}`;
+            const meta = lookupById.get(id);
+            const rawImg = meta?.artworkUrl100 || item.artworkUrl100;
+            const coverUrl = rawImg ? rawImg.replace(/\/\d+x\d+bb\./i, '/600x600bb.') : undefined;
+            const album = meta?.collectionName?.trim() || title;
+            const specificGenre =
+              meta?.primaryGenreName?.trim() ||
+              item.genres?.find((g) => g.genreId !== '34' && g.name)?.name?.trim() ||
+              item.genres?.[0]?.name?.trim() ||
+              '';
+            const durationMs = Number(meta?.trackTimeMillis);
+            const durationSec =
+              Number.isFinite(durationMs) && durationMs > 15_000
+                ? Math.round(durationMs / 1000)
+                : 200;
+            const releaseDate = (meta?.releaseDate || item.releaseDate)?.slice(0, 10);
+            const year = releaseDate ? Number(releaseDate.slice(0, 4)) || currentYear : currentYear;
+
+            return {
+              id: `top-${country}-${id}`,
+              trackNumber: idx + 1,
+              title,
+              artist,
+              album,
+              genre: specificGenre || inferServerMusicGenre({ title, artist, album }),
+              durationSec,
+              year,
+              releaseDate,
+              coverUrl,
+              sourceType: 'stream' as const,
+              streamProvider: 'YouTube Music' as const,
+              isPreview: false as const,
+              formatLabel: 'Audio HD · Completa',
+              sampleRateLabel: `Top ${idx + 1} · ${country.toUpperCase()}`,
+            };
+          })
+          .filter((t): t is ApiTrack => Boolean(t)),
+      );
+    }
+
+    // 2. Serve stale cache for this country if Apple Music temporarily rate-limits
+    if (tracks.length < 20 && cached && cached.tracks.length >= 20) {
+      res.json({ country, source: cached.source, tracks: cached.tracks });
+      return;
+    }
+
+    // 3. Fallback: Legacy iTunes Store per-country RSS
+    if (tracks.length < 20) {
+      source = 'itunes';
+      try {
+        const rss = await fetchJson<{
+          feed?: {
+            entry?: Array<{
+              id?: { attributes?: { 'im:id'?: string } };
+              'im:name'?: { label?: string };
+              'im:artist'?: { label?: string };
+              'im:collection'?: { 'im:name'?: { label?: string } };
+              'im:image'?: Array<{ label?: string; attributes?: { height?: string } }>;
+              'im:releaseDate'?: { label?: string };
+              category?: { attributes?: { label?: string; term?: string } };
+            }>;
+          };
+        }>(`https://itunes.apple.com/${country}/rss/topsongs/limit=100/json`, undefined, 6000);
+
+        const entries = rss?.feed?.entry ?? [];
+        const currentYear = new Date().getFullYear();
+        tracks = dedupeTracks(
+          entries
+            .map((entry, idx): ApiTrack | null => {
+              const title = entry['im:name']?.label?.trim();
+              const artist = entry['im:artist']?.label?.trim();
+              if (!title || !artist) return null;
+              const id = entry.id?.attributes?.['im:id'] || `${country}-${idx + 1}`;
+              const imgs = entry['im:image'] ?? [];
+              const bestImg = imgs[imgs.length - 1]?.label || imgs[0]?.label;
+              const coverUrl = bestImg ? bestImg.replace(/\/\d+x\d+bb\./i, '/600x600bb.') : undefined;
+              const album = entry['im:collection']?.['im:name']?.label?.trim() || title;
+              const rawGenre = entry.category?.attributes?.label?.trim() || '';
+              const releaseDate = entry['im:releaseDate']?.label?.slice(0, 10);
+              const year = releaseDate ? Number(releaseDate.slice(0, 4)) || currentYear : currentYear;
+
+              return {
+                id: `top-${country}-${id}`,
+                trackNumber: idx + 1,
+                title,
+                artist,
+                album,
+                genre: rawGenre || inferServerMusicGenre({ title, artist, album }),
+                durationSec: 200,
+                year,
+                releaseDate,
+                coverUrl,
+                sourceType: 'stream' as const,
+                streamProvider: 'YouTube Music' as const,
+                isPreview: false as const,
+                formatLabel: 'Audio HD · Completa',
+                sampleRateLabel: `Top ${idx + 1} · ${country.toUpperCase()}`,
+              };
+            })
+            .filter((t): t is ApiTrack => Boolean(t)),
+        );
+      } catch {
+        tracks = [];
+      }
+    }
+
+    // 4. Last-resort fallback: Deezer global chart
     if (tracks.length < 20) {
       source = 'deezer';
       try {
@@ -5739,25 +5897,27 @@ export async function startServer() {
         }>('https://api.deezer.com/chart/0/tracks?limit=100', undefined, 5000);
         const items = dz?.data ?? [];
         const currentYear = new Date().getFullYear();
-        tracks = items
-          .filter((t) => Boolean(t?.id && t?.title && t?.artist?.name))
-          .map((t, idx) => ({
-            id: `dz-${t.id}`,
-            trackNumber: idx + 1,
-            title: t.title!.trim(),
-            artist: t.artist!.name!.trim(),
-            artistBrowseId: t.artist?.id ? `dz-${t.artist.id}` : undefined,
-            album: t.album?.title?.trim() || t.title!.trim(),
-            genre: inferServerMusicGenre({ title: t.title, artist: t.artist?.name, album: t.album?.title }),
-            durationSec: Number(t.duration) || 180,
-            year: currentYear,
-            coverUrl: t.album?.cover_big || t.album?.cover_medium,
-            sourceType: 'stream' as const,
-            streamProvider: 'YouTube Music' as const,
-            isPreview: false as const,
-            formatLabel: 'Audio HD · Completa',
-            sampleRateLabel: `Top ${idx + 1} · ${country.toUpperCase()}`,
-          }));
+        tracks = dedupeTracks(
+          items
+            .filter((t) => Boolean(t?.id && t?.title && t?.artist?.name))
+            .map((t, idx) => ({
+              id: `dz-${t.id}`,
+              trackNumber: idx + 1,
+              title: t.title!.trim(),
+              artist: t.artist!.name!.trim(),
+              artistBrowseId: t.artist?.id ? `dz-${t.artist.id}` : undefined,
+              album: t.album?.title?.trim() || t.title!.trim(),
+              genre: inferServerMusicGenre({ title: t.title, artist: t.artist?.name, album: t.album?.title }),
+              durationSec: Number(t.duration) || 180,
+              year: currentYear,
+              coverUrl: t.album?.cover_big || t.album?.cover_medium,
+              sourceType: 'stream' as const,
+              streamProvider: 'YouTube Music' as const,
+              isPreview: false as const,
+              formatLabel: 'Audio HD · Completa',
+              sampleRateLabel: `Top ${idx + 1} · ${country.toUpperCase()}`,
+            })),
+        );
       } catch {
         // Keep whatever we have
       }
@@ -6278,6 +6438,8 @@ export async function startServer() {
     desktopLinuxSizeBytes?: number | null;
     releaseNotes?: string;
     publishedAt?: string | null;
+    tvDownloadUrl?: string;
+    tvSizeBytes?: number | null;
   } | null = null;
 
   app.get('/api/releases/apk-status', async (req: Request, res: Response) => {
@@ -6317,7 +6479,22 @@ export async function startServer() {
           }>;
         };
         const assets = release.assets ?? [];
-        const apkAsset = assets.find((a) => (a.name ?? '').toLowerCase().endsWith('.apk'));
+        const isTvApkName = (name: string): boolean => {
+          const n = name.toLowerCase();
+          return n.endsWith('.apk') && (n.includes('tv') || n.includes('leanback'));
+        };
+        const mobileApks = assets.filter((a) => {
+          const n = (a.name ?? '').toLowerCase();
+          return n.endsWith('.apk') && !isTvApkName(n) && Boolean(a.browser_download_url);
+        });
+        const apkAsset =
+          mobileApks.find((a) => (a.name ?? '').toLowerCase() === 'melodix.apk') ||
+          mobileApks.find((a) => (a.name ?? '').toLowerCase().includes('universal')) ||
+          mobileApks[0];
+        const tvApks = assets.filter((a) => isTvApkName(a.name ?? '') && Boolean(a.browser_download_url));
+        const tvApkAsset =
+          tvApks.find((a) => (a.name ?? '').toLowerCase() === 'melodix-tv.apk') ||
+          tvApks[0];
         const winSetupAsset = assets.find((a) =>
           (a.name ?? '').toLowerCase().includes('setup') && (a.name ?? '').toLowerCase().endsWith('.exe'),
         );
@@ -6329,6 +6506,7 @@ export async function startServer() {
         if (
           release.tag_name ||
           apkAsset?.browser_download_url ||
+          tvApkAsset?.browser_download_url ||
           winSetupAsset?.browser_download_url ||
           linuxAsset?.browser_download_url
         ) {
@@ -6336,7 +6514,7 @@ export async function startServer() {
             checkedAt: Date.now(),
             available: Boolean(apkAsset?.browser_download_url),
             downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-            version: release.tag_name || 'v2.0.0',
+            version: release.tag_name || 'v2.1.0',
             sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
             releasesPageUrl: release.html_url || releasesPageUrl,
             actionsPageUrl,
@@ -6351,6 +6529,12 @@ export async function startServer() {
             desktopLinuxSizeBytes: typeof linuxAsset?.size === 'number' ? linuxAsset.size : null,
             releaseNotes: typeof release.body === 'string' ? release.body.trim().slice(0, 2000) : '',
             publishedAt: release.published_at || null,
+            ...(tvApkAsset?.browser_download_url
+              ? {
+                  tvDownloadUrl: tvApkAsset.browser_download_url,
+                  tvSizeBytes: typeof tvApkAsset.size === 'number' ? tvApkAsset.size : null,
+                }
+              : {}),
           };
           res.json(apkStatusCache);
           return;

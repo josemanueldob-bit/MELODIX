@@ -808,6 +808,7 @@ export default function App() {
   );
   const currentTrackIdRef = useRef<string | null>(initialCueTrack?.id ?? null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isAudioBuffering, setIsAudioBuffering] = useState(false);
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('all');
   const [playbackRate, setPlaybackRate] = useState(1);
@@ -1090,6 +1091,9 @@ export default function App() {
   );
   const lastNonLyricsIndexRef = useRef(activeView.type === 'lyrics' ? -1 : historyIndex);
   const savedScrollBeforeLyricsRef = useRef<number | null>(null);
+  const scrollPositionsByIndexRef = useRef<Map<number, number>>(new Map());
+  const scrollPositionsByViewKeyRef = useRef<Map<string, number>>(new Map());
+  const pendingScrollRestoreRef = useRef<{ mode: 'restore' | 'top'; scrollTop: number } | null>(null);
   const prevViewTypeRef = useRef<NavView['type']>(activeView.type);
   const activeViewTypeRef = useRef<NavView['type']>(activeView.type);
   const lastUiTimeUpdateRef = useRef(-1);
@@ -1216,7 +1220,55 @@ export default function App() {
       }
     }
 
-    if (!isMobileViewport && prevType === 'lyrics' && activeView.type !== 'lyrics') {
+    if (pendingScrollRestoreRef.current) {
+      const pending = pendingScrollRestoreRef.current;
+      pendingScrollRestoreRef.current = null;
+      if (!(isMobileViewport && activeView.type === 'lyrics') && activeView.type !== 'tv') {
+        const el = mainScrollRef.current;
+        if (el) {
+          if (pending.mode === 'top') {
+            el.scrollTop = 0;
+          } else if (pending.scrollTop > 0) {
+            const targetScroll = pending.scrollTop;
+            let cancelled = false;
+            const timeouts: number[] = [];
+            const cancel = () => {
+              cancelled = true;
+              for (const id of timeouts) window.clearTimeout(id);
+            };
+            const applyScroll = () => {
+              if (cancelled || !mainScrollRef.current) return;
+              const node = mainScrollRef.current;
+              const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight);
+              node.scrollTop = Math.min(targetScroll, maxScroll);
+              if (maxScroll >= targetScroll - 2 && Math.abs(node.scrollTop - targetScroll) <= 2) {
+                cancel();
+              }
+            };
+            el.addEventListener('wheel', cancel, { passive: true, once: true });
+            el.addEventListener('touchstart', cancel, { passive: true, once: true });
+            el.addEventListener('pointerdown', cancel, { passive: true, once: true });
+            requestAnimationFrame(() => {
+              applyScroll();
+              requestAnimationFrame(applyScroll);
+            });
+            timeouts.push(
+              window.setTimeout(applyScroll, 90),
+              window.setTimeout(applyScroll, 220),
+              window.setTimeout(applyScroll, 420),
+            );
+            return () => {
+              cancel();
+              el.removeEventListener('wheel', cancel);
+              el.removeEventListener('touchstart', cancel);
+              el.removeEventListener('pointerdown', cancel);
+            };
+          } else {
+            el.scrollTop = 0;
+          }
+        }
+      }
+    } else if (!isMobileViewport && prevType === 'lyrics' && activeView.type !== 'lyrics') {
       const targetScroll = savedScrollBeforeLyricsRef.current;
       savedScrollBeforeLyricsRef.current = null;
       if (typeof targetScroll === 'number' && targetScroll > 0) {
@@ -1249,11 +1301,72 @@ export default function App() {
 
   const i18n = useMemo(() => getTranslations(preferences.language), [preferences.language]);
 
+  const getViewScrollKey = useCallback((view: NavView): string => {
+    switch (view.type) {
+      case 'artist':
+        return `artist:${(view.artistId || view.artistName || '').trim().toLowerCase()}`;
+      case 'album':
+        return `album:${view.albumId}`;
+      case 'playlist':
+        return `playlist:${view.playlistId}`;
+      case 'smartPlaylist':
+        return `smart:${view.smartId}`;
+      case 'together':
+        return `together:${view.initialTab ?? 'listen'}:${view.roomId ?? ''}:${view.playlistId ?? ''}`;
+      default:
+        return view.type;
+    }
+  }, []);
+
+  const saveCurrentScroll = useCallback(() => {
+    const idx = historyIndexRef.current;
+    const currentView = viewHistoryRef.current[idx];
+    if (!currentView || currentView.type === 'lyrics' || currentView.type === 'tv') {
+      return;
+    }
+    const currentScroll = mainScrollRef.current?.scrollTop ?? 0;
+    scrollPositionsByIndexRef.current.set(idx, currentScroll);
+    scrollPositionsByViewKeyRef.current.set(getViewScrollKey(currentView), currentScroll);
+  }, [getViewScrollKey]);
+
+  const navigateHistoryTo = useCallback(
+    (targetIdx: number) => {
+      const history = viewHistoryRef.current;
+      const clampedIdx = Math.max(0, Math.min(history.length - 1, targetIdx));
+      if (clampedIdx === historyIndexRef.current) return;
+      saveCurrentScroll();
+      const targetView = history[clampedIdx];
+      if (targetView && targetView.type !== 'lyrics' && targetView.type !== 'tv') {
+        const savedByIdx = scrollPositionsByIndexRef.current.get(clampedIdx);
+        const saved =
+          typeof savedByIdx === 'number'
+            ? savedByIdx
+            : scrollPositionsByViewKeyRef.current.get(getViewScrollKey(targetView)) ?? 0;
+        pendingScrollRestoreRef.current = { mode: 'restore', scrollTop: saved };
+      } else {
+        pendingScrollRestoreRef.current = null;
+      }
+      setHistoryIndex(clampedIdx);
+    },
+    [getViewScrollKey, saveCurrentScroll],
+  );
+
+  const goBack = useCallback(() => {
+    if (historyIndexRef.current <= 0) return;
+    navigateHistoryTo(historyIndexRef.current - 1);
+  }, [navigateHistoryTo]);
+
+  const goForward = useCallback(() => {
+    if (historyIndexRef.current >= viewHistoryRef.current.length - 1) return;
+    navigateHistoryTo(historyIndexRef.current + 1);
+  }, [navigateHistoryTo]);
+
   const navigateTo = useCallback(
     (nextView: NavView) => {
       if (isTvLocked && nextView.type !== 'tv') {
         return;
       }
+      saveCurrentScroll();
       if (nextView.type === 'lyrics' && activeViewTypeRef.current !== 'lyrics') {
         savedScrollBeforeLyricsRef.current = mainScrollRef.current?.scrollTop ?? 0;
         const idx = historyIndexRef.current;
@@ -1295,44 +1408,59 @@ export default function App() {
           return prev;
         }
         const updated = [...sliced, nextView];
-        setHistoryIndex(updated.length - 1);
+        const nextIdx = updated.length - 1;
+        for (const key of Array.from(scrollPositionsByIndexRef.current.keys())) {
+          if (key >= nextIdx) {
+            scrollPositionsByIndexRef.current.delete(key);
+          }
+        }
+        if (nextView.type !== 'lyrics' && nextView.type !== 'tv') {
+          pendingScrollRestoreRef.current = { mode: 'top', scrollTop: 0 };
+        } else {
+          pendingScrollRestoreRef.current = null;
+        }
+        setHistoryIndex(nextIdx);
         return updated;
       });
     },
-    [historyIndex, isTvLocked],
+    [historyIndex, isTvLocked, saveCurrentScroll],
   );
 
   const leaveLyrics = useCallback(() => {
     const history = viewHistoryRef.current;
     const idx = historyIndexRef.current;
     if (idx > 0 && history[idx - 1]?.type !== 'lyrics') {
-      setHistoryIndex(idx - 1);
+      navigateHistoryTo(idx - 1);
       return;
     }
     for (let i = idx - 1; i >= 0; i -= 1) {
       if (history[i]?.type !== 'lyrics') {
-        setHistoryIndex(i);
+        navigateHistoryTo(i);
         return;
       }
     }
     const fallbackIdx = lastNonLyricsIndexRef.current;
     if (fallbackIdx >= 0 && fallbackIdx < history.length && history[fallbackIdx]?.type !== 'lyrics') {
-      setHistoryIndex(fallbackIdx);
+      navigateHistoryTo(fallbackIdx);
       return;
     }
     navigateTo(lastNonLyricsViewRef.current);
-  }, [navigateTo]);
+  }, [navigateHistoryTo, navigateTo]);
 
   const handleOpenMobileLyricsRef = useRef<() => void>(() => {});
   const handleCloseMobileLyricsRef = useRef<() => void>(() => {});
   handleOpenMobileLyricsRef.current = () => {
     if (currentTrackRef.current && activeViewTypeRef.current !== 'lyrics') {
-      navigateTo({ type: 'lyrics' });
+      startTransition(() => {
+        navigateTo({ type: 'lyrics' });
+      });
     }
   };
   handleCloseMobileLyricsRef.current = () => {
     if (activeViewTypeRef.current === 'lyrics') {
-      leaveLyrics();
+      startTransition(() => {
+        leaveLyrics();
+      });
     }
   };
 
@@ -1367,9 +1495,12 @@ export default function App() {
     mobileSheetCtrlRef.current?.setElements({ footerEl: el });
   }, []);
 
-  const handleMobileSheetDragBegin = useCallback((mode: 'up' | 'down', clientY: number) => {
-    mobileSheetCtrlRef.current?.beginDrag(mode, clientY);
-  }, []);
+  const handleMobileSheetDragBegin = useCallback(
+    (mode: 'up' | 'down', clientY: number, seedY?: number, seedTimeMs?: number) => {
+      mobileSheetCtrlRef.current?.beginDrag(mode, clientY, seedY, seedTimeMs);
+    },
+    [],
+  );
 
   const handleMobileSheetDragMove = useCallback((clientY: number) => {
     mobileSheetCtrlRef.current?.moveDrag(clientY);
@@ -1378,6 +1509,23 @@ export default function App() {
   const handleMobileSheetDragEnd = useCallback((clientY: number | null, cancelled: boolean) => {
     mobileSheetCtrlRef.current?.endDrag(clientY, cancelled);
   }, []);
+
+  const handleOpenMobileLyricsInstant = useCallback(() => {
+    if (!currentTrackRef.current) return;
+    if (isMobileViewport && mobileSheetCtrlRef.current) {
+      mobileSheetCtrlRef.current.animateOpen();
+      return;
+    }
+    navigateTo({ type: 'lyrics' });
+  }, [isMobileViewport, navigateTo]);
+
+  const handleMinimizeMobileLyrics = useCallback(() => {
+    if (isMobileViewport && mobileSheetCtrlRef.current) {
+      mobileSheetCtrlRef.current.animateClose();
+      return;
+    }
+    leaveLyrics();
+  }, [isMobileViewport, leaveLyrics]);
 
   const openArtist = useCallback(
     (artistName: string, artistId?: string) => {
@@ -2789,8 +2937,12 @@ export default function App() {
             }
           });
       },
+      onBufferingChange: (buffering) => {
+        setIsAudioBuffering(buffering);
+      },
       onPlaybackStarted: (startedTrack) => {
         bgSkipStreakRef.current = 0;
+        setIsAudioBuffering(false);
         setBlockedTrackNotice((prev) => (prev && prev.trackId === startedTrack.id ? null : prev));
         if (startedTrack.ytVideoId && !startedTrack.streamUrl) {
           const prev = resolvedTrackCacheRef.current.get(startedTrack.id);
@@ -3478,6 +3630,7 @@ export default function App() {
         if (isMobileBrowser && autoPlay) {
           // While backgrounded, never fall back to a YouTube iframe (mobile OS mutes it immediately).
           if (isHiddenNow) {
+            setIsAudioBuffering(true);
             void fetchResolvedTrackPatch(effectiveTrack).then((patched) => {
               if (currentTrackIdRef.current !== track.id) return;
               if (patched?.streamUrl) {
@@ -3485,11 +3638,14 @@ export default function App() {
               } else if (isPlayingRef.current && bgSkipStreakRef.current < 4) {
                 bgSkipStreakRef.current += 1;
                 advanceRef.current('next', true);
+              } else {
+                setIsAudioBuffering(false);
               }
             });
             return;
           }
           // In foreground on mobile web, give direct <audio> extra headroom so fewer songs land on YouTube iframe.
+          setIsAudioBuffering(true);
           let settled = false;
           const fallbackTimer = window.setTimeout(() => {
             if (settled) return;
@@ -3513,6 +3669,8 @@ export default function App() {
               } else if (isPlayingRef.current && bgSkipStreakRef.current < 4) {
                 bgSkipStreakRef.current += 1;
                 advanceRef.current('next', true);
+              } else {
+                setIsAudioBuffering(false);
               }
             } else if (patched?.streamUrl && engineRef.current?.getActiveMode() === 'youtube') {
               engineRef.current.tryUpgradeToDirectStream(patched);
@@ -3532,6 +3690,9 @@ export default function App() {
       if (native) {
         engine.pause();
       }
+      if (autoPlay) {
+        setIsAudioBuffering(true);
+      }
 
       void fetchResolvedTrackPatch(effectiveTrack).then((patched) => {
         if (currentTrackIdRef.current !== track.id) return;
@@ -3542,6 +3703,8 @@ export default function App() {
         } else if (isHiddenNow && isPlayingRef.current && bgSkipStreakRef.current < 4) {
           bgSkipStreakRef.current += 1;
           advanceRef.current('next', true);
+        } else {
+          setIsAudioBuffering(false);
         }
       });
     },
@@ -4237,6 +4400,7 @@ export default function App() {
       engine.pause();
       isPlayingRef.current = false;
       setIsPlaying(false);
+      setIsAudioBuffering(false);
     } else {
       if (
         isCapacitorNative() &&
@@ -5221,7 +5385,7 @@ export default function App() {
             <button
               type="button"
               disabled={!canGoBack}
-              onClick={() => setHistoryIndex((i) => Math.max(0, i - 1))}
+              onClick={goBack}
               aria-label={i18n.header.back}
               className="p-1.5 rounded-md text-[#9687BC] hover:text-[#F5F3FF] disabled:opacity-30 transition-colors"
             >
@@ -5230,7 +5394,7 @@ export default function App() {
             <button
               type="button"
               disabled={!canGoForward}
-              onClick={() => setHistoryIndex((i) => Math.min(viewHistory.length - 1, i + 1))}
+              onClick={goForward}
               aria-label={i18n.header.forward}
               className="p-1.5 rounded-md text-[#9687BC] hover:text-[#F5F3FF] disabled:opacity-30 transition-colors"
             >
@@ -5429,7 +5593,12 @@ export default function App() {
               : 'px-3 py-3 sm:px-4 sm:py-5 lg:px-7 lg:py-6'
           }`}
         >
-          <div className="mx-auto w-full max-w-[1920px] flex flex-col gap-3.5 sm:gap-6">
+          <div
+            key={getViewScrollKey(renderedMainView)}
+            className={`mx-auto w-full max-w-[1920px] flex flex-col gap-3.5 sm:gap-6 ${
+              !preferences.reducedMotion ? 'melodix-view-enter' : ''
+            }`}
+          >
             {renderedMainView.type === 'home' ? (
               <HomeView
                 feed={homeFeed}
@@ -5538,7 +5707,21 @@ export default function App() {
                 currentTrackId={currentTrackId}
                 isPlaying={isPlaying}
                 favoriteIds={favoriteIds}
-                onBackToArtist={() => openArtist(renderedMainView.artistName, renderedMainView.artistId)}
+                onBackToArtist={() => {
+                  const prevIdx = historyIndexRef.current - 1;
+                  const prevView = prevIdx >= 0 ? viewHistoryRef.current[prevIdx] : undefined;
+                  const sameArtist =
+                    prevView?.type === 'artist' &&
+                    ((Boolean(prevView.artistId && renderedMainView.artistId) &&
+                      prevView.artistId === renderedMainView.artistId) ||
+                      prevView.artistName.trim().toLowerCase() ===
+                        renderedMainView.artistName.trim().toLowerCase());
+                  if (sameArtist) {
+                    goBack();
+                    return;
+                  }
+                  openArtist(renderedMainView.artistName, renderedMainView.artistId);
+                }}
                 onOpenArtist={openArtist}
                 onPlayTrack={playSpecificTrack}
                 onPlayShuffled={(albumTracks) => {
@@ -5571,6 +5754,7 @@ export default function App() {
               <LyricsView
                 track={currentTrack}
                 isPlaying={isPlaying}
+                isBuffering={isAudioBuffering}
                 playbackRate={playbackRate}
                 isFavorite={currentTrack ? favoriteIds.includes(currentTrack.id) : false}
                 isInPlaylist={
@@ -6635,6 +6819,7 @@ export default function App() {
       <TransportBar
         currentTrack={currentTrack}
         isPlaying={isPlaying}
+        isBuffering={isAudioBuffering}
         volume={volume}
         muted={muted}
         shuffle={shuffle}
@@ -6680,9 +6865,7 @@ export default function App() {
             navigateTo({ type: 'lyrics' });
           }
         }}
-        onOpenNowPlaying={() => {
-          if (currentTrack) navigateTo({ type: 'lyrics' });
-        }}
+        onOpenNowPlaying={handleOpenMobileLyricsInstant}
         onPrefetchNowPlaying={prefetchLyricsView}
         onOpenArtist={openArtist}
         queueVarietyMode={discoveryFeedback.queueVarietyMode}
@@ -6718,22 +6901,21 @@ export default function App() {
             className="lg:hidden fixed inset-0 z-[50] overflow-hidden will-change-[transform,opacity]"
             style={{
               opacity: 0,
+              visibility: 'hidden',
               pointerEvents: 'none',
-              transform: 'translate3d(0, 100%, 0) scale(0.96)',
-              transformOrigin: '50% 92%',
+              transform: 'translate3d(0, 100%, 0)',
+              transformOrigin: '50% 0%',
               backfaceVisibility: 'hidden',
               contain: 'layout style',
             }}
           >
-            {/* Subtle top drag handle pill shown while sliding */}
+            {/* Subtle top drag handle highlight & edge sheen shown while sliding */}
             <div
               ref={mobileSheetHandleRef}
               aria-hidden="true"
-              className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-30"
+              className="pointer-events-none absolute inset-x-0 top-0 z-30 h-px bg-gradient-to-r from-transparent via-white/30 to-transparent"
               style={{ opacity: 0 }}
-            >
-              <span className="block h-1 w-10 rounded-full bg-white/35" />
-            </div>
+            />
             <Suspense
               fallback={
                 <div
@@ -6746,6 +6928,7 @@ export default function App() {
               <LyricsView
                 track={currentTrack}
                 isPlaying={isPlaying}
+                isBuffering={isAudioBuffering}
                 playbackRate={playbackRate}
                 isFavorite={favoriteIds.includes(currentTrack.id)}
                 isInPlaylist={playlists.some((p) => p.trackIds.includes(currentTrack.id))}
@@ -6774,7 +6957,7 @@ export default function App() {
                   navigateTo({ type: 'explore' });
                 }}
                 onGoToExplore={() => navigateTo({ type: 'explore' })}
-                onMinimize={leaveLyrics}
+                onMinimize={handleMinimizeMobileLyrics}
                 onOpenEqualizer={() => navigateTo({ type: 'equalizer' })}
                 canvasBackground={audioProConfig.canvasBackground}
                 onToggleCanvasBackground={() =>

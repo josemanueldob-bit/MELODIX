@@ -3,12 +3,17 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
+import { triggerHaptic } from './haptics';
+
 /**
  * Imperative 60/120fps single-sheet spring physics controller for the mobile Now Playing player.
  * Drives ONE real persistent LyricsView sheet (no clone/preview swap) with:
- * - Rubber-band resistance past the top edge
- * - Mid-gesture direction reversal & catchable spring animations
- * - Synchronized dimmed backdrop & subtle depth scale on the background app shell
+ * - Pure compositor translate3d(0, y, 0) for exact 1:1 finger tracking and razor-sharp text/artwork
+ * - Coalesced requestAnimationFrame drag updates (zero redundant writes on 120/240Hz touch digitizers)
+ * - Fixed 4ms micro-substepped critically damped springs (identical feel across 60/90/120Hz displays)
+ * - Velocity-weighted projection commit + rubber-band resistance + catchable mid-spring reversal
+ * - Immediate frame-0 animateOpen()/animateClose() for zero-lag chevron/mini-player taps
+ * - Yields background canvas GPU budget via body[data-melodix-sheet-moving] during motion
  * - Zero React re-renders per frame
  */
 
@@ -30,11 +35,19 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-function rubberBand(overshoot: number, limit = 54): number {
+function smoothstep(t: number): number {
+  const c = clamp(t, 0, 1);
+  return c * c * (3 - 2 * c);
+}
+
+function rubberBand(overshoot: number, limit = 44): number {
   const abs = Math.abs(overshoot);
   const sign = overshoot < 0 ? -1 : 1;
-  return sign * ((abs * 0.55) / (1 + (abs * 0.55) / limit));
+  return sign * ((abs * 0.52) / (1 + (abs * 0.52) / limit));
 }
+
+const SHEET_RADIUS_PX = 24;
+const SUBSTEP_SEC = 0.004;
 
 export class MobileSheetController {
   private els: MobileSheetElements = {
@@ -56,16 +69,22 @@ export class MobileSheetController {
   private isOpenTarget = false;
   private engaged = false;
   private lastRadiusPx = -1;
+  private lastVisibility: '' | 'hidden' | 'visible' = '';
+  private lastShadowOn = false;
+  private movingFlagOn = false;
 
   // Spring loop
   private springRafId: number | null = null;
   private springLastTs = 0;
   private springStartTs = 0;
   private springTarget = 844;
-  private springStiffness = 440;
-  private springDamping = 41;
+  private springStiffness = 520;
+  private springDamping = 46;
   private springNotifyClose = false;
   private springNotifyOpen = false;
+
+  // Coalesced drag paint loop
+  private dragRafId: number | null = null;
 
   // Drag state
   private dragging = false;
@@ -108,9 +127,27 @@ export class MobileSheetController {
     return this.dragging;
   }
 
+  public isAnimating(): boolean {
+    return this.springRafId !== null;
+  }
+
+  public isOpen(): boolean {
+    return this.isOpenTarget;
+  }
+
   public measure(): void {
     const h = this.els.sheetEl?.offsetHeight || (typeof window !== 'undefined' ? window.innerHeight : 844);
     if (h > 100) this.closedY = h;
+  }
+
+  private setMovingFlag(moving: boolean): void {
+    if (this.movingFlagOn === moving || typeof document === 'undefined') return;
+    this.movingFlagOn = moving;
+    if (moving) {
+      document.body.dataset.melodixSheetMoving = '1';
+    } else {
+      delete document.body.dataset.melodixSheetMoving;
+    }
   }
 
   private setEngaged(next: boolean): void {
@@ -141,6 +178,21 @@ export class MobileSheetController {
     document.removeEventListener('visibilitychange', this.handleSafetyCancel);
   }
 
+  private cancelDragRaf(): void {
+    if (this.dragRafId !== null) {
+      window.cancelAnimationFrame(this.dragRafId);
+      this.dragRafId = null;
+    }
+  }
+
+  private scheduleDragVisuals(): void {
+    if (this.dragRafId !== null) return;
+    this.dragRafId = window.requestAnimationFrame(() => {
+      this.dragRafId = null;
+      this.applyVisuals();
+    });
+  }
+
   private cancelSpring(): void {
     if (this.springRafId !== null) {
       window.cancelAnimationFrame(this.springRafId);
@@ -152,13 +204,18 @@ export class MobileSheetController {
 
   private pushSample(y: number, t: number): void {
     const samples = this.dragSamples;
+    const prev = samples[samples.length - 1];
+    if (prev && t <= prev.t) {
+      prev.y = y;
+      return;
+    }
     samples.push({ y, t });
-    const cutoff = t - 110;
+    const cutoff = t - 120;
     while (samples.length > 2 && samples[0].t < cutoff) {
       samples.shift();
     }
-    if (samples.length > 10) {
-      samples.splice(0, samples.length - 10);
+    if (samples.length > 12) {
+      samples.splice(0, samples.length - 12);
     }
   }
 
@@ -167,21 +224,27 @@ export class MobileSheetController {
     if (samples.length < 2) return 0;
     const now = performance.now();
     const newest = samples[samples.length - 1];
-    // If finger stayed paused > 95ms before lifting, treat as zero flick velocity
-    if (now - newest.t > 95) return 0;
+    // If finger paused > 85ms before lifting, treat as zero flick velocity
+    if (now - newest.t > 85) return 0;
 
-    let oldest = samples[0];
-    for (let i = samples.length - 2; i >= 0; i -= 1) {
-      const candidate = samples[i];
-      if (newest.t - candidate.t >= 18) {
-        oldest = candidate;
-        break;
-      }
-      oldest = candidate;
+    // Exponentially weighted velocity across recent intervals rejects single-frame digitizer noise
+    let weightedSum = 0;
+    let totalWeight = 0;
+    const cutoff = newest.t - 95;
+    for (let i = samples.length - 1; i >= 1; i -= 1) {
+      const curr = samples[i];
+      const prev = samples[i - 1];
+      if (curr.t < cutoff) break;
+      const dt = curr.t - prev.t;
+      if (dt < 4) continue;
+      const instV = (curr.y - prev.y) / dt * 1000;
+      const recency = Math.max(0.15, 1 - (newest.t - curr.t) / 110);
+      const weight = recency * Math.min(dt, 24);
+      weightedSum += instV * weight;
+      totalWeight += weight;
     }
-    const dt = newest.t - oldest.t;
-    if (dt < 6) return 0;
-    return clamp(((newest.y - oldest.y) / dt) * 1000, -3000, 3000);
+    if (totalWeight <= 0) return 0;
+    return clamp(weightedSum / totalWeight, -3600, 3600);
   }
 
   private setSheetRadius(sheetEl: HTMLDivElement, radiusPx: number): void {
@@ -192,6 +255,18 @@ export class MobileSheetController {
     sheetEl.style.borderTopRightRadius = r;
   }
 
+  private setSheetVisibility(sheetEl: HTMLDivElement, vis: 'hidden' | 'visible'): void {
+    if (this.lastVisibility === vis) return;
+    this.lastVisibility = vis;
+    sheetEl.style.visibility = vis;
+  }
+
+  private setSheetShadow(sheetEl: HTMLDivElement, on: boolean): void {
+    if (this.lastShadowOn === on) return;
+    this.lastShadowOn = on;
+    sheetEl.style.boxShadow = on ? '0 -10px 38px rgba(0, 0, 0, 0.42)' : 'none';
+  }
+
   private applyVisuals(): void {
     const { sheetEl, backdropEl, shellEl, footerEl, handleEl } = this.els;
     const safeClosed = Math.max(240, this.closedY);
@@ -199,43 +274,56 @@ export class MobileSheetController {
     const progress = clamp(1 - rawOffset / safeClosed, 0, 1);
     const isMoving = this.dragging || this.springRafId !== null;
     const isHidden = !isMoving && !this.isOpenTarget && progress <= 0.002;
-    const isFullyOpen = !isMoving && this.isOpenTarget && Math.abs(rawOffset) < 1;
+    const isFullyOpen = !isMoving && this.isOpenTarget && Math.abs(rawOffset) < 0.75;
+
+    this.setMovingFlag(isMoving);
 
     if (sheetEl) {
       if (isHidden) {
+        this.setSheetVisibility(sheetEl, 'hidden');
+        this.setSheetShadow(sheetEl, false);
         sheetEl.style.opacity = '0';
         sheetEl.style.pointerEvents = 'none';
-        sheetEl.style.transform = `translate3d(0, ${safeClosed.toFixed(1)}px, 0) scale(0.96)`;
-        this.setSheetRadius(sheetEl, 26);
+        sheetEl.style.transform = `translate3d(0, ${safeClosed.toFixed(1)}px, 0)`;
+        this.setSheetRadius(sheetEl, SHEET_RADIUS_PX);
       } else {
-        // Pure compositor opacity dissolve so the list underneath reveals naturally
-        const sheetOpacity = isFullyOpen
-          ? 1
-          : clamp(Math.pow(clamp(progress / 0.78, 0, 1), 0.72), 0, 1);
+        this.setSheetVisibility(sheetEl, 'visible');
+        this.setSheetShadow(sheetEl, !isFullyOpen);
+
+        // Stay 100% solid through almost the entire glide; softly dissolve only the final 14%
+        // right as the sheet tucks into the mini-player for crisp, native color fidelity.
+        const sheetOpacity = isFullyOpen ? 1 : progress >= 0.14 ? 1 : smoothstep(progress / 0.14);
         sheetEl.style.opacity = sheetOpacity.toFixed(3);
 
-        // Keep pointerEvents active while dragging down so Android WebView never drops touches mid-gesture
+        // Keep pointerEvents active while dragging down so mobile WebViews never drop touches mid-gesture
         const keepInteractive =
           isFullyOpen ||
           (this.dragging && this.dragMode === 'down') ||
-          (this.isOpenTarget && !this.dragging);
+          (this.isOpenTarget && !this.dragging && this.springRafId === null);
         sheetEl.style.pointerEvents = keepInteractive ? 'auto' : 'none';
 
-        const displayY = rawOffset < 0 ? rubberBand(rawOffset, 48) : rawOffset;
-        const sheetScale = rawOffset < 0 ? 1 : 0.96 + progress * 0.04;
-        sheetEl.style.transform = `translate3d(0, ${displayY.toFixed(1)}px, 0) scale(${sheetScale.toFixed(4)})`;
+        // Exact 1:1 vertical tracking — zero scale distortion or edge drift
+        const displayY = rawOffset < 0 ? rubberBand(rawOffset, 44) : rawOffset;
+        sheetEl.style.transform = `translate3d(0, ${displayY.toFixed(2)}px, 0)`;
 
-        // Static rounded top corners during motion avoids per-frame GPU clip-mask rebuilds on mobile!
-        this.setSheetRadius(sheetEl, isFullyOpen ? 0 : 26);
+        // Smooth 0 -> 24px top corner ramp across the first 40px, then locked constant while gliding
+        const targetRadius = isFullyOpen
+          ? 0
+          : displayY <= 0
+            ? 0
+            : displayY >= 40
+              ? SHEET_RADIUS_PX
+              : Math.round((displayY / 40) * SHEET_RADIUS_PX);
+        this.setSheetRadius(sheetEl, targetRadius);
       }
     }
 
     if (backdropEl) {
       backdropEl.style.opacity =
-        isHidden || progress <= 0.002 ? '0' : (progress * progress * 0.65).toFixed(3);
+        isHidden || progress <= 0.002 ? '0' : (smoothstep(progress) * 0.58).toFixed(3);
     }
 
-    // Never scale the entire app DOM during mobile drags (major source of frame drops & stuck sheets)
+    // Never scale the entire app DOM during mobile drags (prevents frame drops & stuck transforms)
     if (shellEl && shellEl.style.transform) {
       shellEl.style.transform = '';
     }
@@ -246,22 +334,22 @@ export class MobileSheetController {
         footerEl.style.transform = '';
         footerEl.style.pointerEvents = 'auto';
       } else {
-        const reveal = clamp((0.62 - progress) / 0.62, 0, 1);
+        const reveal = smoothstep((0.52 - progress) / 0.52);
         footerEl.style.opacity = reveal.toFixed(3);
-        const riseY = (1 - reveal) * 16;
-        const pillScale = 0.965 + reveal * 0.035;
-        footerEl.style.transform = `translate3d(0, ${riseY.toFixed(1)}px, 0) scale(${pillScale.toFixed(4)})`;
-        footerEl.style.pointerEvents = reveal > 0.55 ? 'auto' : 'none';
+        const riseY = (1 - reveal) * 18;
+        const pillScale = 0.97 + reveal * 0.03;
+        footerEl.style.transform = `translate3d(0, ${riseY.toFixed(2)}px, 0) scale(${pillScale.toFixed(4)})`;
+        footerEl.style.pointerEvents = reveal > 0.6 ? 'auto' : 'none';
       }
     }
 
     if (handleEl) {
-      if (isHidden || progress <= 0.06 || isFullyOpen) {
+      if (isHidden || progress <= 0.08 || isFullyOpen) {
         handleEl.style.opacity = '0';
       } else {
-        const fadeIn = clamp(progress * 3.5, 0, 1);
-        const fadeOut = clamp(1 - Math.max(0, (progress - 0.84) / 0.16), 0, 1);
-        handleEl.style.opacity = (fadeIn * fadeOut * 0.9).toFixed(3);
+        const fadeIn = smoothstep((progress - 0.08) / 0.16);
+        const fadeOut = 1 - smoothstep((progress - 0.86) / 0.14);
+        handleEl.style.opacity = (fadeIn * fadeOut * 0.88).toFixed(3);
       }
     }
   }
@@ -274,6 +362,7 @@ export class MobileSheetController {
     const shouldClose = this.springNotifyClose;
     this.springNotifyOpen = false;
     this.springNotifyClose = false;
+    this.setMovingFlag(false);
     this.setEngaged(this.isOpenTarget);
     this.applyVisuals();
     if (shouldOpen) this.cbs.onRequestOpen();
@@ -287,11 +376,12 @@ export class MobileSheetController {
     damping: number,
     opts?: { notifyOpen?: boolean; notifyClose?: boolean },
   ): void {
+    this.cancelDragRaf();
     this.cancelSpring();
     this.springTarget = target;
     this.springStiffness = stiffness;
     this.springDamping = damping;
-    this.velocityPxPerSec = clamp(initialVelocityPxPerSec, -3000, 3000);
+    this.velocityPxPerSec = clamp(initialVelocityPxPerSec, -3400, 3400);
     this.springNotifyOpen = Boolean(opts?.notifyOpen);
     this.springNotifyClose = Boolean(opts?.notifyClose);
 
@@ -300,30 +390,32 @@ export class MobileSheetController {
       return;
     }
 
+    this.setMovingFlag(true);
     const nowTs = performance.now();
     this.springStartTs = nowTs;
     this.springLastTs = nowTs;
 
     const tick = (now: number) => {
       const rawDt = (now - this.springLastTs) / 1000;
-      const dt = Math.min(0.05, Math.max(0.001, rawDt));
+      const dt = Math.min(0.048, Math.max(0.001, rawDt));
       this.springLastTs = now;
 
-      // Sub-step physics if a frame dropped (> 20ms) so spring stays rock-solid and never stalls
-      const steps = dt > 0.02 ? 2 : 1;
-      const subDt = dt / steps;
-      for (let s = 0; s < steps; s += 1) {
+      // Fixed 4ms micro-substepping makes spring physics identical across 60Hz, 90Hz, and 120Hz screens
+      let remaining = dt;
+      while (remaining > 0) {
+        const step = Math.min(remaining, SUBSTEP_SEC);
         const displacement = this.offsetPx - this.springTarget;
         const accel = -this.springStiffness * displacement - this.springDamping * this.velocityPxPerSec;
-        this.velocityPxPerSec += accel * subDt;
-        this.offsetPx += this.velocityPxPerSec * subDt;
+        this.velocityPxPerSec += accel * step;
+        this.offsetPx += this.velocityPxPerSec * step;
+        remaining -= step;
       }
 
       const elapsedMs = now - this.springStartTs;
       const settled =
-        elapsedMs >= 520 ||
-        (Math.abs(this.offsetPx - this.springTarget) < 1.0 &&
-          Math.abs(this.velocityPxPerSec) < 42);
+        elapsedMs >= 700 ||
+        (Math.abs(this.offsetPx - this.springTarget) < 0.5 &&
+          Math.abs(this.velocityPxPerSec) < 22);
 
       if (settled) {
         this.settleSpring();
@@ -334,11 +426,68 @@ export class MobileSheetController {
       this.springRafId = window.requestAnimationFrame(tick);
     };
 
+    // Paint frame 0 immediately so tap-to-open/close feels instantaneous
+    this.applyVisuals();
     this.springRafId = window.requestAnimationFrame(tick);
   }
 
   /**
-   * Synchronizes the physical sheet position with React's open/closed state (e.g. tap, chevron, back button, navigation).
+   * Immediately launches the open spring on frame 0 (e.g. mini-player tap) without waiting
+   * for React to re-render App.tsx first, then notifies onRequestOpen when settled.
+   */
+  public animateOpen(): void {
+    this.measure();
+    if (this.dragging) {
+      this.isOpenTarget = true;
+      return;
+    }
+    const wasOpenTarget = this.isOpenTarget;
+    this.isOpenTarget = true;
+    if (this.springRafId !== null && wasOpenTarget && Math.abs(this.springTarget) < 1) {
+      return;
+    }
+    if (Math.abs(this.offsetPx) < 0.75 && this.springRafId === null) {
+      this.setEngaged(true);
+      this.applyVisuals();
+      if (!wasOpenTarget) this.cbs.onRequestOpen();
+      return;
+    }
+    const startFromBottom = this.offsetPx >= this.closedY - 4;
+    if (startFromBottom) this.offsetPx = this.closedY;
+    const distanceScaledVel = Math.max(1150, this.closedY * 1.55);
+    const launchVel = startFromBottom ? -distanceScaledVel : Math.min(this.velocityPxPerSec, -460);
+    this.startSpring(0, launchVel, 560, 47, { notifyOpen: !wasOpenTarget });
+  }
+
+  /**
+   * Immediately launches the close spring on frame 0 (e.g. minimize chevron tap) without waiting
+   * for React to re-render App.tsx first, then notifies onRequestClose when settled.
+   */
+  public animateClose(): void {
+    this.measure();
+    if (this.dragging) {
+      this.isOpenTarget = false;
+      return;
+    }
+    const wasOpenTarget = this.isOpenTarget;
+    this.isOpenTarget = false;
+    if (this.springRafId !== null && !wasOpenTarget && Math.abs(this.springTarget - this.closedY) < 1) {
+      return;
+    }
+    if (Math.abs(this.offsetPx - this.closedY) < 0.75 && this.springRafId === null) {
+      this.setEngaged(false);
+      this.applyVisuals();
+      if (wasOpenTarget) this.cbs.onRequestClose();
+      return;
+    }
+    const startFromTop = this.offsetPx <= 4;
+    const distanceScaledVel = Math.max(950, this.closedY * 1.32);
+    const launchVel = startFromTop ? distanceScaledVel : Math.max(this.velocityPxPerSec, 520);
+    this.startSpring(this.closedY, launchVel, 500, 44.5, { notifyClose: wasOpenTarget });
+  }
+
+  /**
+   * Synchronizes the physical sheet position with React's open/closed state (e.g. back button, navigation).
    */
   public syncOpenState(open: boolean, animate = true): void {
     this.measure();
@@ -350,7 +499,7 @@ export class MobileSheetController {
     const wasOpenTarget = this.isOpenTarget;
     this.isOpenTarget = open;
 
-    if (Math.abs(this.offsetPx - target) < 1 && this.springRafId === null) {
+    if (Math.abs(this.offsetPx - target) < 0.75 && this.springRafId === null) {
       this.setEngaged(open);
       this.applyVisuals();
       return;
@@ -360,41 +509,51 @@ export class MobileSheetController {
     }
 
     if (!animate) {
+      this.cancelDragRaf();
       this.cancelSpring();
       this.offsetPx = target;
       this.velocityPxPerSec = 0;
+      this.setMovingFlag(false);
       this.setEngaged(open);
       this.applyVisuals();
       return;
     }
 
-    if (open && this.offsetPx >= this.closedY - 4) {
-      this.offsetPx = this.closedY;
-      this.applyVisuals();
-      this.startSpring(0, -1050, 440, 42);
-    } else if (open) {
-      this.startSpring(0, Math.min(this.velocityPxPerSec, -350), 440, 42);
+    if (open) {
+      const distanceScaledVel = Math.max(1150, this.closedY * 1.55);
+      if (this.offsetPx >= this.closedY - 4) {
+        this.offsetPx = this.closedY;
+        this.startSpring(0, -distanceScaledVel, 560, 47);
+      } else {
+        this.startSpring(0, Math.min(this.velocityPxPerSec, -460), 560, 47);
+      }
     } else {
-      const initialDownVel = this.offsetPx <= 4 ? 820 : Math.max(this.velocityPxPerSec, 380);
-      this.startSpring(this.closedY, initialDownVel, 400, 39);
+      const distanceScaledVel = Math.max(950, this.closedY * 1.32);
+      const initialDownVel = this.offsetPx <= 4 ? distanceScaledVel : Math.max(this.velocityPxPerSec, 520);
+      this.startSpring(this.closedY, initialDownVel, 500, 44.5);
     }
   }
 
   /**
    * Begins dragging the real player sheet (either upward from mini-player or downward from open player).
-   * Can also catch the sheet mid-spring!
+   * Can also catch the sheet mid-spring without losing momentum.
    */
-  public beginDrag(mode: 'up' | 'down', clientY: number): void {
+  public beginDrag(mode: 'up' | 'down', clientY: number, seedY?: number, seedTimeMs?: number): void {
     this.measure();
     const wasSpringing = this.springRafId !== null;
+    this.cancelDragRaf();
     this.cancelSpring();
     this.bindSafetyListeners();
 
+    const now = performance.now();
     this.dragging = true;
     this.dragMode = mode;
     this.dragOriginY = clientY;
     this.dragSamples = [];
-    this.pushSample(clientY, performance.now());
+    if (typeof seedY === 'number' && typeof seedTimeMs === 'number' && seedTimeMs < now) {
+      this.pushSample(seedY, seedTimeMs);
+    }
+    this.pushSample(clientY, now);
 
     if (mode === 'up' && !wasSpringing && this.offsetPx >= this.closedY - 2) {
       this.dragStartOffset = this.closedY;
@@ -412,7 +571,7 @@ export class MobileSheetController {
 
     const deltaY = clientY - this.dragOriginY;
     this.offsetPx = Math.min(this.closedY, this.dragStartOffset + deltaY);
-    this.applyVisuals();
+    this.scheduleDragVisuals();
   }
 
   public endDrag(clientY: number | null, cancelled: boolean): void {
@@ -420,6 +579,7 @@ export class MobileSheetController {
     const mode = this.dragMode;
     this.dragging = false;
     this.dragMode = null;
+    this.cancelDragRaf();
     this.unbindSafetyListeners();
 
     if (clientY !== null) {
@@ -430,8 +590,11 @@ export class MobileSheetController {
 
     const vyPxPerSec = this.computeVelocityPxPerSec();
     this.dragSamples = [];
-    const closedDist = this.offsetPx;
-    const openDist = Math.max(0, this.closedY - this.offsetPx);
+
+    // Fluid Interfaces velocity-weighted projection: effortless for both short flicks & slow drags
+    const projectedOffset = this.offsetPx + vyPxPerSec * 0.145;
+    const closeThreshold = Math.min(135, this.closedY * 0.18);
+    const openThreshold = this.closedY - Math.min(125, this.closedY * 0.17);
 
     let shouldOpen: boolean;
     if (cancelled) {
@@ -441,28 +604,33 @@ export class MobileSheetController {
     } else if (vyPxPerSec > 280) {
       shouldOpen = false;
     } else if (mode === 'up') {
-      shouldOpen = openDist >= Math.min(100, this.closedY * 0.16);
+      shouldOpen = projectedOffset <= openThreshold;
     } else {
-      shouldOpen = closedDist < Math.min(100, this.closedY * 0.16);
+      shouldOpen = projectedOffset < closeThreshold;
     }
 
     const prevOpenTarget = this.isOpenTarget;
     this.isOpenTarget = shouldOpen;
 
+    if (!cancelled && shouldOpen !== prevOpenTarget) {
+      triggerHaptic(7);
+    }
+
     if (shouldOpen) {
-      const stiffness = this.offsetPx < 0 ? 480 : 440;
-      const damping = this.offsetPx < 0 ? 44 : 42;
-      this.startSpring(0, Math.min(vyPxPerSec, -220), stiffness, damping, {
+      const stiffness = this.offsetPx < 0 ? 580 : 560;
+      const damping = this.offsetPx < 0 ? 48 : 47;
+      this.startSpring(0, Math.min(vyPxPerSec, -260), stiffness, damping, {
         notifyOpen: !prevOpenTarget,
       });
     } else {
-      this.startSpring(this.closedY, Math.max(vyPxPerSec, 360), 400, 39, {
+      this.startSpring(this.closedY, Math.max(vyPxPerSec, 420), 500, 44.5, {
         notifyClose: prevOpenTarget,
       });
     }
   }
 
   public reset(): void {
+    this.cancelDragRaf();
     this.cancelSpring();
     this.unbindSafetyListeners();
     this.dragging = false;
@@ -471,15 +639,18 @@ export class MobileSheetController {
     this.isOpenTarget = false;
     this.offsetPx = this.closedY;
     this.velocityPxPerSec = 0;
+    this.setMovingFlag(false);
     this.setEngaged(false);
     this.applyVisuals();
   }
 
   public dispose(): void {
+    this.cancelDragRaf();
     this.cancelSpring();
     this.unbindSafetyListeners();
     this.dragging = false;
     this.dragMode = null;
     this.dragSamples = [];
+    this.setMovingFlag(false);
   }
 }

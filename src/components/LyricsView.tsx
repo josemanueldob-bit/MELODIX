@@ -112,6 +112,7 @@ interface LyricsViewProps {
   track: Track | null;
   currentTimeSec?: number;
   isPlaying: boolean;
+  isBuffering?: boolean;
   playbackRate?: number;
   isFavorite: boolean;
   isInPlaylist?: boolean;
@@ -141,7 +142,7 @@ interface LyricsViewProps {
   getAudioEnergy?: () => number;
   sheetEngaged?: boolean;
   externalMobileSheet?: boolean;
-  onSheetDragBegin?: (mode: 'up' | 'down', clientY: number) => void;
+  onSheetDragBegin?: (mode: 'up' | 'down', clientY: number, seedY?: number, seedTimeMs?: number) => void;
   onSheetDragMove?: (clientY: number) => void;
   onSheetDragEnd?: (clientY: number | null, cancelled: boolean) => void;
   onOpenSleepTimer?: () => void;
@@ -153,6 +154,7 @@ export function LyricsView({
   track,
   currentTimeSec: currentTimeSecProp,
   isPlaying,
+  isBuffering = false,
   playbackRate = 1,
   isFavorite,
   isInPlaylist = false,
@@ -507,6 +509,7 @@ export function LyricsView({
     let startedOnCover = false;
     let startX = 0;
     let startY = 0;
+    let startT = 0;
     let dragOriginX = 0;
     let dragOriginY = 0;
     let lastX = 0;
@@ -603,13 +606,14 @@ export function LyricsView({
       startedOnCover = Boolean(mobileCoverRef.current && target && mobileCoverRef.current.contains(target));
       startX = touch.clientX;
       startY = touch.clientY;
+      startT = performance.now();
       dragOriginX = touch.clientX;
       dragOriginY = touch.clientY;
       lastX = touch.clientX;
       lastY = touch.clientY;
       pendingDx = 0;
       pendingDy = 0;
-      lastT = performance.now();
+      lastT = startT;
       vx = 0;
       vy = 0;
     };
@@ -646,11 +650,11 @@ export function LyricsView({
         if (startedOnCover && Math.abs(rawDx) > 9 && Math.abs(rawDx) > Math.abs(rawDy) * 1.15) {
           mode = 'cover';
           dragOriginX = touch.clientX;
-        } else if (rawDy > 6 && rawDy > Math.abs(rawDx) * 1.1 && (onMinimizeRef.current || externalMobileSheetRef.current)) {
+        } else if (rawDy > 5 && rawDy > Math.abs(rawDx) * 1.05 && (onMinimizeRef.current || externalMobileSheetRef.current)) {
           mode = 'down';
           dragOriginY = touch.clientY;
           if (externalMobileSheetRef.current && onSheetDragBeginRef.current) {
-            onSheetDragBeginRef.current('down', touch.clientY);
+            onSheetDragBeginRef.current('down', touch.clientY, startY, startT);
           } else {
             stageEl.style.borderTopLeftRadius = '24px';
             stageEl.style.borderTopRightRadius = '24px';
@@ -686,11 +690,12 @@ export function LyricsView({
       }
     };
 
-    const finish = (cancelled: boolean) => {
+    const finish = (cancelled: boolean, endClientY?: number) => {
       if (!active) return;
       const finalMode = mode;
       const dx = lastX - dragOriginX;
-      const dy = lastY - dragOriginY;
+      const finalY = typeof endClientY === 'number' ? endClientY : lastY;
+      const dy = finalY - dragOriginY;
       active = false;
       mode = 'none';
       if (rafId !== null) {
@@ -700,7 +705,7 @@ export function LyricsView({
 
       if (finalMode === 'down') {
         if (externalMobileSheetRef.current && onSheetDragEndRef.current) {
-          onSheetDragEndRef.current(cancelled ? null : lastY, cancelled);
+          onSheetDragEndRef.current(cancelled ? null : finalY, cancelled);
           return;
         }
         const viewportH = stageEl.offsetHeight || window.innerHeight;
@@ -744,7 +749,10 @@ export function LyricsView({
       }
     };
 
-    const onTouchEnd = () => finish(false);
+    const onTouchEnd = (e: TouchEvent) => {
+      const endTouch = e.changedTouches[0];
+      finish(false, endTouch ? endTouch.clientY : undefined);
+    };
     const onTouchCancel = () => finish(true);
 
     stageEl.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -1314,14 +1322,23 @@ export function LyricsView({
       )}
 
       {/* ===================== MOBILE SPOTIFY-STYLE NOW PLAYING ===================== */}
-      <div className="lg:hidden relative z-10 flex-1 min-h-0 flex flex-col px-5 pt-[calc(0.65rem+var(--safe-top))] pb-[calc(1.1rem+var(--safe-bottom))] gap-3 max-w-md w-full mx-auto">
+      <div className="lg:hidden relative z-10 flex-1 min-h-0 flex flex-col px-5 pt-[calc(0.45rem+var(--safe-top))] pb-[calc(1.1rem+var(--safe-bottom))] gap-2.5 max-w-md w-full mx-auto">
+        {/* Subtle native pull-down grab indicator */}
+        <div
+          aria-hidden="true"
+          style={{ touchAction: 'none' }}
+          className="mx-auto h-1 w-9 rounded-full bg-white/25 shrink-0"
+        />
         {/* Top Bar: Collapse (v) · Reproduciendo · Options (⋮) */}
-        <div className="flex items-center justify-between gap-3 h-10 shrink-0">
+        <div
+          style={{ touchAction: 'none' }}
+          className="flex items-center justify-between gap-3 h-10 shrink-0"
+        >
           <button
             type="button"
             onClick={() => (onMinimize ? onMinimize() : onGoToExplore())}
             aria-label="Minimizar reproductor móvil"
-            className="h-9 w-9 -ml-1.5 rounded-full text-white/90 hover:bg-white/10 flex items-center justify-center transition-colors shrink-0"
+            className="h-9 w-9 -ml-1.5 rounded-full text-white/90 hover:bg-white/10 active:scale-90 flex items-center justify-center transition-[background-color,transform] duration-150 shrink-0"
           >
             <ChevronDown className="h-6 w-6" />
           </button>
@@ -1355,7 +1372,7 @@ export function LyricsView({
           <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-4 w-full max-w-[344px] mx-auto">
             <div
               ref={mobileCoverRef}
-              style={{ touchAction: 'pan-y' }}
+              style={{ touchAction: 'none' }}
               className="w-[min(86vw,43dvh)] max-w-[344px] aspect-square rounded-2xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.62)] ring-1 ring-white/10 bg-[#12141C] shrink-0 will-change-transform"
             >
               <img
@@ -1680,40 +1697,48 @@ export function LyricsView({
 
           {/* Seek Bar */}
           <div className="flex flex-col gap-1.5" data-no-swipe="true">
-            <input
-              type="range"
-              min={0}
-              max={duration || 1}
-              step={0.1}
-              value={clampedTime}
-              data-no-swipe="true"
-              onPointerDown={() => {
-                isPointerScrubbingRef.current = true;
-              }}
-              onTouchStart={() => {
-                isPointerScrubbingRef.current = true;
-              }}
-              onChange={(e) => {
-                const nextSec = Number(e.target.value);
-                if (!isPointerScrubbingRef.current) {
-                  scrubTimeRef.current = null;
-                  setScrubTimeSec(null);
-                  onSeek(nextSec);
-                  return;
-                }
-                scrubTimeRef.current = nextSec;
-                setScrubTimeSec(nextSec);
-              }}
-              onPointerUp={commitScrub}
-              onPointerCancel={commitScrub}
-              onTouchEnd={commitScrub}
-              onTouchCancel={commitScrub}
-              onKeyUp={commitScrub}
-              onBlur={commitScrub}
-              aria-label="Posición de reproducción"
-              style={{ '--slider-progress': `${seekPercent}%` } as CSSProperties}
-              className="spotify-slider w-full touch-none"
-            />
+            <div className="relative flex items-center">
+              <input
+                type="range"
+                min={0}
+                max={duration || 1}
+                step={0.1}
+                value={clampedTime}
+                data-no-swipe="true"
+                onPointerDown={() => {
+                  isPointerScrubbingRef.current = true;
+                }}
+                onTouchStart={() => {
+                  isPointerScrubbingRef.current = true;
+                }}
+                onChange={(e) => {
+                  const nextSec = Number(e.target.value);
+                  if (!isPointerScrubbingRef.current) {
+                    scrubTimeRef.current = null;
+                    setScrubTimeSec(null);
+                    onSeek(nextSec);
+                    return;
+                  }
+                  scrubTimeRef.current = nextSec;
+                  setScrubTimeSec(nextSec);
+                }}
+                onPointerUp={commitScrub}
+                onPointerCancel={commitScrub}
+                onTouchEnd={commitScrub}
+                onTouchCancel={commitScrub}
+                onKeyUp={commitScrub}
+                onBlur={commitScrub}
+                aria-label="Posición de reproducción"
+                style={{ '--slider-progress': `${seekPercent}%` } as CSSProperties}
+                className="spotify-slider w-full touch-none"
+              />
+              {isBuffering && track && (
+                <div
+                  aria-hidden="true"
+                  className="melodix-seek-buffering pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 h-[4px] rounded-full"
+                />
+              )}
+            </div>
             <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-white/75">
               <span>{formatDuration(displayTimeSec)}</span>
               <span>{formatDuration(duration)}</span>

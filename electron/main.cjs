@@ -98,6 +98,12 @@ async function createAppWindow() {
 
   mainWindow = new BrowserWindow(windowOptions);
   mainWindow.setMenuBarVisibility(false);
+  mainWindow.on('page-title-updated', (event) => {
+    event.preventDefault();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setTitle('MeloDix');
+    }
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
   });

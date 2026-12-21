@@ -1,5 +1,17 @@
 # Historial de cambios de MeloDix
 
+## v2.1.0
+
+### Descargas y APK de móvil
+- **Descarga correcta del APK universal de móvil**: corregido el selector en servidor, portal de descargas y actualizador para entregar siempre `MeloDix.apk` (~12 MB) en teléfonos y tablets, manteniendo `MeloDix-TV.apk` (~9,7 MB) separado para Smart TV.
+
+### Navegación y reproductor más fluidos
+- **Reproductor móvil con física natural**: movimiento 1:1 más suave al subir, bajar o arrastrar el reproductor, con respuesta inmediata al tacto y transiciones más limpias.
+- **Memoria de scroll al volver atrás**: al salir de un álbum de vuelta al perfil del artista (o al usar las flechas atrás y adelante), la app regresa exactamente al punto donde estabas en lugar de volver al principio.
+- **Transiciones suaves entre vistas**: abrir álbumes, artistas, playlists y explorar ahora tiene una entrada rápida y ligera.
+- **Indicador de carga en la barra de progreso**: cuando una canción tarda en arrancar o se está cargando, la barra de progreso muestra un brillo animado para indicar el progreso de carga.
+- **Título limpio en ventana y pestaña**: el título de la pestaña web y de la app de escritorio se muestra siempre como `MeloDix`.
+
 ## v2.0.0
 
 ### Tarjetas para compartir y Wrapped

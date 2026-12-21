@@ -137,6 +137,12 @@ export function TvQrLoginScreen({
     setQrDataUrl('');
     setApprovedName('');
 
+    const isLocalOrigin =
+      typeof window === 'undefined' ||
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1' ||
+      !/^https?:\/\//i.test(window.location.origin);
+
     try {
       const res = await fetch('/api/tv-auth/session', {
         method: 'POST',
@@ -145,8 +151,22 @@ export function TvQrLoginScreen({
         signal: abort.signal,
       });
       if (!res.ok) {
+        if (isLocalOrigin) {
+          throw new Error(
+            isEn
+              ? 'QR login needs MeloDix TV connected to your web server URL. Sign in with email below for now.'
+              : 'El inicio con QR necesita que la app de TV esté conectada al servidor web de MeloDix (no modo local). Mientras tanto, puedes entrar con tu correo.',
+          );
+        }
         const data = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(data.error || 'No se pudo generar el código QR.');
+      }
+      if (isLocalOrigin) {
+        throw new Error(
+          isEn
+            ? 'Cannot generate a scannable QR link from localhost. Open MeloDix TV from your published URL or sign in with email.'
+            : 'No se puede generar un QR escaneable desde localhost. Abre MeloDix TV desde la URL pública o entra con tu correo.',
+        );
       }
       const data = (await res.json()) as {
         sessionId: string;

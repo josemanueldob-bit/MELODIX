@@ -1684,3 +1684,76 @@ select,
   -webkit-touch-callout: default !important;
 }
 
+@keyframes melodixViewEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.melodix-view-enter {
+  animation: melodixViewEnter 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes melodixBufferingSweep {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(260%, 0, 0);
+  }
+}
+
+@keyframes melodixBufferingPulse {
+  0%, 100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+.melodix-seek-buffering {
+  overflow: hidden;
+}
+
+.melodix-seek-buffering::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 38%;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.78) 50%,
+    transparent 100%
+  );
+  will-change: transform;
+  animation: melodixBufferingSweep 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.glass-reduced-motion .melodix-view-enter {
+  animation: none;
+}
+
+.glass-reduced-motion .melodix-seek-buffering::after {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.42);
+  animation: melodixBufferingPulse 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .melodix-view-enter {
+    animation: none;
+  }
+  .melodix-seek-buffering::after {
+    width: 100%;
+    background: rgba(255, 255, 255, 0.42);
+    animation: melodixBufferingPulse 1.4s ease-in-out infinite;
+  }
+}

@@ -26,7 +26,7 @@ const top100MemCache = new Map<Top100CountryCode, { tracks: Track[]; expiresAt: 
 function readTop100Storage(country: Top100CountryCode): Track[] | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = window.localStorage.getItem(`melodix_top100_${country}`);
+    const raw = window.localStorage.getItem(`melodix_top100_v2_${country}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { tracks?: Track[]; expiresAt?: number };
     if (parsed && Array.isArray(parsed.tracks) && typeof parsed.expiresAt === 'number' && parsed.expiresAt > Date.now()) {
@@ -42,7 +42,7 @@ function writeTop100Storage(country: Top100CountryCode, tracks: Track[]): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(
-      `melodix_top100_${country}`,
+      `melodix_top100_v2_${country}`,
       JSON.stringify({ tracks, expiresAt: Date.now() + TOP100_CACHE_TTL_MS }),
     );
   } catch {
@@ -118,7 +118,10 @@ export function Top100CountrySection({
     abortRef.current = controller;
     setLoading(true);
     try {
-      const res = await fetch(`/api/music/top100?country=${encodeURIComponent(country)}`, {
+      const query = force
+        ? `/api/music/top100?country=${encodeURIComponent(country)}&fresh=1`
+        : `/api/music/top100?country=${encodeURIComponent(country)}`;
+      const res = await fetch(query, {
         signal: controller.signal,
       });
       if (!res.ok) throw new Error('Error al cargar la lista');
@@ -177,7 +180,7 @@ export function Top100CountrySection({
               </h3>
             </div>
             <p className="text-xs text-[#A79EC4] mt-0.5">
-              Las 100 canciones más escuchadas en {activeCountryMeta.label}
+              Las {tracks.length > 0 ? tracks.length : 100} canciones más escuchadas en {activeCountryMeta.label}
             </p>
           </div>
 
@@ -279,7 +282,11 @@ export function Top100CountrySection({
         </div>
       ) : (
         <>
-          <div className="rounded-xl border border-[#2C204A] bg-[#140E24] overflow-hidden">
+          <div
+            className={`rounded-xl border border-[#2C204A] bg-[#140E24] overflow-hidden transition-opacity duration-150 ${
+              loading ? 'opacity-60 pointer-events-none' : 'opacity-100'
+            }`}
+          >
             <div className="hidden md:grid grid-cols-[50px_minmax(220px,2fr)_minmax(140px,1.2fr)_72px_136px] items-center gap-4 px-4 py-2.5 border-b border-[#2C204A] text-xs font-medium text-[#A79EC4]">
               <span className="text-center">#</span>
               <span>Canción</span>

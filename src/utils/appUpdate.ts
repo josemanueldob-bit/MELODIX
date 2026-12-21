@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { isCapacitorNative } from '../services/platform';
+import { isCapacitorNative, isSmartTvDevice } from '../services/platform';
 
 declare const __APP_VERSION__: string | undefined;
 
@@ -12,6 +12,8 @@ export interface ReleaseUpdateInfo {
   downloadUrl: string;
   version: string;
   sizeBytes: number | null;
+  tvDownloadUrl?: string;
+  tvSizeBytes?: number | null;
   releasesPageUrl: string;
   actionsPageUrl: string;
   desktopAvailable?: boolean;
@@ -43,12 +45,12 @@ export function getCurrentAppVersion(): string {
   } catch {
     // Fallback when constant is undefined
   }
-  return '2.0.0';
+  return '2.1.0';
 }
 
 export function normalizeVersionLabel(raw: string): string {
   const clean = typeof raw === 'string' ? raw.trim().replace(/^v/i, '') : '';
-  return clean ? `v${clean}` : 'v2.0.0';
+  return clean ? `v${clean}` : 'v2.1.0';
 }
 
 export function parseVersionParts(raw: string): [number, number, number] {
@@ -85,15 +87,19 @@ export function pickPlatformDownload(
   const isLinux = ua.includes('linux') && !isAndroid;
 
   if (isAndroid && release.available && release.downloadUrl) {
+    const isTv = isSmartTvDevice();
+    const chosenUrl = isTv && release.tvDownloadUrl ? release.tvDownloadUrl : release.downloadUrl;
+    const chosenFilename = isTv && release.tvDownloadUrl ? 'MeloDix-TV.apk' : 'MeloDix.apk';
+    const chosenSize =
+      isTv && release.tvDownloadUrl ? (release.tvSizeBytes ?? release.sizeBytes ?? null) : (release.sizeBytes ?? null);
     return {
       platform: 'android',
-      label: 'Android APK',
-      url: release.downloadUrl,
-      filename: 'MeloDix.apk',
-      sizeBytes: release.sizeBytes ?? null,
+      label: isTv ? 'Android TV APK' : 'Android APK',
+      url: chosenUrl,
+      filename: chosenFilename,
+      sizeBytes: chosenSize,
       isDirectAsset: true,
-      installHint:
-        'Descarga iniciada. Cuando termine, toca la notificación o abre Archivos → Descargas y pulsa MeloDix.apk para actualizar encima sin perder tus datos.',
+      installHint: `Descarga iniciada. Cuando termine, toca la notificación o abre Archivos → Descargas y pulsa ${chosenFilename} para actualizar encima sin perder tus datos.`,
     };
   }
 
