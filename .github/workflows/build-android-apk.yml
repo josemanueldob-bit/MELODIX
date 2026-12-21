@@ -1142,7 +1142,7 @@ jobs:
                               @Override
                               public void onMediaItemTransition(MediaItem mediaItem, int reason) {
                                   if (!nativeStreamActive || exoPlayer == null) return;
-                                  if (reason == Player.MEDIA_ITEM_TRANSITION_AUTO && queuedNextAdded && queuedNextUrl != null) {
+                                  if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && queuedNextAdded && queuedNextUrl != null) {
                                       currentStreamUrl = queuedNextUrl;
                                       queuedNextUrl = null;
                                       queuedNextAdded = false;
