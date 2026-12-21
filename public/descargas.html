@@ -34,7 +34,7 @@
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "MeloDix",
-        "softwareVersion": "2.1.0",
+        "softwareVersion": "2.2.0",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Android, Windows, Linux, macOS, iOS, Web",
         "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -1225,7 +1225,7 @@
               <div class="dots" aria-hidden="true">
                 <span></span><span></span><span></span>
               </div>
-              <span class="mock-url">melodix.app · Interfaz v2.1</span>
+              <span class="mock-url">melodix.app · Interfaz v2.2</span>
             </div>
 
             <div class="mock-panel active" id="panel-player">
@@ -1331,7 +1331,7 @@
 
         <div class="dl-panel">
           <div class="dl-panel-head">
-            <h3 id="apk-heading">Descarga MeloDix v2.1.0</h3>
+            <h3 id="apk-heading">Descarga MeloDix v2.2.0</h3>
             <p id="apk-sub">Detectando la mejor versión para tu dispositivo...</p>
           </div>
 
@@ -1406,7 +1406,21 @@
         <div class="changelog">
           <article class="chg-card">
             <div class="chg-top">
-              <span>v2.1.0 · Versión actual</span>
+              <span>v2.2.0 · Versión actual</span>
+              <span>Diciembre 2026</span>
+            </div>
+            <h3>Precarga inteligente en segundo plano, salto sin silencios y favoritas en Wi-Fi</h3>
+            <ul>
+              <li>Precarga automática de las próximas 3 canciones de la cola (con audio listo en Wi-Fi) para evitar cortes o esperas al bloquear el móvil.</li>
+              <li>Relevo directo a audio reproducible al salir de la app y salto automático si una pista no tiene copia disponible.</li>
+              <li>Nueva opción para guardar automáticamente tus favoritas en caché solo cuando estás en Wi-Fi (sin gastar datos móviles).</li>
+              <li>Gestos del reproductor móvil aún más rápidos y fluidos al subir y bajar.</li>
+            </ul>
+          </article>
+
+          <article class="chg-card">
+            <div class="chg-top">
+              <span>v2.1.0</span>
               <span>Diciembre 2026</span>
             </div>
             <h3>APK de móvil corregido, gestos 1:1, memoria de scroll y carga visual</h3>
@@ -1700,7 +1714,7 @@
           apkState = data;
           var best = getBestDownload();
           if (best) {
-            subEl.textContent = 'Última versión ' + (data.version || 'v2.1.0') + ' lista para tu dispositivo.';
+            subEl.textContent = 'Última versión ' + (data.version || 'v2.2.0') + ' lista para tu dispositivo.';
             heroBtnLabel.textContent = best.label;
             navCta.textContent = best.navLabel;
           } else {
@@ -1752,7 +1766,7 @@
                 return a.name && a.name.toLowerCase().endsWith('.appimage');
               });
               applyReleaseData({
-                version: rel.tag_name || 'v2.1.0',
+                version: rel.tag_name || 'v2.2.0',
                 available: Boolean(apkAsset && apkAsset.browser_download_url),
                 downloadUrl: (apkAsset && apkAsset.browser_download_url) || apkState.downloadUrl,
                 desktopAvailable: Boolean((winAsset && winAsset.browser_download_url) || (linuxAsset && linuxAsset.browser_download_url)),

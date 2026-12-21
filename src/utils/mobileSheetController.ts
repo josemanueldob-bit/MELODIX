@@ -162,11 +162,18 @@ export class MobileSheetController {
     }
   };
 
+  private handleTouchCancel = (): void => {
+    if (this.dragging) {
+      // Honor user momentum/position on WebView touchcancel instead of abruptly snapping back
+      this.endDrag(null, false);
+    }
+  };
+
   private bindSafetyListeners(): void {
     if (this.safetyListenersBound || typeof window === 'undefined') return;
     this.safetyListenersBound = true;
     window.addEventListener('blur', this.handleSafetyCancel);
-    window.addEventListener('touchcancel', this.handleSafetyCancel, { passive: true });
+    window.addEventListener('touchcancel', this.handleTouchCancel, { passive: true });
     document.addEventListener('visibilitychange', this.handleSafetyCancel);
   }
 
@@ -174,7 +181,7 @@ export class MobileSheetController {
     if (!this.safetyListenersBound || typeof window === 'undefined') return;
     this.safetyListenersBound = false;
     window.removeEventListener('blur', this.handleSafetyCancel);
-    window.removeEventListener('touchcancel', this.handleSafetyCancel);
+    window.removeEventListener('touchcancel', this.handleTouchCancel);
     document.removeEventListener('visibilitychange', this.handleSafetyCancel);
   }
 
@@ -224,27 +231,30 @@ export class MobileSheetController {
     if (samples.length < 2) return 0;
     const now = performance.now();
     const newest = samples[samples.length - 1];
-    // If finger paused > 85ms before lifting, treat as zero flick velocity
-    if (now - newest.t > 85) return 0;
+    const ageMs = now - newest.t;
+    // Allow brief main-thread hitches (up to 130ms) without zeroing flick velocity;
+    // smoothly decay after 70ms so intentional stop-and-hold still settles cleanly.
+    if (ageMs > 130) return 0;
+    const releaseDecay = ageMs <= 70 ? 1 : 1 - (ageMs - 70) / 60;
 
     // Exponentially weighted velocity across recent intervals rejects single-frame digitizer noise
     let weightedSum = 0;
     let totalWeight = 0;
-    const cutoff = newest.t - 95;
+    const cutoff = newest.t - 110;
     for (let i = samples.length - 1; i >= 1; i -= 1) {
       const curr = samples[i];
       const prev = samples[i - 1];
       if (curr.t < cutoff) break;
       const dt = curr.t - prev.t;
-      if (dt < 4) continue;
-      const instV = (curr.y - prev.y) / dt * 1000;
-      const recency = Math.max(0.15, 1 - (newest.t - curr.t) / 110);
+      if (dt < 1) continue;
+      const instV = ((curr.y - prev.y) / dt) * 1000;
+      const recency = Math.max(0.18, 1 - (newest.t - curr.t) / 120);
       const weight = recency * Math.min(dt, 24);
       weightedSum += instV * weight;
       totalWeight += weight;
     }
     if (totalWeight <= 0) return 0;
-    return clamp(weightedSum / totalWeight, -3600, 3600);
+    return clamp((weightedSum / totalWeight) * releaseDecay, -4200, 4200);
   }
 
   private setSheetRadius(sheetEl: HTMLDivElement, radiusPx: number): void {
@@ -262,9 +272,13 @@ export class MobileSheetController {
   }
 
   private setSheetShadow(sheetEl: HTMLDivElement, on: boolean): void {
+    // Keep shadow off the full-screen overflow-hidden layer to avoid expensive
+    // per-frame software blur rasterization during mobile drag/spring animations.
     if (this.lastShadowOn === on) return;
     this.lastShadowOn = on;
-    sheetEl.style.boxShadow = on ? '0 -10px 38px rgba(0, 0, 0, 0.42)' : 'none';
+    if (sheetEl.style.boxShadow && sheetEl.style.boxShadow !== 'none') {
+      sheetEl.style.boxShadow = 'none';
+    }
   }
 
   private applyVisuals(): void {
@@ -288,12 +302,13 @@ export class MobileSheetController {
         this.setSheetRadius(sheetEl, SHEET_RADIUS_PX);
       } else {
         this.setSheetVisibility(sheetEl, 'visible');
-        this.setSheetShadow(sheetEl, !isFullyOpen);
+        this.setSheetShadow(sheetEl, false);
 
-        // Stay 100% solid through almost the entire glide; softly dissolve only the final 14%
-        // right as the sheet tucks into the mini-player for crisp, native color fidelity.
-        const sheetOpacity = isFullyOpen ? 1 : progress >= 0.14 ? 1 : smoothstep(progress / 0.14);
-        sheetEl.style.opacity = sheetOpacity.toFixed(3);
+        // Keep full-screen sheet completely opaque while gliding to avoid expensive
+        // group-alpha offscreen flattening passes on mobile GPUs/WebViews.
+        if (sheetEl.style.opacity !== '1') {
+          sheetEl.style.opacity = '1';
+        }
 
         // Keep pointerEvents active while dragging down so mobile WebViews never drop touches mid-gesture
         const keepInteractive =
@@ -306,15 +321,9 @@ export class MobileSheetController {
         const displayY = rawOffset < 0 ? rubberBand(rawOffset, 44) : rawOffset;
         sheetEl.style.transform = `translate3d(0, ${displayY.toFixed(2)}px, 0)`;
 
-        // Smooth 0 -> 24px top corner ramp across the first 40px, then locked constant while gliding
-        const targetRadius = isFullyOpen
-          ? 0
-          : displayY <= 0
-            ? 0
-            : displayY >= 40
-              ? SHEET_RADIUS_PX
-              : Math.round((displayY / 40) * SHEET_RADIUS_PX);
-        this.setSheetRadius(sheetEl, targetRadius);
+        // Fixed radius while detached (set ONCE instead of mutating every pixel 0->40px,
+        // eliminating full-layer re-rasterization stutter right when dragging down starts).
+        this.setSheetRadius(sheetEl, isFullyOpen ? 0 : SHEET_RADIUS_PX);
       }
     }
 
@@ -336,9 +345,8 @@ export class MobileSheetController {
       } else {
         const reveal = smoothstep((0.52 - progress) / 0.52);
         footerEl.style.opacity = reveal.toFixed(3);
-        const riseY = (1 - reveal) * 18;
-        const pillScale = 0.97 + reveal * 0.03;
-        footerEl.style.transform = `translate3d(0, ${riseY.toFixed(2)}px, 0) scale(${pillScale.toFixed(4)})`;
+        const riseY = (1 - reveal) * 16;
+        footerEl.style.transform = `translate3d(0, ${riseY.toFixed(2)}px, 0)`;
         footerEl.style.pointerEvents = reveal > 0.6 ? 'auto' : 'none';
       }
     }
@@ -356,7 +364,7 @@ export class MobileSheetController {
 
   private settleSpring(): void {
     this.springRafId = null;
-    this.offsetPx = this.springTarget;
+    this.offsetPx = this.isOpenTarget ? 0 : this.closedY;
     this.velocityPxPerSec = 0;
     const shouldOpen = this.springNotifyOpen;
     const shouldClose = this.springNotifyClose;
@@ -412,10 +420,12 @@ export class MobileSheetController {
       }
 
       const elapsedMs = now - this.springStartTs;
+      const closingToEdge = !this.isOpenTarget && this.offsetPx >= this.closedY;
       const settled =
-        elapsedMs >= 700 ||
-        (Math.abs(this.offsetPx - this.springTarget) < 0.5 &&
-          Math.abs(this.velocityPxPerSec) < 22);
+        closingToEdge ||
+        elapsedMs >= 580 ||
+        (Math.abs(this.offsetPx - this.springTarget) < 0.75 &&
+          Math.abs(this.velocityPxPerSec) < 28);
 
       if (settled) {
         this.settleSpring();
@@ -454,9 +464,9 @@ export class MobileSheetController {
     }
     const startFromBottom = this.offsetPx >= this.closedY - 4;
     if (startFromBottom) this.offsetPx = this.closedY;
-    const distanceScaledVel = Math.max(1150, this.closedY * 1.55);
-    const launchVel = startFromBottom ? -distanceScaledVel : Math.min(this.velocityPxPerSec, -460);
-    this.startSpring(0, launchVel, 560, 47, { notifyOpen: !wasOpenTarget });
+    const distanceScaledVel = Math.max(1250, this.closedY * 1.65);
+    const launchVel = startFromBottom ? -distanceScaledVel : Math.min(this.velocityPxPerSec, -520);
+    this.startSpring(0, launchVel, 490, 41.5, { notifyOpen: !wasOpenTarget });
   }
 
   /**
@@ -481,9 +491,10 @@ export class MobileSheetController {
       return;
     }
     const startFromTop = this.offsetPx <= 4;
-    const distanceScaledVel = Math.max(950, this.closedY * 1.32);
-    const launchVel = startFromTop ? distanceScaledVel : Math.max(this.velocityPxPerSec, 520);
-    this.startSpring(this.closedY, launchVel, 500, 44.5, { notifyClose: wasOpenTarget });
+    const distanceScaledVel = Math.max(1250, this.closedY * 1.7);
+    const launchVel = startFromTop ? distanceScaledVel : Math.max(this.velocityPxPerSec, 760);
+    // Aim slightly past closedY so the sheet glides off-screen without visibly braking
+    this.startSpring(this.closedY + 28, launchVel, 460, 38, { notifyClose: wasOpenTarget });
   }
 
   /**
@@ -520,17 +531,17 @@ export class MobileSheetController {
     }
 
     if (open) {
-      const distanceScaledVel = Math.max(1150, this.closedY * 1.55);
+      const distanceScaledVel = Math.max(1250, this.closedY * 1.65);
       if (this.offsetPx >= this.closedY - 4) {
         this.offsetPx = this.closedY;
-        this.startSpring(0, -distanceScaledVel, 560, 47);
+        this.startSpring(0, -distanceScaledVel, 490, 41.5);
       } else {
-        this.startSpring(0, Math.min(this.velocityPxPerSec, -460), 560, 47);
+        this.startSpring(0, Math.min(this.velocityPxPerSec, -520), 490, 41.5);
       }
     } else {
-      const distanceScaledVel = Math.max(950, this.closedY * 1.32);
-      const initialDownVel = this.offsetPx <= 4 ? distanceScaledVel : Math.max(this.velocityPxPerSec, 520);
-      this.startSpring(this.closedY, initialDownVel, 500, 44.5);
+      const distanceScaledVel = Math.max(1250, this.closedY * 1.7);
+      const initialDownVel = this.offsetPx <= 4 ? distanceScaledVel : Math.max(this.velocityPxPerSec, 760);
+      this.startSpring(this.closedY + 28, initialDownVel, 460, 38);
     }
   }
 
@@ -548,12 +559,16 @@ export class MobileSheetController {
     const now = performance.now();
     this.dragging = true;
     this.dragMode = mode;
-    this.dragOriginY = clientY;
     this.dragSamples = [];
-    if (typeof seedY === 'number' && typeof seedTimeMs === 'number' && seedTimeMs < now) {
+    const hasSeed = typeof seedY === 'number' && typeof seedTimeMs === 'number' && seedTimeMs < now;
+    if (hasSeed) {
       this.pushSample(seedY, seedTimeMs);
     }
     this.pushSample(clientY, now);
+
+    // Anchor to seedY when starting from rest so the first few pixels of a fast flick
+    // are reflected immediately instead of feeling sticky/dead-zoned.
+    this.dragOriginY = !wasSpringing && hasSeed ? seedY : clientY;
 
     if (mode === 'up' && !wasSpringing && this.offsetPx >= this.closedY - 2) {
       this.dragStartOffset = this.closedY;
@@ -561,7 +576,8 @@ export class MobileSheetController {
       this.dragStartOffset = Math.max(0, this.offsetPx);
     }
 
-    this.offsetPx = this.dragStartOffset;
+    const initialDelta = clientY - this.dragOriginY;
+    this.offsetPx = Math.min(this.closedY, this.dragStartOffset + initialDelta);
     this.applyVisuals();
   }
 
@@ -592,16 +608,16 @@ export class MobileSheetController {
     this.dragSamples = [];
 
     // Fluid Interfaces velocity-weighted projection: effortless for both short flicks & slow drags
-    const projectedOffset = this.offsetPx + vyPxPerSec * 0.145;
-    const closeThreshold = Math.min(135, this.closedY * 0.18);
-    const openThreshold = this.closedY - Math.min(125, this.closedY * 0.17);
+    const projectedOffset = this.offsetPx + vyPxPerSec * 0.165;
+    const closeThreshold = Math.min(125, this.closedY * 0.16);
+    const openThreshold = this.closedY - Math.min(115, this.closedY * 0.15);
 
     let shouldOpen: boolean;
     if (cancelled) {
       shouldOpen = this.isOpenTarget;
-    } else if (vyPxPerSec < -280) {
+    } else if (vyPxPerSec < -240) {
       shouldOpen = true;
-    } else if (vyPxPerSec > 280) {
+    } else if (vyPxPerSec > 240) {
       shouldOpen = false;
     } else if (mode === 'up') {
       shouldOpen = projectedOffset <= openThreshold;
@@ -617,13 +633,13 @@ export class MobileSheetController {
     }
 
     if (shouldOpen) {
-      const stiffness = this.offsetPx < 0 ? 580 : 560;
-      const damping = this.offsetPx < 0 ? 48 : 47;
-      this.startSpring(0, Math.min(vyPxPerSec, -260), stiffness, damping, {
+      const stiffness = this.offsetPx < 0 ? 520 : 490;
+      const damping = this.offsetPx < 0 ? 43 : 41.5;
+      this.startSpring(0, Math.min(vyPxPerSec, -320), stiffness, damping, {
         notifyOpen: !prevOpenTarget,
       });
     } else {
-      this.startSpring(this.closedY, Math.max(vyPxPerSec, 420), 500, 44.5, {
+      this.startSpring(this.closedY + 28, Math.max(vyPxPerSec, 640), 460, 38, {
         notifyClose: prevOpenTarget,
       });
     }

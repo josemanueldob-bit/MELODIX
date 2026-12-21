@@ -201,6 +201,15 @@ export const Sidebar = memo(function Sidebar({
       return mobileOpenRef.current ? 1 : 0;
     };
 
+    const detachTouchMove = () => {
+      window.removeEventListener('touchmove', onTouchMove);
+    };
+
+    const attachTouchMove = () => {
+      window.removeEventListener('touchmove', onTouchMove);
+      window.addEventListener('touchmove', onTouchMove, { passive: false });
+    };
+
     const onTouchStart = (e: globalThis.TouchEvent) => {
       if (window.innerWidth >= 1024) return;
       if (e.touches.length !== 1) return;
@@ -226,7 +235,7 @@ export const Sidebar = memo(function Sidebar({
         if (!swipeEnabledRef.current || !onOpenMobileRef.current) return;
         if (
           target?.closest(
-            'footer, input, textarea, select, [role="dialog"], [data-no-drawer-swipe="true"]',
+            'footer, input, textarea, select, [role="dialog"], [data-no-drawer-swipe="true"], [data-lyrics-stage="true"]',
           )
         ) {
           return;
@@ -246,6 +255,7 @@ export const Sidebar = memo(function Sidebar({
       g.lastX = touch.clientX;
       g.lastTime = performance.now();
       g.vx = 0;
+      attachTouchMove();
     };
 
     const onTouchMove = (e: globalThis.TouchEvent) => {
@@ -275,6 +285,7 @@ export const Sidebar = memo(function Sidebar({
             applyProgress(nextProgress, 0);
           } else if (dy > 9 || dx < -8) {
             g.active = false;
+            detachTouchMove();
             return;
           } else {
             return;
@@ -285,6 +296,7 @@ export const Sidebar = memo(function Sidebar({
             applyProgress(nextProgress, 0);
           } else if (dy > 11 || dx > 10) {
             g.active = false;
+            detachTouchMove();
             return;
           } else {
             return;
@@ -310,6 +322,7 @@ export const Sidebar = memo(function Sidebar({
       const wasOpening = g.opening;
       g.active = false;
       g.dragging = false;
+      detachTouchMove();
       if (g.raf !== null) {
         window.cancelAnimationFrame(g.raf);
         g.raf = null;
@@ -352,7 +365,6 @@ export const Sidebar = memo(function Sidebar({
     const onTouchCancel = () => finish(true);
 
     window.addEventListener('touchstart', onTouchStart, { passive: true });
-    window.addEventListener('touchmove', onTouchMove, { passive: false });
     window.addEventListener('touchend', onTouchEnd, { passive: true });
     window.addEventListener('touchcancel', onTouchCancel, { passive: true });
 

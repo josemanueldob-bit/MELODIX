@@ -45,8 +45,12 @@ import {
 } from 'lucide-react';
 import { ACCENT_THEMES } from '../utils/accentTheme';
 import {
+  MAX_PINNED_FAV_TRACKS,
+  MAX_QUEUE_TEMP_TRACKS,
   clearTempAudioCache,
   getTempCacheStats,
+  loadAutoCacheFavoritesWifi,
+  saveAutoCacheFavoritesWifi,
   subscribeTempAudioCache,
 } from '../services/tempAudioCache';
 import {
@@ -1757,12 +1761,14 @@ export function SettingsView({
 function AudioStabilitySettingsPanel({ showToast }: { showToast: (msg: string) => void }) {
   const [qualityPref, setQualityPref] = useState<AudioQualityPref>(() => loadAudioQualityPref());
   const [cacheStats, setCacheStats] = useState(() => getTempCacheStats());
+  const [autoCacheFavs, setAutoCacheFavs] = useState(() => loadAutoCacheFavoritesWifi());
   const [clearing, setClearing] = useState(false);
 
   useEffect(() => {
     setCacheStats(getTempCacheStats());
     return subscribeTempAudioCache(() => {
       setCacheStats(getTempCacheStats());
+      setAutoCacheFavs(loadAutoCacheFavoritesWifi());
     });
   }, []);
 
@@ -1781,11 +1787,22 @@ function AudioStabilitySettingsPanel({ showToast }: { showToast: (msg: string) =
     showToast(label);
   };
 
+  const handleToggleAutoCacheFavs = () => {
+    const next = !autoCacheFavs;
+    setAutoCacheFavs(next);
+    saveAutoCacheFavoritesWifi(next);
+    showToast(
+      next
+        ? 'Tus favoritas se guardarán automáticamente en caché al estar en Wi-Fi.'
+        : 'Caché automática de favoritas en Wi-Fi desactivada.',
+    );
+  };
+
   const handleClearTempCache = async () => {
     setClearing(true);
     try {
       await clearTempAudioCache();
-      setCacheStats({ count: 0, bytes: 0 });
+      setCacheStats(getTempCacheStats());
       showToast('Caché temporal anti-cortes vaciada.');
     } finally {
       setClearing(false);
@@ -1836,11 +1853,44 @@ function AudioStabilitySettingsPanel({ showToast }: { showToast: (msg: string) =
             <HardDrive className="h-4 w-4" aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <p className="text-sm font-medium text-white">Caché temporal anti-cortes</p>
+            <p className="text-sm font-medium text-white">Guardar favoritas automáticamente en Wi-Fi</p>
+            <p className="text-xs text-white/60 mt-0.5">
+              Deja listas hasta {MAX_PINNED_FAV_TRACKS} favoritas en segundo plano para que suenen al instante al bloquear el móvil (sin usar datos móviles).
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={autoCacheFavs}
+          aria-label="Guardar favoritas automáticamente en Wi-Fi"
+          onClick={handleToggleAutoCacheFavs}
+          className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors ${
+            autoCacheFavs
+              ? 'bg-[#9333EA] border-[#A855F7]'
+              : 'bg-white/10 border-white/15'
+          }`}
+        >
+          <span
+            className={`block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+              autoCacheFavs ? 'translate-x-5.5' : 'translate-x-1'
+            }`}
+          />
+        </button>
+      </div>
+
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-start gap-3 min-w-0">
+          <div className="h-9 w-9 shrink-0 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-[#C084FC]">
+            <HardDrive className="h-4 w-4" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-white">Caché inteligente para segundo plano</p>
             <p className="text-xs text-white/60 mt-0.5">
               {cacheStats.count > 0
-                ? `${cacheStats.count} ${cacheStats.count === 1 ? 'canción guardada' : 'canciones guardadas'} · ${mbText} MB (máx. 6 / 45 MB)`
-                : 'Se llena sola al escuchar para evitar cortes en túneles o cambios de red'}
+                ? `${cacheStats.queueCount} en cola · ${cacheStats.pinnedCount} favoritas · ${mbText} MB (máx. ${MAX_QUEUE_TEMP_TRACKS} cola / ${MAX_PINNED_FAV_TRACKS} fav.)`
+                : 'Precarga automáticamente las próximas 3 canciones de la cola en Wi-Fi para evitar cortes o saltos'}
             </p>
           </div>
         </div>

@@ -362,11 +362,11 @@ export const TransportBar = memo(function TransportBar({
       const rawDy = startY - touch.clientY;
 
       if (mode === 'none') {
-        if (rawDy > 5 && rawDy > Math.abs(rawDx) * 1.05 && onSheetDragBeginRef.current) {
+        if (rawDy > 4 && rawDy > Math.abs(rawDx) * 1.0 && onSheetDragBeginRef.current) {
           mode = 'up';
           suppressClickRef.current = true;
           onSheetDragBeginRef.current('up', touch.clientY, startY, startT);
-        } else if (Math.abs(rawDx) > 8 && Math.abs(rawDx) > Math.abs(rawDy) * 1.25) {
+        } else if (Math.abs(rawDx) > 8 && Math.abs(rawDx) > Math.abs(rawDy) * 1.2) {
           mode = 'horizontal';
           suppressClickRef.current = true;
         } else if (rawDy < -14) {
@@ -407,7 +407,7 @@ export const TransportBar = memo(function TransportBar({
     };
 
     const onTouchCancel = () => {
-      finish(null, null, true);
+      finish(lastX, lastY, mode !== 'up');
     };
 
     el.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -450,7 +450,7 @@ export const TransportBar = memo(function TransportBar({
       ref={setFooterRef}
       aria-label={t.ariaLabel}
       onClickCapture={handleClickCapture}
-      style={{ touchAction: 'pan-x' }}
+      style={{ touchAction: 'none', overscrollBehavior: 'none' }}
       className={`${
         hideOnMobile ? 'hidden lg:block ' : ''
       }glass-chrome relative shrink-0 border-t border-[#2D204D] bg-gradient-to-r from-[#1A0E33] via-[#10091E] to-[#1A0E33] px-3 pt-2.5 pb-[calc(0.625rem+var(--safe-bottom))] sm:px-5 sm:pt-3 sm:pb-[calc(0.75rem+var(--safe-bottom))] lg:px-6 lg:py-3.5 xl:px-7 will-change-[transform,opacity] lg:will-change-auto`}

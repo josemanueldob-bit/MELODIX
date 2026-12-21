@@ -312,10 +312,10 @@ export class SonataAudioEngine {
 
   /**
    * Seamlessly switches an active YouTube iframe track to a direct HTML5 <audio>
-   * stream so mobile browsers can continue playback in the background.
+   * stream (or native ExoPlayer on Android APK) so playback continues in the background.
    */
   public tryUpgradeToDirectStream(track: Track): boolean {
-    if (typeof window === 'undefined' || hasNativeAudioPlayer()) return false;
+    if (typeof window === 'undefined') return false;
     if (!this.currentTrack || this.currentTrack.id !== track.id) return false;
     if (this.activeMode !== 'youtube') return false;
     const rawUrl = this.getDirectMediaUrl(track);
@@ -323,11 +323,35 @@ export class SonataAudioEngine {
 
     const resumeAt = Math.max(0, this.currentTimeSec || 0);
     const shouldPlay = this.isPlaying;
-    const playbackUrl = this.toPlaybackStreamUrl(rawUrl);
-
     this.currentTrack = track;
-    this.remoteRetryCount = 0;
     this.clearYtStallTimer();
+
+    if (this.ytPlayer && this.ytReady) {
+      try {
+        this.ytPlayer.pauseVideo();
+      } catch {
+        // Ignore
+      }
+    }
+
+    if (hasNativeAudioPlayer()) {
+      this.stopLoop();
+      this.activeMode = 'native';
+      this.pendingNativeUrl = rawUrl;
+      this.nativeLoadedUrl = rawUrl;
+      nativeAudioPlayStream({
+        url: rawUrl,
+        userAgent: track.streamUserAgent,
+        positionSec: resumeAt,
+        volume: this.muted ? 0 : this.volume,
+        playbackRate: this.playbackRate,
+        autoPlay: shouldPlay,
+      });
+      return true;
+    }
+
+    const playbackUrl = this.toPlaybackStreamUrl(rawUrl);
+    this.remoteRetryCount = 0;
     const el = this.ensureAudioElement(true);
     if (!el) return false;
 
@@ -336,6 +360,22 @@ export class SonataAudioEngine {
       el.src = playbackUrl;
     }
     el.playbackRate = this.playbackRate;
+
+    const handlePlayError = (err: unknown) => {
+      const name =
+        err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : '';
+      if (name === 'AbortError') return;
+      if (this.activeMode !== 'remote' || !this.isPlaying || this.currentTrack?.id !== track.id) return;
+      this.clearRemoteStallTimer();
+      this.setBuffering(false);
+      if (typeof document !== 'undefined' && document.hidden) {
+        if (name === 'NotAllowedError' || name === 'NotSupportedError' || !this.retryRemotePlayback(track, el)) {
+          this.callbacks.onRemoteStallFallback?.(track);
+        }
+        return;
+      }
+      this.triggerRemoteFallback(track);
+    };
 
     const applySeekAndPlay = () => {
       if (this.activeMode !== 'remote' || this.currentTrack?.id !== track.id) return;
@@ -347,17 +387,10 @@ export class SonataAudioEngine {
         }
       }
       if (shouldPlay && el.paused) {
-        void el.play().catch(() => {});
+        this.armRemoteStallTimer();
+        void el.play().catch(handlePlayError);
       }
     };
-
-    if (this.ytPlayer && this.ytReady) {
-      try {
-        this.ytPlayer.pauseVideo();
-      } catch {
-        // Ignore
-      }
-    }
 
     this.activeMode = 'remote';
     if (el.readyState >= 1) {
@@ -366,7 +399,7 @@ export class SonataAudioEngine {
       el.addEventListener('loadedmetadata', applySeekAndPlay, { once: true });
       if (shouldPlay) {
         this.armRemoteStallTimer();
-        void el.play().catch(() => {});
+        void el.play().catch(handlePlayError);
       }
     }
     if (shouldPlay) {
@@ -622,9 +655,28 @@ export class SonataAudioEngine {
           };
           el.addEventListener('loadedmetadata', restorePos, { once: true });
         }
-        void el.play().catch(() => {});
+        this.armRemoteStallTimer();
+        void el.play().catch((err: unknown) => {
+          const name =
+            err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : '';
+          if (name === 'AbortError') return;
+          if (this.activeMode !== 'remote' || !this.isPlaying || this.currentTrack?.id !== track.id) {
+            return;
+          }
+          if (typeof document !== 'undefined' && document.hidden) {
+            this.clearRemoteStallTimer();
+            this.setBuffering(false);
+            if (!this.retryRemotePlayback(track, el)) {
+              this.callbacks.onRemoteStallFallback?.(track);
+            }
+          }
+        });
       } catch {
-        // Ignore
+        if (typeof document !== 'undefined' && document.hidden) {
+          this.clearRemoteStallTimer();
+          this.setBuffering(false);
+          this.callbacks.onRemoteStallFallback?.(track);
+        }
       }
     }, delayMs);
     return true;
@@ -1578,6 +1630,10 @@ export class SonataAudioEngine {
   private triggerRemoteFallback(track: Track): void {
     if (!this.remoteAudioEl) return;
     this.remoteAudioEl.pause();
+    if (typeof document !== 'undefined' && document.hidden) {
+      this.callbacks.onRemoteStallFallback?.(track);
+      return;
+    }
     const usableYt = this.pickPlayableYtVideoId(track);
     if (usableYt) {
       this.activeMode = 'youtube';
@@ -1617,7 +1673,11 @@ export class SonataAudioEngine {
       ) {
         recordProviderSlowOrFail(provider, false);
         if (typeof document !== 'undefined' && document.hidden) {
-          this.retryRemotePlayback(track, this.remoteAudioEl);
+          if (!this.retryRemotePlayback(track, this.remoteAudioEl)) {
+            this.clearRemoteStallTimer();
+            this.setBuffering(false);
+            this.callbacks.onRemoteStallFallback?.(track);
+          }
           return;
         }
         this.clearRemoteStallTimer();
@@ -1637,7 +1697,11 @@ export class SonataAudioEngine {
       ) {
         recordProviderSlowOrFail(provider, true);
         if (typeof document !== 'undefined' && document.hidden) {
-          this.retryRemotePlayback(track, this.remoteAudioEl);
+          if (!this.retryRemotePlayback(track, this.remoteAudioEl)) {
+            this.clearRemoteStallTimer();
+            this.setBuffering(false);
+            this.callbacks.onRemoteStallFallback?.(track);
+          }
           return;
         }
         this.triggerRemoteFallback(track);

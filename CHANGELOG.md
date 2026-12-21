@@ -1,5 +1,15 @@
 # Historial de cambios de MeloDix
 
+## v2.2.0
+
+### Reproducción en segundo plano y precarga inteligente
+- **Precarga de las próximas 3 canciones de la cola**: deja resueltas y listas en memoria las siguientes pistas (con audio completo en Wi-Fi y solo 1 pista ligera en datos móviles) para evitar esperas y cortes al cambiar de app o bloquear la pantalla.
+- **Relevo directo y salto automático sin silencios**: al salir de la app se cambia a audio directo y, si una pista no tiene copia reproducible o tarda demasiado, salta limpiamente a la siguiente sin quedarse muda.
+- **Favoritas automáticas en caché Wi-Fi (opcional)**: nuevo ajuste en Configuración para ir guardando en caché hasta 15 favoritas únicamente cuando estás en Wi-Fi, sin consumir datos móviles.
+
+### Fluidez móvil
+- **Gestos del reproductor móvil más rápidos y suaves**: menor latencia al iniciar el arrastre y transiciones más ligeras al subir y bajar la hoja.
+
 ## v2.1.0
 
 ### Descargas y APK de móvil

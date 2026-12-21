@@ -43,6 +43,8 @@ import { ACCENT_THEMES } from '../utils/accentTheme';
 import {
   clearTempAudioCache,
   getTempCacheStats,
+  loadAutoCacheFavoritesWifi,
+  saveAutoCacheFavoritesWifi,
   subscribeTempAudioCache,
 } from '../services/tempAudioCache';
 import {
@@ -327,6 +329,7 @@ export function MobileSettingsLayout({
   const [avatarError, setAvatarError] = useState(false);
   const [qualityPref, setQualityPref] = useState<AudioQualityPref>(() => loadAudioQualityPref());
   const [cacheStats, setCacheStats] = useState(() => getTempCacheStats());
+  const [autoCacheFavs, setAutoCacheFavs] = useState(() => loadAutoCacheFavoritesWifi());
   const [offlineSummary, setOfflineSummary] = useState(() => getOfflineStorageSummary());
   const [clearingCache, setClearingCache] = useState(false);
 
@@ -339,7 +342,10 @@ export function MobileSettingsLayout({
 
   useEffect(() => {
     setCacheStats(getTempCacheStats());
-    const unsubTemp = subscribeTempAudioCache(() => setCacheStats(getTempCacheStats()));
+    const unsubTemp = subscribeTempAudioCache(() => {
+      setCacheStats(getTempCacheStats());
+      setAutoCacheFavs(loadAutoCacheFavoritesWifi());
+    });
     setOfflineSummary(getOfflineStorageSummary());
     const unsubOffline = subscribeOfflineCache(() => setOfflineSummary(getOfflineStorageSummary()));
     return () => {
@@ -425,7 +431,7 @@ export function MobileSettingsLayout({
     setClearingCache(true);
     try {
       await clearTempAudioCache();
-      setCacheStats({ count: 0, bytes: 0 });
+      setCacheStats(getTempCacheStats());
       showToast('Caché temporal vaciada.');
     } finally {
       setClearingCache(false);
@@ -573,6 +579,21 @@ export function MobileSettingsLayout({
             value={`${offlineSummary.count} ${offlineSummary.count === 1 ? 'pista' : 'pistas'}`}
             onClick={() => onNavigate({ type: 'downloads' })}
           />
+          <ToggleRow
+            icon={Wifi}
+            label={isEn ? 'Auto-cache favorites on Wi-Fi' : 'Cachear favoritas en Wi-Fi'}
+            checked={autoCacheFavs}
+            onToggle={() => {
+              const next = !autoCacheFavs;
+              setAutoCacheFavs(next);
+              saveAutoCacheFavoritesWifi(next);
+              showToast(
+                next
+                  ? 'Favoritas guardadas automáticamente en Wi-Fi.'
+                  : 'Caché automática de favoritas desactivada.',
+              );
+            }}
+          />
           <div className="px-4 py-3.5 flex flex-col gap-2.5">
             <div className="flex items-center justify-between gap-3">
               <span className="flex items-center gap-3.5 min-w-0">
@@ -608,6 +629,7 @@ export function MobileSettingsLayout({
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-sm bg-[#D8B4FE]" aria-hidden="true" />
                 {isEn ? 'Cache' : 'Caché'}: {formatBytes(cacheStats.bytes)}
+                {cacheStats.pinnedCount > 0 ? ` (${cacheStats.pinnedCount} fav.)` : ''}
               </span>
             </div>
           </div>

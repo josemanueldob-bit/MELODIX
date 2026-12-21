@@ -42,7 +42,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v2.1.0',
+  version: 'v2.2.0',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -61,7 +61,18 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v2.1.0 · Versión actual',
+    version: 'v2.2.0 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Precarga inteligente en segundo plano, salto automático sin silencios y favoritas en caché Wi-Fi',
+    bullets: [
+      'Precarga inteligente de las próximas 3 canciones de la cola (con audio listo en Wi-Fi) para evitar esperas y cortes al bloquear el móvil.',
+      'Cambio automático a audio directo al salir de la app y salto inmediato a la siguiente canción si una pista no tiene respaldo disponible.',
+      'Nueva opción para guardar automáticamente tus canciones favoritas en caché al estar en Wi-Fi (sin gastar datos móviles).',
+      'Deslizamiento y apertura del reproductor móvil aún más ligeros y suaves.',
+    ],
+  },
+  {
+    version: 'v2.1.0',
     date: 'Diciembre 2026',
     title: 'APK de móvil corregido, reproductor móvil ultra fluido, memoria de scroll e indicador de carga',
     bullets: [

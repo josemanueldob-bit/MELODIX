@@ -199,3 +199,25 @@ export function shouldAllowTempPreload(pref: AudioQualityPref = loadAudioQuality
   if (eff === 'slow-2g' || eff === '2g') return false;
   return true;
 }
+
+/**
+ * Returns true only when on an unmetered/Wi-Fi (or fast non-cellular desktop) connection
+ * suitable for quietly auto-caching favorite tracks in the background.
+ */
+export function isWifiForAutoCache(): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  const conn = getNetworkConnection();
+  if (conn?.saveData) return false;
+  const connType = (conn?.type || '').toLowerCase();
+  if (connType === 'cellular' || connType === 'wimax' || connType === 'bluetooth' || connType === 'none') {
+    return false;
+  }
+  const eff = (conn?.effectiveType || '').toLowerCase();
+  if (eff === 'slow-2g' || eff === '2g' || eff === '3g') return false;
+  if (connType === 'wifi' || connType === 'ethernet') return true;
+  // Browsers without connection.type (e.g. Safari/desktop Chrome): require fast non-slow signal
+  const downlink = typeof conn?.downlink === 'number' && Number.isFinite(conn.downlink) ? conn.downlink : 0;
+  const rtt = typeof conn?.rtt === 'number' && Number.isFinite(conn.rtt) ? conn.rtt : 0;
+  if ((downlink > 0 && downlink < 2.5) || rtt >= 250) return false;
+  return true;
+}

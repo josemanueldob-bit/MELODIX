@@ -647,12 +647,12 @@ export function LyricsView({
       const rawDy = touch.clientY - startY;
 
       if (mode === 'none') {
-        if (startedOnCover && Math.abs(rawDx) > 9 && Math.abs(rawDx) > Math.abs(rawDy) * 1.15) {
+        if (startedOnCover && Math.abs(rawDx) > 8 && Math.abs(rawDx) > Math.abs(rawDy) * 1.15) {
           mode = 'cover';
-          dragOriginX = touch.clientX;
-        } else if (rawDy > 5 && rawDy > Math.abs(rawDx) * 1.05 && (onMinimizeRef.current || externalMobileSheetRef.current)) {
+          dragOriginX = startX;
+        } else if (rawDy > 4 && rawDy > Math.abs(rawDx) * 1.0 && (onMinimizeRef.current || externalMobileSheetRef.current)) {
           mode = 'down';
-          dragOriginY = touch.clientY;
+          dragOriginY = startY;
           if (externalMobileSheetRef.current && onSheetDragBeginRef.current) {
             onSheetDragBeginRef.current('down', touch.clientY, startY, startT);
           } else {
@@ -753,7 +753,10 @@ export function LyricsView({
       const endTouch = e.changedTouches[0];
       finish(false, endTouch ? endTouch.clientY : undefined);
     };
-    const onTouchCancel = () => finish(true);
+    const onTouchCancel = () => {
+      // Preserve momentum/position if WebView cancels a live downward sheet drag
+      finish(mode !== 'down', mode === 'down' ? lastY : undefined);
+    };
 
     stageEl.addEventListener('touchstart', onTouchStart, { passive: true });
     stageEl.addEventListener('touchmove', onTouchMove, { passive: false });
@@ -1177,7 +1180,7 @@ export function LyricsView({
         isFullscreen
           ? 'h-screen w-screen rounded-none'
           : 'h-[100dvh] w-full lg:-mx-7 lg:-my-6 lg:w-auto lg:h-[calc(100vh-116px)]'
-      } flex flex-col lg:flex-row lg:transition-colors lg:duration-700 will-change-transform`}
+      } flex flex-col lg:flex-row lg:transition-colors lg:duration-700`}
     >
       {/* Solid blurred glass backing inside the persistent mobile sheet so Home never bleeds through Cristal theme */}
       {externalMobileSheet && isGlassTheme && (
@@ -1322,7 +1325,13 @@ export function LyricsView({
       )}
 
       {/* ===================== MOBILE SPOTIFY-STYLE NOW PLAYING ===================== */}
-      <div className="lg:hidden relative z-10 flex-1 min-h-0 flex flex-col px-5 pt-[calc(0.45rem+var(--safe-top))] pb-[calc(1.1rem+var(--safe-bottom))] gap-2.5 max-w-md w-full mx-auto">
+      <div
+        style={{
+          touchAction: mobileLyricsActive ? 'pan-y' : 'none',
+          overscrollBehavior: 'none',
+        }}
+        className="lg:hidden relative z-10 flex-1 min-h-0 flex flex-col px-5 pt-[calc(0.45rem+var(--safe-top))] pb-[calc(1.1rem+var(--safe-bottom))] gap-2.5 max-w-md w-full mx-auto"
+      >
         {/* Subtle native pull-down grab indicator */}
         <div
           aria-hidden="true"
@@ -1568,10 +1577,6 @@ export function LyricsView({
                           !isActive
                             ? {
                                 opacity: inactiveOpacity,
-                                filter:
-                                  proLyricsEnabled && !preferences.reducedMotion && dist >= 3
-                                    ? 'blur(0.5px)'
-                                    : undefined,
                               }
                             : undefined
                         }

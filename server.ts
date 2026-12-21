@@ -1750,12 +1750,12 @@ async function fetchAudiusTrending(genre?: string): Promise<ApiTrack[]> {
   return (payload.data ?? []).map(mapAudiusTrack).filter((t): t is ApiTrack => Boolean(t));
 }
 
-async function searchAudius(query: string): Promise<ApiTrack[]> {
+async function searchAudius(query: string, timeoutMs = 1200): Promise<ApiTrack[]> {
   const params = new URLSearchParams({ query, limit: '10', app_name: 'MeloDix' });
   const payload = await fetchJson<{ data?: AudiusTrackRaw[] }>(
     `https://api.audius.co/v1/tracks/search?${params.toString()}`,
     undefined,
-    1200,
+    timeoutMs,
   );
   return (payload.data ?? []).map(mapAudiusTrack).filter((t): t is ApiTrack => Boolean(t));
 }
@@ -3025,11 +3025,11 @@ export async function startServer() {
         };
 
         if (preferStream) {
-          let saavnDirect = await searchSaavn(cleanSaavnQuery, 2200)
+          let saavnDirect = await searchSaavn(cleanSaavnQuery, 3000)
             .then((list) => pickExactSaavn(list))
             .catch(() => undefined);
           if (!saavnDirect && shortArtistQuery && shortArtistQuery !== cleanSaavnQuery) {
-            saavnDirect = await searchSaavn(shortArtistQuery, 2000)
+            saavnDirect = await searchSaavn(shortArtistQuery, 2400)
               .then((list) => pickExactSaavn(list))
               .catch(() => undefined);
           }
@@ -3038,13 +3038,12 @@ export async function startServer() {
             storeCache(fast);
             return fast;
           }
-          // Fallback to full-length unencrypted SoundCloud AAC/MP3 when JioSaavn misses (e.g. Quiero más - La Pantera)
-          const scDirect = await searchSoundCloudDirectTrack(
-            title,
-            artist,
-            targetDurationSec,
-            2800,
-          );
+          // Run full-length unencrypted SoundCloud and Audius direct-stream lookups in parallel
+          const [scRes, audRes] = await Promise.allSettled([
+            searchSoundCloudDirectTrack(title, artist, targetDurationSec, 3800),
+            searchAudius(shortArtistQuery || cleanSaavnQuery, 2600).catch(() => []),
+          ]);
+          const scDirect = scRes.status === 'fulfilled' ? scRes.value : null;
           if (scDirect?.streamUrl) {
             const scResolved: ResolvedStreamMedia = {
               streamUrl: scDirect.streamUrl,
@@ -3054,6 +3053,18 @@ export async function startServer() {
             };
             storeCache(scResolved);
             return scResolved;
+          }
+          const audCandidates = audRes.status === 'fulfilled' ? audRes.value : [];
+          const audDirect = pickExactSaavn(audCandidates);
+          if (audDirect?.streamUrl) {
+            const audResolved: ResolvedStreamMedia = {
+              streamUrl: audDirect.streamUrl,
+              durationSec: audDirect.durationSec > 60 ? audDirect.durationSec : targetDurationSec,
+              formatLabel: audDirect.formatLabel,
+              sampleRateLabel: audDirect.sampleRateLabel,
+            };
+            storeCache(audResolved);
+            return audResolved;
           }
           return null;
         }
@@ -5170,7 +5181,7 @@ export async function startServer() {
             url.searchParams.set('artist_name', track.artist);
             const lrRes = await fetch(url.toString(), {
               signal: AbortSignal.timeout(1600),
-              headers: { 'User-Agent': 'MeloDix/2.1.0 (LyricsSearch)' },
+              headers: { 'User-Agent': 'MeloDix/2.2.0 (LyricsSearch)' },
             });
             if (lrRes.ok) {
               const lrData = (await lrRes.json()) as { plainLyrics?: string; syncedLyrics?: string };
@@ -6514,7 +6525,7 @@ export async function startServer() {
             checkedAt: Date.now(),
             available: Boolean(apkAsset?.browser_download_url),
             downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-            version: release.tag_name || 'v2.1.0',
+            version: release.tag_name || 'v2.2.0',
             sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
             releasesPageUrl: release.html_url || releasesPageUrl,
             actionsPageUrl,
