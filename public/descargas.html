@@ -34,7 +34,7 @@
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "MeloDix",
-        "softwareVersion": "2.2.1",
+        "softwareVersion": "2.2.2",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Android, Windows, Linux, macOS, iOS, Web",
         "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -1331,7 +1331,7 @@
 
         <div class="dl-panel">
           <div class="dl-panel-head">
-            <h3 id="apk-heading">Descarga MeloDix v2.2.1</h3>
+            <h3 id="apk-heading">Descarga MeloDix v2.2.2</h3>
             <p id="apk-sub">Detectando la mejor versión para tu dispositivo...</p>
           </div>
 
@@ -1406,7 +1406,20 @@
         <div class="changelog">
           <article class="chg-card">
             <div class="chg-top">
-              <span>v2.2.1 · Versión actual</span>
+              <span>v2.2.2 · Versión actual</span>
+              <span>Diciembre 2026</span>
+            </div>
+            <h3>Cambio instantáneo (gapless) entre canciones en segundo plano</h3>
+            <ul>
+              <li>Doble reproductor &lt;audio&gt; en web y escritorio para dejar la siguiente canción precargada y lista sin corte.</li>
+              <li>Cola nativa precargada en ExoPlayer (Android APK) para encadenar pistas automáticamente en segundo plano.</li>
+              <li>Limpieza automática de la precarga en «Repetir una» y cuando el ahorro de datos está activo.</li>
+            </ul>
+          </article>
+
+          <article class="chg-card">
+            <div class="chg-top">
+              <span>v2.2.1</span>
               <span>Diciembre 2026</span>
             </div>
             <h3>Actualizador integrado en Android y mejoras de audio en segundo plano</h3>
@@ -1728,7 +1741,7 @@
           apkState = data;
           var best = getBestDownload();
           if (best) {
-            subEl.textContent = 'Última versión ' + (data.version || 'v2.2.1') + ' lista para tu dispositivo.';
+            subEl.textContent = 'Última versión ' + (data.version || 'v2.2.2') + ' lista para tu dispositivo.';
             heroBtnLabel.textContent = best.label;
             navCta.textContent = best.navLabel;
           } else {
@@ -1780,7 +1793,7 @@
                 return a.name && a.name.toLowerCase().endsWith('.appimage');
               });
               applyReleaseData({
-                version: rel.tag_name || 'v2.2.1',
+                version: rel.tag_name || 'v2.2.2',
                 available: Boolean(apkAsset && apkAsset.browser_download_url),
                 downloadUrl: (apkAsset && apkAsset.browser_download_url) || apkState.downloadUrl,
                 desktopAvailable: Boolean((winAsset && winAsset.browser_download_url) || (linuxAsset && linuxAsset.browser_download_url)),

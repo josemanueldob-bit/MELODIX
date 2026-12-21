@@ -1,5 +1,12 @@
 # Historial de cambios de MeloDix
 
+## v2.2.2
+
+### Cambio instantáneo entre canciones (gapless)
+- **Doble reproductor `<audio>` en web y escritorio**: precarga y decodifica la siguiente canción en un segundo reproductor en espera para cambiar casi al instante sin resetear la fuente, manteniendo intacto el comportamiento en segundo plano.
+- **Cola nativa precargada en Android (ExoPlayer)**: añade la siguiente pista directamente a la cola del reproductor nativo antes de que termine la actual para transiciones prácticamente sin silencio tanto al finalizar la canción como al pulsar siguiente (compatible con APK anteriores).
+- **Respeto a Repetir una y ahorro de datos**: limpia automáticamente la pista en espera cuando activas «Repetir una» o cuando el ahorro de datos desactiva la precarga.
+
 ## v2.2.1
 
 ### Actualizador integrado en Android

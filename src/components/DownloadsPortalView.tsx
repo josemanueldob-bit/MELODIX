@@ -42,7 +42,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v2.2.1',
+  version: 'v2.2.2',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -61,7 +61,17 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v2.2.1 · Versión actual',
+    version: 'v2.2.2 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Cambio instantáneo (gapless) entre canciones en segundo plano',
+    bullets: [
+      'Doble reproductor <audio> en web y escritorio: la siguiente pista se precarga lista para sonar sin esperar al cambio de fuente ni a la decodificación.',
+      'Cola nativa precargada en ExoPlayer (Android APK): encola automáticamente la siguiente canción antes de que termine la actual para transiciones prácticamente sin corte.',
+      'Limpia la precarga en espera automáticamente al activar «Repetir una» o con el ahorro de datos activo.',
+    ],
+  },
+  {
+    version: 'v2.2.1',
     date: 'Diciembre 2026',
     title: 'Actualizador integrado en Android con barra de progreso y mejoras de audio en segundo plano',
     bullets: [

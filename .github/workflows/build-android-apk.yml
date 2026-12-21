@@ -436,6 +436,23 @@ jobs:
                       }
 
                       @PluginMethod
+                      public void queueNextStream(PluginCall call) {
+                          if (!MeloDixMediaService.isServiceRunning()) {
+                              call.resolve();
+                              return;
+                          }
+                          Intent intent = new Intent(getContext(), MeloDixMediaService.class);
+                          intent.setAction(MeloDixMediaService.ACTION_QUEUE_NEXT);
+                          intent.putExtra("url", call.getString("url", ""));
+                          String userAgent = call.getString("userAgent", "");
+                          if (userAgent != null && !userAgent.isEmpty()) {
+                              intent.putExtra("userAgent", userAgent);
+                          }
+                          dispatchServiceIntent(intent, false);
+                          call.resolve();
+                      }
+
+                      @PluginMethod
                       public void pauseAudio(PluginCall call) {
                           if (!MeloDixMediaService.isServiceRunning()) {
                               call.resolve();
@@ -885,6 +902,7 @@ jobs:
                       public static final String ACTION_UPDATE_STATE = "com.melodix.app.UPDATE_STATE";
                       public static final String ACTION_MEDIA_COMMAND = "com.melodix.app.MEDIA_COMMAND";
                       public static final String ACTION_PLAY_STREAM = "com.melodix.app.PLAY_STREAM";
+                      public static final String ACTION_QUEUE_NEXT = "com.melodix.app.QUEUE_NEXT";
                       public static final String ACTION_PAUSE_AUDIO = "com.melodix.app.PAUSE_AUDIO";
                       public static final String ACTION_RESUME_AUDIO = "com.melodix.app.RESUME_AUDIO";
                       public static final String ACTION_SEEK_AUDIO = "com.melodix.app.SEEK_AUDIO";
@@ -915,6 +933,9 @@ jobs:
                       private long lastWidgetSyncMs = 0;
                       private float pendingVolume = 1.0f;
                       private float pendingRate = 1.0f;
+                      private String currentStreamUrl = null;
+                      private String queuedNextUrl = null;
+                      private boolean queuedNextAdded = false;
 
                       private final Runnable transitionReleaseRunnable = new Runnable() {
                           @Override
@@ -1104,6 +1125,9 @@ jobs:
                                   } else if (playbackState == Player.STATE_ENDED) {
                                       mainHandler.removeCallbacks(progressTicker);
                                       nativeStreamActive = false;
+                                      currentStreamUrl = null;
+                                      queuedNextUrl = null;
+                                      queuedNextAdded = false;
                                       isPlaying = false;
                                       currentlyPlaying = false;
                                       // Keep CPU awake while JS resolves and loads the next track in background
@@ -1111,6 +1135,30 @@ jobs:
                                       updateWakeLock(true);
                                       mainHandler.removeCallbacks(transitionReleaseRunnable);
                                       mainHandler.postDelayed(transitionReleaseRunnable, 25000L);
+                                      MeloDixMediaPlugin.emitMediaAction("ended", 0);
+                                  }
+                              }
+
+                              @Override
+                              public void onMediaItemTransition(MediaItem mediaItem, int reason) {
+                                  if (!nativeStreamActive || exoPlayer == null) return;
+                                  if (reason == Player.MEDIA_ITEM_TRANSITION_AUTO && queuedNextAdded && queuedNextUrl != null) {
+                                      currentStreamUrl = queuedNextUrl;
+                                      queuedNextUrl = null;
+                                      queuedNextAdded = false;
+                                      positionMs = 0;
+                                      long dur = exoPlayer.getDuration();
+                                      if (dur > 0 && dur != C.TIME_UNSET) {
+                                          durationMs = dur;
+                                      }
+                                      transitioningToNext = true;
+                                      updateWakeLock(true);
+                                      mainHandler.removeCallbacks(transitionReleaseRunnable);
+                                      mainHandler.postDelayed(transitionReleaseRunnable, 15000L);
+                                      // Trim previous item so playlist stays compact
+                                      if (exoPlayer.getCurrentMediaItemIndex() > 0) {
+                                          exoPlayer.removeMediaItems(0, exoPlayer.getCurrentMediaItemIndex());
+                                      }
                                       MeloDixMediaPlugin.emitMediaAction("ended", 0);
                                   }
                               }
@@ -1136,6 +1184,9 @@ jobs:
                               public void onPlayerError(PlaybackException error) {
                                   mainHandler.removeCallbacks(progressTicker);
                                   nativeStreamActive = false;
+                                  currentStreamUrl = null;
+                                  queuedNextUrl = null;
+                                  queuedNextAdded = false;
                                   isPlaying = false;
                                   currentlyPlaying = false;
                                   updateWakeLock(false);
@@ -1276,15 +1327,32 @@ jobs:
                                   player.setVolume(vol);
                                   player.setPlaybackParameters(new PlaybackParameters(rate));
                                   player.setPlayWhenReady(autoPlay);
-                                  androidx.media3.exoplayer.source.MediaSource mediaSource =
-                                      createMediaSourceFactory(url, requestedUa)
-                                          .createMediaSource(MediaItem.fromUri(url));
-                                  if (posSec > 0.25) {
-                                      player.setMediaSource(mediaSource, (long) (posSec * 1000.0));
+                                  if (url.equals(currentStreamUrl) && player.getMediaItemCount() > 0) {
+                                      // Already transitioned seamlessly via onMediaItemTransition — keep playing with 0ms gap!
+                                      if (posSec > 0.25) {
+                                          player.seekTo((long) (posSec * 1000.0));
+                                      }
+                                  } else if (queuedNextAdded && url.equals(queuedNextUrl) && player.getMediaItemCount() > 1) {
+                                      // User skipped to the already pre-buffered next item — jump straight to it!
+                                      currentStreamUrl = queuedNextUrl;
+                                      queuedNextUrl = null;
+                                      queuedNextAdded = false;
+                                      player.seekTo(1, posSec > 0.25 ? (long) (posSec * 1000.0) : 0L);
+                                      player.removeMediaItems(0, 1);
                                   } else {
-                                      player.setMediaSource(mediaSource);
+                                      currentStreamUrl = url;
+                                      queuedNextUrl = null;
+                                      queuedNextAdded = false;
+                                      androidx.media3.exoplayer.source.MediaSource mediaSource =
+                                          createMediaSourceFactory(url, requestedUa)
+                                              .createMediaSource(MediaItem.fromUri(url));
+                                      if (posSec > 0.25) {
+                                          player.setMediaSource(mediaSource, (long) (posSec * 1000.0));
+                                      } else {
+                                          player.setMediaSource(mediaSource);
+                                      }
+                                      player.prepare();
                                   }
-                                  player.prepare();
                                   isPlaying = autoPlay;
                                   currentlyPlaying = autoPlay;
                                   updateWakeLock(autoPlay);
@@ -1293,6 +1361,33 @@ jobs:
                                   mainHandler.removeCallbacks(progressTicker);
                                   if (autoPlay) {
                                       mainHandler.post(progressTicker);
+                                  }
+                              }
+                              return START_NOT_STICKY;
+                          }
+
+                          if (ACTION_QUEUE_NEXT.equals(action)) {
+                              if (nativeStreamActive && exoPlayer != null) {
+                                  String nextUrl = intent.getStringExtra("url");
+                                  if (nextUrl == null || nextUrl.isEmpty()) {
+                                      if (exoPlayer.getMediaItemCount() > 1) {
+                                          exoPlayer.removeMediaItems(1, exoPlayer.getMediaItemCount());
+                                      }
+                                      queuedNextUrl = null;
+                                      queuedNextAdded = false;
+                                  } else if (nextUrl.equals(currentStreamUrl)) {
+                                      // Current item is already this URL
+                                  } else if (!nextUrl.equals(queuedNextUrl) || !queuedNextAdded) {
+                                      String nextUa = intent.getStringExtra("userAgent");
+                                      if (exoPlayer.getMediaItemCount() > 1) {
+                                          exoPlayer.removeMediaItems(1, exoPlayer.getMediaItemCount());
+                                      }
+                                      androidx.media3.exoplayer.source.MediaSource nextSource =
+                                          createMediaSourceFactory(nextUrl, nextUa)
+                                              .createMediaSource(MediaItem.fromUri(nextUrl));
+                                      exoPlayer.addMediaSource(nextSource);
+                                      queuedNextUrl = nextUrl;
+                                      queuedNextAdded = true;
                                   }
                               }
                               return START_NOT_STICKY;

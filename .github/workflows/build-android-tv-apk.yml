@@ -18,7 +18,7 @@ on:
         required: false
         default: ''
       app_version:
-        description: 'Optional version override (e.g. 2.2.1). Leave empty to use package.json version.'
+        description: 'Optional version override (e.g. 2.2.2). Leave empty to use package.json version.'
         required: false
         default: ''
 
@@ -46,7 +46,7 @@ jobs:
           node -e "
             const fs = require('fs');
             const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-            const raw = (process.env.VERSION_OVERRIDE || pkg.version || '2.2.1').trim().replace(/^v/i, '');
+            const raw = (process.env.VERSION_OVERRIDE || pkg.version || '2.2.2').trim().replace(/^v/i, '');
             const parts = raw.split('.').map((n) => parseInt(n, 10) || 0);
             const major = parts[0] || 1;
             const minor = parts[1] || 0;

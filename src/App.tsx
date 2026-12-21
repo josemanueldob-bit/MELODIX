@@ -1066,6 +1066,7 @@ export default function App() {
   };
   const resolveInFlightRef = useRef<Map<string, Promise<Track | null>>>(new Map());
   const preloadQueueRef = useRef<() => void>(() => {});
+  const nextQueuedTrackIdRef = useRef<string | null>(null);
   const nativeRetryTriedRef = useRef<Set<string>>(new Set());
   const cloudHydratedUidRef = useRef<string | null>(null);
   const currentUserRef = useRef<User | null>(null);
@@ -3656,6 +3657,21 @@ export default function App() {
     [patchTrackEverywhere, persistResolvedCacheEntry],
   );
 
+  const primeStandbyNextTrack = useCallback((candidate: Track) => {
+    if (nextQueuedTrackIdRef.current !== candidate.id) return;
+    if (!candidate.streamUrl || !shouldAllowTempPreload()) return;
+    const syncTempUrl = getTempCachedAudioUrlSync(candidate.id);
+    if (syncTempUrl) {
+      engineRef.current?.preloadNextTrack({ ...candidate, streamUrl: syncTempUrl });
+      return;
+    }
+    const { effectiveQuality } = getNetworkQualityInfo();
+    const adaptedUrl = pickStreamUrlForQuality(candidate.streamUrl, effectiveQuality);
+    engineRef.current?.preloadNextTrack(
+      adaptedUrl !== candidate.streamUrl ? { ...candidate, streamUrl: adaptedUrl } : candidate,
+    );
+  }, []);
+
   const prefetchTrack = useCallback(
     (track: Track, allowAudioBytes = true) => {
       if (track.sourceType !== 'stream') return;
@@ -3664,6 +3680,7 @@ export default function App() {
       if (effectiveTrack.streamUrl) {
         if (allowAudioBytes) {
           engineRef.current?.preloadTrack(effectiveTrack);
+          primeStandbyNextTrack(effectiveTrack);
           void cacheTempAudioTrack(effectiveTrack);
         }
         return;
@@ -3708,6 +3725,7 @@ export default function App() {
             patchTrackEverywhere(patched);
             if (allowAudioBytes) {
               engineRef.current?.preloadTrack(patched);
+              primeStandbyNextTrack(patched);
               void cacheTempAudioTrack(patched);
             }
             // Keep YouTube active while the user is inside the app; only swap to the direct
@@ -3733,11 +3751,12 @@ export default function App() {
       void fetchResolvedTrackPatch(effectiveTrack).then((patched) => {
         if (patched && allowAudioBytes) {
           engineRef.current?.preloadTrack(patched);
+          primeStandbyNextTrack(patched);
           void cacheTempAudioTrack(patched);
         }
       });
     },
-    [fetchResolvedTrackPatch, patchTrackEverywhere, persistResolvedCacheEntry],
+    [fetchResolvedTrackPatch, patchTrackEverywhere, persistResolvedCacheEntry, primeStandbyNextTrack],
   );
 
   const resolveAndLoadTrack = useCallback(
@@ -4012,6 +4031,12 @@ export default function App() {
     const allowBytes = shouldAllowTempPreload();
     const net = getNetworkQualityInfo();
     const bytePreloadCount = !allowBytes ? 0 : net.isSlowOrMetered ? 1 : 3;
+
+    const gaplessNext = repeatMode === 'one' ? null : (upcoming[0] ?? null);
+    nextQueuedTrackIdRef.current = gaplessNext?.id ?? null;
+    if (!gaplessNext || !allowBytes) {
+      engineRef.current?.preloadNextTrack(null);
+    }
 
     upcoming.forEach((item, i) => {
       const wantBytes = i < bytePreloadCount;

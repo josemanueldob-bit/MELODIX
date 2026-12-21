@@ -8,6 +8,7 @@ import {
   hasNativeAudioPlayer,
   nativeAudioPause,
   nativeAudioPlayStream,
+  nativeAudioQueueNext,
   nativeAudioResume,
   nativeAudioSeek,
   nativeAudioSetRate,
@@ -123,6 +124,9 @@ export class SonataAudioEngine {
 
   private audioEl: HTMLAudioElement | null = null;
   private remoteAudioEl: HTMLAudioElement | null = null;
+  private standbyRemoteAudioEl: HTMLAudioElement | null = null;
+  private standbyRemoteUrl: string | null = null;
+  private standbyRemoteTrackId: string | null = null;
   private warmedUrls = new Set<string>();
   private mediaSource: MediaElementAudioSourceNode | null = null;
 
@@ -917,6 +921,95 @@ export class SonataAudioEngine {
     void fetch(warmUrl).catch(() => {});
   }
 
+  private clearStandbyRemote(): void {
+    this.standbyRemoteUrl = null;
+    this.standbyRemoteTrackId = null;
+    if (this.standbyRemoteAudioEl) {
+      try {
+        this.standbyRemoteAudioEl.pause();
+        this.standbyRemoteAudioEl.removeAttribute('data-mx-src');
+        this.standbyRemoteAudioEl.removeAttribute('src');
+        this.standbyRemoteAudioEl.load();
+      } catch {
+        // Ignore teardown issues on standby deck
+      }
+    }
+  }
+
+  /**
+   * Primes the next track for near-zero-gap transitions in background and foreground:
+   * - On Android native APK: queues the next direct stream inside Media3 ExoPlayer.
+   * - On Web / Desktop / PWA: pre-buffers the next track on a standby <audio> deck
+   *   so loadTrack() can hot-swap elements instead of resetting src and re-decoding.
+   */
+  public preloadNextTrack(track: Track | null): void {
+    if (typeof window === 'undefined') return;
+
+    if (!track || track.sourceType !== 'stream') {
+      if (hasNativeAudioPlayer()) {
+        nativeAudioQueueNext({ url: '' });
+      }
+      this.clearStandbyRemote();
+      return;
+    }
+
+    const mediaUrl = this.getDirectMediaUrl(track);
+    if (!mediaUrl || !this.isRemoteAudioTrack(track)) {
+      if (hasNativeAudioPlayer()) {
+        nativeAudioQueueNext({ url: '' });
+      }
+      this.clearStandbyRemote();
+      return;
+    }
+
+    if (hasNativeAudioPlayer()) {
+      nativeAudioQueueNext({
+        url: mediaUrl,
+        userAgent: track.streamUserAgent,
+        trackId: track.id,
+      });
+      return;
+    }
+
+    // Also warm the first ~10s in server RAM for proxyable remote streams
+    this.preloadTrack(track);
+
+    const playbackUrl = this.toPlaybackStreamUrl(mediaUrl);
+    if (this.remoteAudioEl?.getAttribute('data-mx-src') === playbackUrl) {
+      return;
+    }
+    if (this.standbyRemoteUrl === playbackUrl && this.standbyRemoteAudioEl && !this.standbyRemoteAudioEl.error) {
+      this.standbyRemoteTrackId = track.id;
+      return;
+    }
+
+    if (!this.standbyRemoteAudioEl) {
+      const el = new Audio();
+      el.preload = 'auto';
+      el.setAttribute('playsinline', '');
+      el.setAttribute('webkit-playsinline', '');
+      el.setAttribute('x-webkit-airplay', 'allow');
+      this.attachRemoteListeners(el);
+      this.standbyRemoteAudioEl = el;
+    }
+
+    const standby = this.standbyRemoteAudioEl;
+    this.standbyRemoteUrl = playbackUrl;
+    this.standbyRemoteTrackId = track.id;
+    try {
+      standby.pause();
+      standby.volume = this.muted
+        ? 0
+        : this.volume * this.crossfadeGainScale * this.sleepFadeScale;
+      standby.playbackRate = this.playbackRate;
+      standby.setAttribute('data-mx-src', playbackUrl);
+      standby.src = playbackUrl;
+      standby.load();
+    } catch {
+      this.clearStandbyRemote();
+    }
+  }
+
   private loadYouTubeTrack(videoId: string, autoPlay: boolean): void {
     this.pendingYtVideoId = videoId;
     this.activeYtVideoId = videoId;
@@ -1037,12 +1130,23 @@ export class SonataAudioEngine {
       !willUseNative &&
       !isRemote;
 
+    const incomingPlaybackUrl =
+      willUseRemote && mediaUrl ? this.toPlaybackStreamUrl(mediaUrl) : null;
+    const canSwapStandby = Boolean(
+      willUseRemote &&
+        incomingPlaybackUrl &&
+        this.standbyRemoteAudioEl &&
+        this.standbyRemoteUrl === incomingPlaybackUrl &&
+        !this.standbyRemoteAudioEl.error &&
+        this.standbyRemoteAudioEl.readyState >= 1,
+    );
+
     // Skip redundant pause() when immediately replacing src on the same <audio> element
     // so mobile OS keeps background audio focus alive between songs.
     if (this.audioEl && !(willUseLocal && autoPlay && this.activeMode === 'local')) {
       this.audioEl.pause();
     }
-    if (this.remoteAudioEl && !(willUseRemote && autoPlay && this.activeMode === 'remote')) {
+    if (this.remoteAudioEl && (canSwapStandby || !(willUseRemote && autoPlay && this.activeMode === 'remote'))) {
       this.remoteAudioEl.pause();
     }
     // Skip redundant pauseVideo postMessage when loadVideoById immediately replaces the active video
@@ -1062,15 +1166,45 @@ export class SonataAudioEngine {
       } else {
         this.activeMode = isRemote ? 'remote' : 'local';
         const playbackUrl = isRemote ? this.toPlaybackStreamUrl(mediaUrl) : mediaUrl;
-        const el = this.ensureAudioElement(isRemote);
-        if (el) {
-          if (el.getAttribute('data-mx-src') !== playbackUrl) {
-            el.setAttribute('data-mx-src', playbackUrl);
-            el.src = playbackUrl;
-          } else if (el.currentTime > 0) {
-            el.currentTime = 0;
+        if (canSwapStandby && this.standbyRemoteAudioEl) {
+          const prevActive = this.remoteAudioEl;
+          const promoted = this.standbyRemoteAudioEl;
+          this.remoteAudioEl = promoted;
+          this.standbyRemoteAudioEl = prevActive;
+          this.standbyRemoteUrl = null;
+          this.standbyRemoteTrackId = null;
+          if (prevActive) {
+            try {
+              prevActive.pause();
+              prevActive.removeAttribute('data-mx-src');
+              prevActive.removeAttribute('src');
+              prevActive.load();
+            } catch {
+              // Ignore cleanup errors on retired deck
+            }
           }
-          el.playbackRate = this.playbackRate;
+          promoted.volume = this.muted
+            ? 0
+            : this.volume * this.crossfadeGainScale * this.sleepFadeScale;
+          promoted.playbackRate = this.playbackRate;
+          if (promoted.currentTime > 0.05) {
+            try {
+              promoted.currentTime = 0;
+            } catch {
+              // Ignore seek errors on freshly swapped deck
+            }
+          }
+        } else {
+          const el = this.ensureAudioElement(isRemote);
+          if (el) {
+            if (el.getAttribute('data-mx-src') !== playbackUrl) {
+              el.setAttribute('data-mx-src', playbackUrl);
+              el.src = playbackUrl;
+            } else if (el.currentTime > 0) {
+              el.currentTime = 0;
+            }
+            el.playbackRate = this.playbackRate;
+          }
         }
       }
     } else if (willUseYouTube && usableYtVideoId) {
@@ -1125,6 +1259,7 @@ export class SonataAudioEngine {
         nativeAudioPlayStream({
           url: targetUrl,
           userAgent: this.currentTrack.streamUserAgent,
+          trackId: this.currentTrack.id,
           positionSec: this.currentTimeSec,
           volume: this.muted ? 0 : this.volume,
           playbackRate: this.playbackRate,
@@ -1267,6 +1402,9 @@ export class SonataAudioEngine {
     if (this.remoteAudioEl) {
       this.remoteAudioEl.volume = effective;
     }
+    if (this.standbyRemoteAudioEl) {
+      this.standbyRemoteAudioEl.volume = effective;
+    }
     if (this.ytPlayer && this.ytReady) {
       this.syncYtPlayerSettings();
     }
@@ -1297,6 +1435,9 @@ export class SonataAudioEngine {
     }
     if (this.remoteAudioEl) {
       this.remoteAudioEl.playbackRate = this.playbackRate;
+    }
+    if (this.standbyRemoteAudioEl) {
+      this.standbyRemoteAudioEl.playbackRate = this.playbackRate;
     }
     if (this.ytPlayer && this.ytReady) {
       this.syncYtPlayerSettings();
@@ -1913,6 +2054,8 @@ export class SonataAudioEngine {
       this.remoteAudioEl.pause();
       this.remoteAudioEl.src = '';
     }
+    this.clearStandbyRemote();
+    this.standbyRemoteAudioEl = null;
     this.warmedUrls.clear();
     if (this.ytPlayer) {
       try {

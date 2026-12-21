@@ -40,10 +40,16 @@ interface CapacitorMediaPlugin {
   playStream?: (opts: {
     url: string;
     userAgent?: string;
+    trackId?: string;
     positionSec?: number;
     volume?: number;
     playbackRate?: number;
     autoPlay?: boolean;
+  }) => Promise<void> | void;
+  queueNextStream?: (opts: {
+    url: string;
+    userAgent?: string;
+    trackId?: string;
   }) => Promise<void> | void;
   pauseAudio?: () => Promise<void> | void;
   resumeAudio?: () => Promise<void> | void;
@@ -285,6 +291,7 @@ export async function startNativeApkUpdate(opts: {
 export function nativeAudioPlayStream(opts: {
   url: string;
   userAgent?: string;
+  trackId?: string;
   positionSec?: number;
   volume?: number;
   playbackRate?: number;
@@ -298,6 +305,16 @@ export function nativeAudioPlayStream(opts: {
       activeHandler?.('nativeError');
     },
   );
+}
+
+export function nativeAudioQueueNext(opts: {
+  url: string;
+  userAgent?: string;
+  trackId?: string;
+}): void {
+  const plugin = getNativeMediaPlugin();
+  if (typeof plugin?.queueNextStream !== 'function') return;
+  safeInvokePlugin(() => plugin.queueNextStream?.(opts));
 }
 
 export function nativeAudioPause(): void {
