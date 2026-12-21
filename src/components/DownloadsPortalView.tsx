@@ -40,7 +40,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v1.9.7',
+  version: 'v1.9.8',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -59,7 +59,19 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v1.9.7 · Versión actual',
+    version: 'v1.9.8 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Wrapped con música en todas las pestañas, sin parpadeos y reproductor más fluido',
+    bullets: [
+      'Wrapped renovado: ahora suena música real en todas las pestañas en móvil, con control flotante de reproducción, botón de sonido y vinilo/ecualizador sincronizados.',
+      'Adiós al parpadeo en Wrapped: animaciones optimizadas en GPU, barra de progreso sin redibujos continuos y carga anticipada de portadas.',
+      'Reproducción en segundo plano en móvil más estable: evita cortes y salta automáticamente a la siguiente canción.',
+      'Cierre y apertura del reproductor móvil más fluidos y naturales al deslizar.',
+      'Modo TV más limpio (retirado el mando remoto por QR) y corrección del despliegue en GitHub Pages.',
+    ],
+  },
+  {
+    version: 'v1.9.7',
     date: 'Diciembre 2026',
     title: 'Modo TV bloqueado en Smart TV, mando mejorado y más fluidez',
     bullets: [

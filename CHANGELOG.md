@@ -1,5 +1,17 @@
 # Historial de cambios de MeloDix
 
+## v1.9.8
+
+### Wrapped con música en todas las pestañas y sin parpadeos en móvil
+- **Música real en todas las pestañas del Wrapped**: ahora cada capítulo (Portada, Artista, Minutos, Canción, Ritmo, ADN y Tarjeta) reproduce música automáticamente en móvil y en la vista «Ver todo», con un botón de sonido en la cabecera y una barra inferior flotante para pausar, reanudar o cambiar de pestaña con el pulgar.
+- **Fin del parpadeo en móvil**: se eliminó el redibujo continuo de la barra de progreso y los filtros pesados de fondo, se pasaron las transiciones a GPU (`opacity` y `transform`) y se precargan las portadas para evitar pantallazos al cambiar de tarjeta.
+- **Diseño mejorado**: contador animado de minutos, ecualizador en vivo sobre la canción que está sonando, vinilo sincronizado con la reproducción, dial de 24 horas con marcas horarias, ranking de géneros numerado y controles más cómodos en pantalla táctil.
+
+### Móvil, TV y despliegue
+- **Reproducción en segundo plano más fiable en móvil**: mantiene el audio activo entre canciones sin perder el foco y continúa automáticamente al terminar cada pista.
+- **Recogida fluida del reproductor móvil**: al deslizar hacia abajo el panel de Reproduciendo, se funde y encoge suavemente mientras sube el mini-reproductor inferior.
+- **Modo TV y GitHub Pages**: se retiró el mando remoto por QR del Modo TV (manteniendo el inicio de sesión por QR) y se corrigió el flujo automático de despliegue de GitHub Pages.
+
 ## v1.9.7
 
 ### Modo TV bloqueado en Smart TV y optimización de rendimiento

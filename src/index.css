@@ -1088,86 +1088,79 @@ input[type="range"].spotify-slider::-moz-range-thumb {
 
 @keyframes wrappedReveal {
   from {
-    opacity: 0;
-    transform: translateY(18px) scale(0.985);
+    opacity: 0.01;
+    transform: translate3d(0, 10px, 0) scale(0.99);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 @keyframes wrappedSlideUp {
   from {
-    opacity: 0;
-    transform: translateY(26px);
+    opacity: 0.01;
+    transform: translate3d(0, 14px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes wrappedBarFill {
   from {
-    transform: scaleX(0);
+    transform: scale3d(0, 1, 1);
   }
   to {
-    transform: scaleX(1);
+    transform: scale3d(1, 1, 1);
   }
 }
 
 @keyframes wrappedBlob {
   0%, 100% {
-    transform: scale(1) rotate(0deg);
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
   }
   50% {
-    transform: scale(1.06) rotate(180deg);
+    transform: translate3d(0, 0, 0) scale(1.04) rotate(180deg);
   }
 }
 
 @keyframes wrappedStickerPulse {
   0%, 100% {
-    transform: scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
   50% {
-    transform: scale(1.03);
+    transform: translate3d(0, 0, 0) scale(1.025);
   }
 }
 
-.animate-wrapped-reveal {
-  animation: wrappedReveal 0.48s cubic-bezier(0.16, 1, 0.3, 1) both;
+@keyframes wrappedVinylSpin {
+  from {
+    transform: rotate3d(0, 0, 1, 0deg);
+  }
+  to {
+    transform: rotate3d(0, 0, 1, 360deg);
+  }
 }
 
-.wrapped-stagger {
-  opacity: 0;
-  animation: wrappedSlideUp 0.65s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
-  animation-delay: calc(var(--wi, 0) * 0.09s + 0.12s);
-}
-
-.wrapped-bar-fill {
-  transform-origin: left center;
-  transform: scaleX(0);
-  animation: wrappedBarFill 1.05s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
-  animation-delay: calc(var(--wi, 2) * 0.09s + 0.35s);
-}
-
-.wrapped-blob-spin {
-  animation: wrappedBlob 12s ease-in-out infinite;
-}
-
-.wrapped-sticker-pulse {
-  animation: wrappedStickerPulse 3.4s ease-in-out infinite;
+@keyframes wrappedEqBounce {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
 }
 
 @keyframes wrappedSparkleTwinkle {
   0%, 100% {
-    opacity: 0.45;
-    transform: scale(0.84) rotate(0deg);
+    opacity: 0.55;
+    transform: translate3d(0, 0, 0) scale(0.88) rotate(0deg);
   }
   50% {
     opacity: 1;
-    transform: scale(1.12) rotate(12deg);
+    transform: translate3d(0, 0, 0) scale(1.1) rotate(10deg);
   }
 }
 
@@ -1176,7 +1169,7 @@ input[type="range"].spotify-slider::-moz-range-thumb {
     transform: translate3d(0, 0, 0) rotate(-3deg);
   }
   50% {
-    transform: translate3d(0, -8px, 0) rotate(3deg);
+    transform: translate3d(0, -6px, 0) rotate(3deg);
   }
 }
 
@@ -1185,20 +1178,96 @@ input[type="range"].spotify-slider::-moz-range-thumb {
     transform: translate3d(0, 0, 0) scaleX(1);
   }
   50% {
-    transform: translate3d(-1.5%, -6px, 0) scaleX(1.03);
+    transform: translate3d(-1.2%, -4px, 0) scaleX(1.02);
   }
 }
 
+.wrapped-gpu-layer {
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.animate-wrapped-reveal {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform, opacity;
+  animation: wrappedReveal 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wrapped-stagger {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform, opacity;
+  animation: wrappedSlideUp 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--wi, 0) * 0.045s);
+}
+
+.wrapped-bar-fill {
+  transform-origin: left center;
+  will-change: transform;
+  animation: wrappedBarFill 0.78s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--wi, 2) * 0.05s + 0.14s);
+}
+
+.wrapped-blob-spin {
+  backface-visibility: hidden;
+  will-change: transform;
+  animation: wrappedBlob 16s ease-in-out infinite;
+}
+
+.wrapped-sticker-pulse {
+  backface-visibility: hidden;
+  animation: wrappedStickerPulse 3.6s ease-in-out infinite;
+}
+
+.wrapped-vinyl-spin {
+  backface-visibility: hidden;
+  will-change: transform;
+  animation: wrappedVinylSpin 20s linear infinite;
+}
+
+.wrapped-vinyl-paused {
+  animation-play-state: paused;
+}
+
+.wrapped-eq-bar {
+  transform-origin: bottom center;
+  will-change: transform;
+  animation: wrappedEqBounce 0.78s ease-in-out infinite;
+}
+
 .wrapped-sparkle {
+  backface-visibility: hidden;
   animation: wrappedSparkleTwinkle 3.8s ease-in-out infinite;
 }
 
 .wrapped-float {
+  backface-visibility: hidden;
   animation: wrappedFloatSoft 5.2s ease-in-out infinite;
 }
 
 .wrapped-wave-drift {
-  animation: wrappedWaveDrift 14s ease-in-out infinite;
+  backface-visibility: hidden;
+  will-change: transform;
+  animation: wrappedWaveDrift 16s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-wrapped-reveal,
+  .wrapped-stagger,
+  .wrapped-bar-fill,
+  .wrapped-blob-spin,
+  .wrapped-sticker-pulse,
+  .wrapped-vinyl-spin,
+  .wrapped-eq-bar,
+  .wrapped-sparkle,
+  .wrapped-float,
+  .wrapped-wave-drift {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
 }
 
 @keyframes splashContainerFade {

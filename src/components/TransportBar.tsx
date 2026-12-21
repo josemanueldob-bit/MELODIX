@@ -238,6 +238,9 @@ export const TransportBar = memo(function TransportBar({
       if (target?.closest('[data-no-swipe="true"], input[type="range"]')) return;
       const touch = e.touches[0];
       if (!touch) return;
+      if (active && dragging) {
+        onSheetDragEndRef.current?.(null, true);
+      }
 
       onPrefetchNowPlayingRef.current?.();
       active = true;
@@ -249,7 +252,21 @@ export const TransportBar = memo(function TransportBar({
     };
 
     const onTouchMove = (e: globalThis.TouchEvent) => {
-      if (!active || !hasTrackRef.current || hideOnMobileRef.current) return;
+      if (!active) return;
+      if (!hasTrackRef.current || hideOnMobileRef.current) {
+        if (dragging) finish(null, true);
+        else active = false;
+        return;
+      }
+      if (e.touches.length === 0) {
+        finish(lastY, false);
+        return;
+      }
+      if (e.touches.length > 1) {
+        if (dragging) finish(lastY, false);
+        else active = false;
+        return;
+      }
       const touch = e.touches[0];
       if (!touch) return;
       lastY = touch.clientY;
@@ -307,6 +324,11 @@ export const TransportBar = memo(function TransportBar({
     el.addEventListener('touchcancel', onTouchCancel, { passive: true });
 
     return () => {
+      if (active && dragging) {
+        onSheetDragEndRef.current?.(null, true);
+      }
+      active = false;
+      dragging = false;
       if (clickResetTimerRef.current !== null) {
         window.clearTimeout(clickResetTimerRef.current);
         clickResetTimerRef.current = null;

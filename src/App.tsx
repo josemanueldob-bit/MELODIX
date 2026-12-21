@@ -5395,6 +5395,9 @@ export default function App() {
               <WrappedView
                 events={listeningEvents}
                 allTracks={allKnownTracks}
+                currentTrack={currentTrack}
+                isPlaying={isPlaying}
+                muted={muted}
                 isSignedIn={Boolean(currentUser)}
                 isAdmin={isAdmin}
                 userName={currentUser?.displayName ?? currentUser?.email?.split('@')[0] ?? null}
@@ -5402,6 +5405,8 @@ export default function App() {
                 reducedMotion={preferences.reducedMotion}
                 onOpenAuth={() => setAuthModalOpen(true)}
                 onPlayTrack={playSpecificTrack}
+                onTogglePlay={handleTogglePlay}
+                onToggleMute={handleToggleMute}
                 onSearchPlayTrack={(queryText) => {
                   setExploreSearchRequest({ query: queryText, nonce: Date.now() });
                   navigateTo({ type: 'explore' });
@@ -6419,13 +6424,14 @@ export default function App() {
           />
           <div
             ref={mobileSheetRef}
-            className="lg:hidden fixed inset-0 z-[50] overflow-hidden will-change-transform shadow-[0_-6px_20px_rgba(0,0,0,0.42)]"
+            className="lg:hidden fixed inset-0 z-[50] overflow-hidden will-change-[transform,opacity]"
             style={{
               opacity: 0,
               pointerEvents: 'none',
-              transform: 'translate3d(0, 100%, 0)',
+              transform: 'translate3d(0, 100%, 0) scale(0.96)',
+              transformOrigin: '50% 92%',
               backfaceVisibility: 'hidden',
-              contain: 'strict',
+              contain: 'layout style',
             }}
           >
             {/* Subtle top drag handle pill shown while sliding */}

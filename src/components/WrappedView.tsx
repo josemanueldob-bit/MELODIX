@@ -30,11 +30,16 @@ import {
   ListMusic,
   Maximize2,
   Music2,
+  Pause,
   Play,
+  SkipBack,
+  SkipForward,
   Sparkles,
   Star,
   User,
   UserCheck,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { isCapacitorNative } from '../services/platform';
@@ -50,7 +55,7 @@ import {
 } from '../utils/wrappedStats';
 
 const FALLBACK_ART = '/pwa-512x512.png';
-const SLIDE_DURATION_MS = 6500;
+const SLIDE_DURATION_MS = 9000;
 
 const GENRE_BAR_PALETTE: Array<{ c1: string; c2: string }> = [
   { c1: '#C878FF', c2: '#FF7A59' },
@@ -65,6 +70,9 @@ const GENRE_COLORS = ['#EC4899', '#A855F7', '#6366F1', '#F59E0B', '#10B981'];
 interface WrappedViewProps {
   events: ListeningEvent[];
   allTracks: Track[];
+  currentTrack?: Track | null;
+  isPlaying?: boolean;
+  muted?: boolean;
   isSignedIn: boolean;
   isAdmin?: boolean;
   userName?: string | null;
@@ -72,6 +80,8 @@ interface WrappedViewProps {
   reducedMotion?: boolean;
   onOpenAuth: () => void;
   onPlayTrack: (track: Track, queue?: Track[], openLyrics?: boolean) => void;
+  onTogglePlay?: () => void;
+  onToggleMute?: () => void;
   onSearchPlayTrack: (query: string) => void;
   onOpenArtist: (artistName: string, artistId?: string) => void;
   onCreateWrappedPlaylist: (year: number, tracks: Track[]) => void;
@@ -347,6 +357,76 @@ async function generateWrappedPosterBlob(params: {
   });
 }
 
+function WrappedEqualizerBars({
+  playing,
+  reducedMotion = false,
+  colorClass = 'bg-[#FFD98A]',
+}: {
+  playing: boolean;
+  reducedMotion?: boolean;
+  colorClass?: string;
+}) {
+  return (
+    <span className="inline-flex items-end gap-[2.5px] h-3.5 shrink-0" aria-hidden="true">
+      {[0, 1, 2].map((bar) => (
+        <span
+          key={bar}
+          className={`w-[2.5px] h-full rounded-full ${colorClass} ${
+            playing && !reducedMotion ? 'wrapped-eq-bar' : ''
+          }`}
+          style={{
+            animationDelay: playing && !reducedMotion ? `${bar * 0.16}s` : undefined,
+            transform: playing ? undefined : 'scaleY(0.32)',
+          }}
+        />
+      ))}
+    </span>
+  );
+}
+
+function MinutesCounter({
+  value,
+  animate,
+  className,
+  style,
+}: {
+  value: number;
+  animate: boolean;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  const spanRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = spanRef.current;
+    if (!el) return;
+    if (!animate || value <= 0) {
+      el.textContent = value.toLocaleString('es-ES');
+      return;
+    }
+    let rafId = 0;
+    const duration = 760;
+    const startTs = performance.now();
+    const tick = (nowTs: number) => {
+      const t = Math.min(1, (nowTs - startTs) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      el.textContent = Math.round(value * eased).toLocaleString('es-ES');
+      if (t < 1) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    el.textContent = '0';
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [value, animate]);
+
+  return (
+    <div ref={spanRef} className={className} style={style}>
+      {value.toLocaleString('es-ES')}
+    </div>
+  );
+}
+
 function RadialClockDial({
   hourTotals,
   peakHour,
@@ -359,18 +439,33 @@ function RadialClockDial({
   const maxVal = Math.max(1, ...hourTotals);
   const cx = 120;
   const cy = 120;
-  const innerR = 58;
-  const maxBar = 42;
+  const innerR = 54;
+  const maxBar = 40;
+  const cardinals = [
+    { label: '00', x: cx, y: 12 },
+    { label: '06', x: 229, y: cy + 4 },
+    { label: '12', x: cx, y: 234 },
+    { label: '18', x: 11, y: cy + 4 },
+  ];
 
   return (
     <div className="relative flex flex-col items-center justify-center">
-      <svg viewBox="0 0 240 240" className="h-40 w-40 sm:h-56 sm:w-56 lg:h-64 lg:w-64" aria-hidden="true">
+      <svg viewBox="0 0 240 240" className="h-44 w-44 sm:h-56 sm:w-56 lg:h-64 lg:w-64" aria-hidden="true">
+        <circle
+          cx={cx}
+          cy={cy}
+          r={innerR + maxBar + 4}
+          fill="none"
+          stroke="rgba(255, 255, 255, 0.06)"
+          strokeDasharray="2 5"
+        />
         <circle
           cx={cx}
           cy={cy}
           r={innerR - 4}
-          fill="rgba(5, 3, 8, 0.45)"
-          stroke="rgba(255, 255, 255, 0.12)"
+          fill="rgba(8, 4, 16, 0.7)"
+          stroke="rgba(255, 217, 138, 0.22)"
+          strokeWidth="1.2"
         />
         {hourTotals.map((sec, hr) => {
           const angle = (hr / 24) * Math.PI * 2 - Math.PI / 2;
@@ -381,18 +476,44 @@ function RadialClockDial({
           const y2 = cy + Math.sin(angle) * (innerR + len);
           const isPeak = hr === peakHour && sec > 0;
           return (
-            <line
-              key={hr}
-              x1={x1}
-              y1={y1}
-              x2={x2}
-              y2={y2}
-              stroke={isPeak ? '#FFD98A' : sec > 0 ? '#FF7A59' : 'rgba(255,255,255,0.14)'}
-              strokeWidth={isPeak ? 6.5 : 4.5}
-              strokeLinecap="round"
-            />
+            <g key={hr}>
+              {isPeak && (
+                <line
+                  x1={x1}
+                  y1={y1}
+                  x2={x2}
+                  y2={y2}
+                  stroke="rgba(255, 217, 138, 0.35)"
+                  strokeWidth={11}
+                  strokeLinecap="round"
+                />
+              )}
+              <line
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke={isPeak ? '#FFD98A' : sec > 0 ? '#FF7A59' : 'rgba(255,255,255,0.14)'}
+                strokeWidth={isPeak ? 6 : 4.2}
+                strokeLinecap="round"
+              />
+            </g>
           );
         })}
+        {cardinals.map((c) => (
+          <text
+            key={c.label}
+            x={c.x}
+            y={c.y}
+            textAnchor="middle"
+            fill="rgba(255,255,255,0.45)"
+            fontSize="9"
+            fontWeight="600"
+            fontFamily="JetBrains Mono, monospace"
+          >
+            {c.label}
+          </text>
+        ))}
         <text
           x={cx}
           y={cy - 4}
@@ -406,10 +527,10 @@ function RadialClockDial({
         </text>
         <text
           x={cx}
-          y={cy + 18}
+          y={cy + 16}
           textAnchor="middle"
           fill="#FFD98A"
-          fontSize="10"
+          fontSize="9.5"
           fontWeight="700"
           letterSpacing="1.8"
           fontFamily="Plus Jakarta Sans, sans-serif"
@@ -496,6 +617,9 @@ function buildAdminPreviewEvents(allTracks: Track[], year: number): ListeningEve
 export function WrappedView({
   events,
   allTracks,
+  currentTrack = null,
+  isPlaying = false,
+  muted = false,
   isSignedIn,
   isAdmin = false,
   userName,
@@ -503,12 +627,14 @@ export function WrappedView({
   reducedMotion = false,
   onOpenAuth,
   onPlayTrack,
+  onTogglePlay,
+  onToggleMute,
   onSearchPlayTrack,
   onOpenArtist,
   onCreateWrappedPlaylist,
   onNavigate,
 }: WrappedViewProps) {
-  const now = new Date();
+  const now = useMemo(() => new Date(), []);
   const seasonActive = isWrappedSeasonActive(now, isAdmin);
   const activeWrappedYear = getActiveWrappedYear(now);
   const daysLeft = getDaysUntilWrapped(now);
@@ -517,13 +643,13 @@ export function WrappedView({
   const [viewMode, setViewMode] = useState<'story' | 'overview'>('story');
   const [slideIndex, setSlideIndex] = useState(0);
   const [autoPlaying, setAutoPlaying] = useState(!reducedMotion);
-  const [slideProgress, setSlideProgress] = useState(0);
   const [hintFaded, setHintFaded] = useState(false);
   const [ambToggle, setAmbToggle] = useState(false);
   const [ambLayers, setAmbLayers] = useState<[string, string]>([
-    SLIDE_THEMES[0].ambient,
-    SLIDE_THEMES[0].ambient,
+    SLIDE_THEMES[0].surface,
+    SLIDE_THEMES[0].surface,
   ]);
+  const [musicEnabled, setMusicEnabled] = useState(true);
   const [adminDemoMode, setAdminDemoMode] = useState(false);
   const [copiedNotice, setCopiedNotice] = useState(false);
   const [playlistCreatedNotice, setPlaylistCreatedNotice] = useState(false);
@@ -534,6 +660,10 @@ export function WrappedView({
   const touchStartXRef = useRef<number | null>(null);
   const touchStartYRef = useRef<number | null>(null);
   const progressRef = useRef(0);
+  const progressBarRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const userPausedRef = useRef(false);
+  const lastRequestedTrackIdRef = useRef<string | null>(null);
+  const preloadedUrlsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     setAvatarError(false);
@@ -611,26 +741,42 @@ export function WrappedView({
 
   const totalSlides = SLIDE_THEMES.length;
 
+  const syncProgressBars = useCallback((activeIdx: number, currentProgress: number) => {
+    for (let i = 0; i < totalSlides; i += 1) {
+      const bar = progressBarRefs.current[i];
+      if (!bar) continue;
+      const sx = i < activeIdx ? 1 : i === activeIdx ? Math.min(1, Math.max(0.02, currentProgress)) : 0;
+      bar.style.transform = `scaleX(${sx})`;
+    }
+  }, [totalSlides]);
+
   const goToSlide = useCallback(
     (targetIdx: number) => {
       const clamped = Math.max(0, Math.min(totalSlides - 1, targetIdx));
+      progressRef.current = 0;
+      syncProgressBars(clamped, 0);
       setSlideIndex((prev) => {
         if (prev === clamped) return prev;
-        const nextAmb = SLIDE_THEMES[clamped]?.ambient ?? SLIDE_THEMES[0].ambient;
+        const nextSurface = SLIDE_THEMES[clamped]?.surface ?? SLIDE_THEMES[0].surface;
         setAmbToggle((cur) => {
           const nextToggle = !cur;
           setAmbLayers((layers) =>
-            nextToggle ? [layers[0], nextAmb] : [nextAmb, layers[1]],
+            nextToggle ? [layers[0], nextSurface] : [nextSurface, layers[1]],
           );
           return nextToggle;
         });
         return clamped;
       });
-      progressRef.current = 0;
-      setSlideProgress(0);
     },
-    [totalSlides],
+    [totalSlides, syncProgressBars],
   );
+
+  // Keep progress bar DOM synced whenever slideIndex or viewMode updates
+  useEffect(() => {
+    if (viewMode === 'story') {
+      syncProgressBars(slideIndex, progressRef.current);
+    }
+  }, [slideIndex, viewMode, syncProgressBars]);
 
   const toggleFullscreen = useCallback(() => {
     const el = stageRef.current ?? document.documentElement;
@@ -648,7 +794,7 @@ export function WrappedView({
     return () => window.clearTimeout(t);
   }, [viewMode, hintFaded]);
 
-  // Smooth RAF auto-advance progress bar
+  // Zero-re-render RAF auto-advance progress bar (direct DOM transform updates)
   useEffect(() => {
     if (!seasonActive || viewMode !== 'story' || summary.totalPlays === 0 || !autoPlaying) {
       return;
@@ -660,24 +806,27 @@ export function WrappedView({
       if (!lastTs) {
         lastTs = ts;
       } else {
-        const dt = ts - lastTs;
+        const dt = Math.min(120, ts - lastTs);
         lastTs = ts;
         const next = progressRef.current + dt / SLIDE_DURATION_MS;
         if (next >= 1) {
           progressRef.current = 0;
-          setSlideProgress(0);
+          syncProgressBars(slideIndex, 1);
           goToSlide(slideIndex >= totalSlides - 1 ? 0 : slideIndex + 1);
           return;
         }
         progressRef.current = next;
-        setSlideProgress(next);
+        const activeBar = progressBarRefs.current[slideIndex];
+        if (activeBar) {
+          activeBar.style.transform = `scaleX(${Math.min(1, Math.max(0.02, next))})`;
+        }
       }
       rafId = requestAnimationFrame(tick);
     };
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [seasonActive, viewMode, summary.totalPlays, autoPlaying, slideIndex, totalSlides, goToSlide]);
+  }, [seasonActive, viewMode, summary.totalPlays, autoPlaying, slideIndex, totalSlides, goToSlide, syncProgressBars]);
 
   // Keyboard shortcuts matching desktop Wrapped experience
   useEffect(() => {
@@ -743,12 +892,196 @@ export function WrappedView({
     return list;
   }, [summary.topTracks, trackLookup]);
 
+  // Build reliable playable soundtrack pool so every Wrapped tab/slide plays real music
+  const soundtrackPool = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Track[] = [];
+    const pushUnique = (t: Track | undefined) => {
+      if (!t || seen.has(t.id)) return;
+      seen.add(t.id);
+      out.push(t);
+    };
+    for (const t of matchedTopTracks) pushUnique(t);
+    const topArtistName = summary.topArtists[0]?.name.toLowerCase();
+    if (topArtistName) {
+      for (const t of allTracks) {
+        if (t.artist.toLowerCase() === topArtistName) {
+          pushUnique(t);
+          if (out.length >= 8) break;
+        }
+      }
+    }
+    if (out.length < 5) {
+      for (const t of allTracks) {
+        if (t.coverUrl || t.sourceType === 'stream' || t.streamUrl) {
+          pushUnique(t);
+          if (out.length >= 8) break;
+        }
+      }
+    }
+    return out;
+  }, [matchedTopTracks, summary.topArtists, allTracks]);
+
+  const slideSoundtracks = useMemo<Array<Track | null>>(() => {
+    if (soundtrackPool.length === 0) return SLIDE_THEMES.map(() => null);
+    const pick = (i: number) => soundtrackPool[i % soundtrackPool.length] ?? soundtrackPool[0];
+    const topArtistName = summary.topArtists[0]?.name.toLowerCase();
+    const artistTrack =
+      (topArtistName
+        ? soundtrackPool.find((t) => t.artist.toLowerCase() === topArtistName)
+        : undefined) ?? pick(1);
+    return [
+      pick(0), // 0: Portada
+      artistTrack, // 1: Artista #1
+      pick(1), // 2: Minutos
+      pick(0), // 3: Canción del año (#1)
+      pick(2), // 4: Ritmo / Perfil sonoro
+      pick(3), // 5: ADN musical
+      pick(4), // 6: Tarjeta final
+    ];
+  }, [soundtrackPool, summary.topArtists]);
+
+  const soundtrackQueue = useMemo(
+    () => (soundtrackPool.length > 0 ? soundtrackPool : matchedTopTracks),
+    [soundtrackPool, matchedTopTracks],
+  );
+
+  const activeSlideTrack = slideSoundtracks[slideIndex] ?? soundtrackPool[0] ?? null;
+  const activeSoundtrackTrack = currentTrack ?? activeSlideTrack;
+
+  // Keep ref in sync once App updates currentTrack
+  useEffect(() => {
+    if (currentTrack?.id) {
+      lastRequestedTrackIdRef.current = currentTrack.id;
+    }
+  }, [currentTrack?.id]);
+
+  // Preload all Wrapped cover images once so slide transitions never flash blank
+  useEffect(() => {
+    const urls = new Set<string>();
+    summary.topArtists.forEach((a) => {
+      if (a.coverUrl) urls.add(a.coverUrl);
+    });
+    summary.topTracks.forEach((t) => {
+      if (t.coverUrl) urls.add(t.coverUrl);
+    });
+    soundtrackPool.forEach((t) => {
+      if (t.coverUrl) urls.add(t.coverUrl);
+    });
+    urls.forEach((u) => {
+      if (preloadedUrlsRef.current.has(u)) return;
+      preloadedUrlsRef.current.add(u);
+      const img = new Image();
+      img.referrerPolicy = 'no-referrer';
+      img.src = u;
+    });
+  }, [summary.topArtists, summary.topTracks, soundtrackPool]);
+
+  const playTrackSafe = useCallback(
+    (track: Track | null, forceSwitch = false) => {
+      if (!track) return;
+      const queue = soundtrackQueue.length > 0 ? soundtrackQueue : [track];
+      if (currentTrack?.id === track.id) {
+        if (!isPlaying && forceSwitch) {
+          onTogglePlay?.();
+        } else if (!isPlaying && !userPausedRef.current) {
+          onTogglePlay?.();
+        }
+        return;
+      }
+      if (!forceSwitch && lastRequestedTrackIdRef.current === track.id) {
+        return;
+      }
+      lastRequestedTrackIdRef.current = track.id;
+      onPlayTrack(track, queue, false);
+    },
+    [currentTrack?.id, isPlaying, onPlayTrack, onTogglePlay, soundtrackQueue],
+  );
+
+  // Automatically play the corresponding track on ALL Wrapped tabs/slides
+  useEffect(() => {
+    if (
+      !seasonActive ||
+      summary.totalPlays === 0 ||
+      !musicEnabled ||
+      userPausedRef.current ||
+      !activeSlideTrack
+    ) {
+      return;
+    }
+    const delayMs = slideIndex === 0 && !currentTrack ? 120 : 280;
+    const timer = window.setTimeout(() => {
+      playTrackSafe(activeSlideTrack, false);
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+    // Intentionally scoped to slide/tab/enable transitions so pause/play doesn't fight the user
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seasonActive, summary.totalPlays, slideIndex, viewMode, musicEnabled, activeSlideTrack?.id]);
+
+  // Mobile autoplay fallback: unlock soundtrack cleanly on first touch/click inside Wrapped
+  const handleUserGestureUnlock = useCallback(() => {
+    if (
+      !seasonActive ||
+      summary.totalPlays === 0 ||
+      !musicEnabled ||
+      userPausedRef.current ||
+      !activeSlideTrack
+    ) {
+      return;
+    }
+    if (!isPlaying) {
+      playTrackSafe(activeSlideTrack, true);
+    }
+  }, [seasonActive, summary.totalPlays, musicEnabled, activeSlideTrack, isPlaying, playTrackSafe]);
+
+  const handleToggleMusicPlayback = useCallback(() => {
+    if (!activeSoundtrackTrack) return;
+    if (currentTrack) {
+      if (isPlaying) {
+        userPausedRef.current = true;
+      } else {
+        userPausedRef.current = false;
+        setMusicEnabled(true);
+      }
+      onTogglePlay?.();
+    } else {
+      userPausedRef.current = false;
+      setMusicEnabled(true);
+      playTrackSafe(activeSoundtrackTrack, true);
+    }
+  }, [activeSoundtrackTrack, currentTrack, isPlaying, onTogglePlay, playTrackSafe]);
+
+  const handleToggleSoundButton = useCallback(() => {
+    if (!musicEnabled || !isPlaying) {
+      userPausedRef.current = false;
+      setMusicEnabled(true);
+      if (muted) onToggleMute?.();
+      if (activeSoundtrackTrack) {
+        playTrackSafe(activeSoundtrackTrack, true);
+      }
+      return;
+    }
+    onToggleMute?.();
+  }, [musicEnabled, isPlaying, muted, onToggleMute, activeSoundtrackTrack, playTrackSafe]);
+
   const handlePlayRankedTrack = (trackId: string, title: string, artist: string) => {
     const found =
       trackLookup.byId.get(trackId) ??
       trackLookup.byKey.get(`${title.toLowerCase()}::${artist.toLowerCase()}`);
     if (found) {
-      onPlayTrack(found, matchedTopTracks.length > 0 ? matchedTopTracks : [found], false);
+      userPausedRef.current = false;
+      setMusicEnabled(true);
+      if (currentTrack?.id === found.id) {
+        if (!isPlaying) {
+          onTogglePlay?.();
+        } else {
+          userPausedRef.current = true;
+          onTogglePlay?.();
+        }
+        return;
+      }
+      lastRequestedTrackIdRef.current = found.id;
+      onPlayTrack(found, soundtrackQueue.length > 0 ? soundtrackQueue : [found], false);
     } else {
       onSearchPlayTrack(`${title} ${artist}`.trim());
     }
@@ -804,6 +1137,7 @@ export function WrappedView({
   const handleTouchStart = (e: TouchEvent<HTMLElement>) => {
     touchStartXRef.current = e.changedTouches[0]?.clientX ?? null;
     touchStartYRef.current = e.changedTouches[0]?.clientY ?? null;
+    handleUserGestureUnlock();
   };
 
   const handleTouchEnd = (e: TouchEvent<HTMLElement>) => {
@@ -824,9 +1158,10 @@ export function WrappedView({
 
   const handleStorySurfaceClick = (e: MouseEvent<HTMLElement>) => {
     const target = e.target as HTMLElement | null;
-    if (target?.closest('button, a, input, select, [role="button"], [role="tab"]')) {
+    if (target?.closest('button, a, input, select, header, footer, [role="button"], [role="tab"]')) {
       return;
     }
+    handleUserGestureUnlock();
     const rect = e.currentTarget.getBoundingClientRect();
     const relativeX = (e.clientX - rect.left) / Math.max(1, rect.width);
     if (relativeX < 0.25) {
@@ -988,16 +1323,16 @@ export function WrappedView({
               {/* Left Hero Stack */}
               <div className="flex flex-col gap-3 sm:gap-4.5 text-center lg:text-left items-center lg:items-start">
                 <div
-                  className={`${staggerClass} inline-flex items-center gap-2 rounded-full border border-[#FFD98A]/35 bg-white/[0.06] px-3.5 py-1.5 backdrop-blur-md shadow-[0_6px_24px_rgba(0,0,0,0.28)]`}
+                  className={`${staggerClass} inline-flex items-center gap-2 rounded-full border border-[#FFD98A]/40 bg-[#180D2B]/78 px-3.5 py-1.5 shadow-[0_6px_24px_rgba(0,0,0,0.34)]`}
                   style={animStyle(0, reducedMotion)}
                 >
                   <Sparkles className="h-3.5 w-3.5 text-[#FFD98A] shrink-0" aria-hidden="true" />
-                  <span className="text-[10.5px] sm:text-xs font-extrabold tracking-[0.2em] uppercase text-white/90 whitespace-nowrap">
+                  <span className="text-[10.5px] sm:text-xs font-extrabold tracking-[0.2em] uppercase text-white/92 whitespace-nowrap">
                     MELODIX WRAPPED · {summary.year}
                   </span>
                 </div>
 
-                {/* Year with diagonal glowing orbit ring & sparkles */}
+                {/* Year with crisp dual-stroke glowing orbit ring & sparkles (no SVG blur filter flicker) */}
                 <div
                   className={`${staggerClass} relative inline-flex items-center justify-center px-4 sm:px-6 py-2 sm:py-3`}
                   style={animStyle(1, reducedMotion)}
@@ -1009,19 +1344,24 @@ export function WrappedView({
                   >
                     <defs>
                       <linearGradient id="mxIntroOrbitGrad" x1="0%" y1="100%" x2="100%" y2="0%">
-                        <stop offset="0%" stopColor="#FF7A59" stopOpacity="0.15" />
-                        <stop offset="28%" stopColor="#FF7A59" stopOpacity="0.92" />
-                        <stop offset="68%" stopColor="#FFD98A" stopOpacity="0.95" />
-                        <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.55" />
+                        <stop offset="0%" stopColor="#FF7A59" stopOpacity="0.18" />
+                        <stop offset="28%" stopColor="#FF7A59" stopOpacity="0.95" />
+                        <stop offset="68%" stopColor="#FFD98A" stopOpacity="0.98" />
+                        <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.6" />
                       </linearGradient>
-                      <filter id="mxIntroOrbitGlow" x="-20%" y="-20%" width="140%" height="140%">
-                        <feGaussianBlur stdDeviation="3.5" result="blur" />
-                        <feMerge>
-                          <feMergeNode in="blur" />
-                          <feMergeNode in="SourceGraphic" />
-                        </feMerge>
-                      </filter>
                     </defs>
+                    <ellipse
+                      cx="210"
+                      cy="90"
+                      rx="186"
+                      ry="52"
+                      fill="none"
+                      stroke="url(#mxIntroOrbitGrad)"
+                      strokeOpacity="0.28"
+                      strokeWidth="8"
+                      transform="rotate(-14 210 90)"
+                      strokeLinecap="round"
+                    />
                     <ellipse
                       cx="210"
                       cy="90"
@@ -1031,7 +1371,6 @@ export function WrappedView({
                       stroke="url(#mxIntroOrbitGrad)"
                       strokeWidth="2.4"
                       transform="rotate(-14 210 90)"
-                      filter="url(#mxIntroOrbitGlow)"
                       strokeLinecap="round"
                     />
                     <path
@@ -1049,7 +1388,7 @@ export function WrappedView({
                   </svg>
 
                   <div
-                    className="relative z-10 font-display font-black tracking-[-0.055em] leading-[0.86] text-transparent bg-clip-text bg-gradient-to-br from-white via-[#FFD98A] to-[#FF7A59] select-none tabular-nums drop-shadow-[0_14px_42px_rgba(255,122,89,0.34)]"
+                    className="relative z-10 font-display font-black tracking-[-0.055em] leading-[0.86] text-transparent bg-clip-text bg-gradient-to-br from-white via-[#FFD98A] to-[#FF7A59] select-none tabular-nums"
                     style={{
                       fontSize: isStory
                         ? 'clamp(3.9rem, 15dvh, 10.6rem)'
@@ -1075,11 +1414,11 @@ export function WrappedView({
 
                 {/* Sleek single horizontal summary bar */}
                 <div
-                  className={`${staggerClass} w-full max-w-[600px] rounded-2xl border border-white/14 bg-black/32 backdrop-blur-md px-3.5 py-2.5 sm:px-5 sm:py-3 shadow-[0_12px_36px_rgba(0,0,0,0.35)] flex flex-wrap items-center justify-center lg:justify-start gap-x-3.5 gap-y-2 text-xs sm:text-[13.5px] text-white/80 font-medium`}
+                  className={`${staggerClass} w-full max-w-[600px] rounded-2xl border border-white/15 bg-[#0F0820]/72 px-3.5 py-2.5 sm:px-5 sm:py-3 shadow-[0_12px_36px_rgba(0,0,0,0.4)] flex flex-wrap items-center justify-center lg:justify-start gap-x-3.5 gap-y-2 text-xs sm:text-[13.5px] text-white/85 font-medium`}
                   style={animStyle(3, reducedMotion)}
                 >
                   {userName && (
-                    <span className="inline-flex items-center gap-1.5 text-white/95 font-semibold whitespace-nowrap">
+                    <span className="inline-flex items-center gap-1.5 text-white font-semibold whitespace-nowrap">
                       <User className="h-3.5 w-3.5 text-[#FFD98A]" aria-hidden="true" />
                       <span>{userName}</span>
                     </span>
@@ -1112,9 +1451,9 @@ export function WrappedView({
                   className={`${staggerClass} pt-1 sm:pt-2`}
                   style={animStyle(4, reducedMotion)}
                 >
-                  <div className="inline-flex items-center gap-2 rounded-full border border-[#FFD98A]/30 bg-white/[0.05] px-4 py-2 backdrop-blur-md shadow-[0_8px_28px_rgba(0,0,0,0.28)]">
+                  <div className="inline-flex items-center gap-2 rounded-full border border-[#FFD98A]/35 bg-[#160C28]/72 px-4 py-2 shadow-[0_8px_28px_rgba(0,0,0,0.3)]">
                     <Sparkles className="h-3.5 w-3.5 text-[#FFD98A]" aria-hidden="true" />
-                    <span className="text-xs sm:text-sm font-medium text-white/90 whitespace-nowrap">
+                    <span className="text-xs sm:text-sm font-medium text-white/92 whitespace-nowrap">
                       Un año lleno de buena música
                     </span>
                     <Heart className="h-3.5 w-3.5 text-[#FF7A59] fill-current" aria-hidden="true" />
@@ -1130,19 +1469,18 @@ export function WrappedView({
                 <div
                   className={`relative flex flex-col items-center justify-end ${
                     isStory
-                      ? 'w-[min(78vw,38dvh)] h-[min(76vw,39dvh)] sm:w-[340px] sm:h-[340px] lg:w-[400px] lg:h-[395px]'
+                      ? 'w-[min(78vw,36dvh)] h-[min(76vw,37dvh)] sm:w-[340px] sm:h-[340px] lg:w-[400px] lg:h-[395px]'
                       : 'w-[280px] h-[280px] sm:w-[340px] sm:h-[340px] lg:w-[390px] lg:h-[380px]'
                   }`}
                 >
-                  {/* Warm Ambient Glow Halo */}
+                  {/* Smooth Ambient Radial Halo (no blur filter = zero mobile flicker) */}
                   <div
-                    className={`pointer-events-none absolute inset-4 rounded-full ${
+                    className={`pointer-events-none absolute inset-0 rounded-full wrapped-gpu-layer ${
                       reducedMotion ? '' : 'wrapped-blob-spin'
                     }`}
                     style={{
                       background:
-                        'radial-gradient(circle at 46% 42%, rgba(255, 217, 138, 0.42) 0 18%, transparent 48%), radial-gradient(circle at 58% 60%, rgba(255, 122, 89, 0.48) 0 28%, transparent 64%)',
-                      filter: 'blur(20px)',
+                        'radial-gradient(circle at 46% 42%, rgba(255, 217, 138, 0.30) 0%, rgba(255, 122, 89, 0.24) 36%, transparent 68%)',
                     }}
                     aria-hidden="true"
                   />
@@ -1274,13 +1612,12 @@ export function WrappedView({
                       : 'w-64 h-64 sm:w-80 sm:h-80 lg:w-[390px] lg:h-[390px]'
                   }`}
                 >
-                  {/* Warm Ambient Glow behind vinyl */}
+                  {/* Warm Ambient Glow behind vinyl (no blur filter = zero flicker) */}
                   <div
-                    className="pointer-events-none absolute inset-[6%] rounded-full"
+                    className="pointer-events-none absolute inset-[-2%] rounded-full wrapped-gpu-layer"
                     style={{
                       background:
-                        'radial-gradient(circle, rgba(255, 217, 138, 0.28) 0%, rgba(255, 122, 89, 0.22) 45%, transparent 72%)',
-                      filter: 'blur(22px)',
+                        'radial-gradient(circle, rgba(255, 217, 138, 0.24) 0%, rgba(255, 122, 89, 0.18) 42%, transparent 70%)',
                     }}
                     aria-hidden="true"
                   />
@@ -1353,16 +1690,16 @@ export function WrappedView({
                     <Music2 className="h-6 w-6 sm:h-7 sm:w-7" />
                   </div>
 
-                  {/* Spinning Vinyl Record */}
+                  {/* Spinning Vinyl Record synced with real playback */}
                   <div
-                    className={`relative z-10 h-[84%] w-[84%] rounded-full flex items-center justify-center shadow-[0_36px_90px_rgba(0,0,0,0.85)] ${
-                      reducedMotion ? '' : 'animate-[spin_18s_linear_infinite]'
-                    }`}
+                    className={`relative z-10 h-[84%] w-[84%] rounded-full flex items-center justify-center shadow-[0_32px_80px_rgba(0,0,0,0.85)] ${
+                      reducedMotion ? '' : 'wrapped-vinyl-spin'
+                    } ${!isPlaying && !reducedMotion ? 'wrapped-vinyl-paused' : ''}`}
                     style={{
                       background:
-                        'conic-gradient(from 0deg, rgba(255,255,255,0.08) 0deg, rgba(12,8,14,0.95) 38deg, rgba(255,217,138,0.12) 95deg, rgba(10,6,12,0.98) 145deg, rgba(255,122,89,0.16) 215deg, rgba(12,8,14,0.96) 280deg, rgba(255,255,255,0.08) 360deg), repeating-radial-gradient(circle at center, #140E16 0 4px, #241922 4px 5.5px)',
+                        'conic-gradient(from 0deg, rgba(255,255,255,0.09) 0deg, rgba(12,8,14,0.95) 38deg, rgba(255,217,138,0.14) 95deg, rgba(10,6,12,0.98) 145deg, rgba(255,122,89,0.18) 215deg, rgba(12,8,14,0.96) 280deg, rgba(255,255,255,0.09) 360deg), repeating-radial-gradient(circle at center, #140E16 0 4px, #241922 4px 5.5px)',
                       boxShadow:
-                        '0 38px 82px rgba(0,0,0,0.82), inset 0 0 65px rgba(255, 165, 102, 0.24), 0 0 0 1px rgba(255,217,138,0.28)',
+                        '0 36px 76px rgba(0,0,0,0.82), inset 0 0 60px rgba(255, 165, 102, 0.22), 0 0 0 1px rgba(255,217,138,0.32)',
                     }}
                   >
                     <div className="relative h-[44%] w-[44%] rounded-full overflow-hidden border-[3px] border-[#FFD98A]/80 shadow-2xl">
@@ -1469,34 +1806,45 @@ export function WrappedView({
                   className={`${staggerClass} flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-1`}
                   style={animStyle(4, reducedMotion)}
                 >
-                  {artistTopTrack && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handlePlayRankedTrack(
-                          artistTopTrack.trackId,
-                          artistTopTrack.title,
-                          artistTopTrack.artist,
-                        )
-                      }
-                      className={`inline-flex items-center gap-3 bg-white/95 hover:bg-white text-[#1C1110] px-5 py-3 rounded-full text-sm font-extrabold shadow-[0_16px_40px_rgba(0,0,0,0.45)] transition-transform active:scale-95 ${
-                        reducedMotion ? '' : 'wrapped-sticker-pulse'
-                      }`}
-                    >
-                      <span className="h-7 w-7 rounded-full bg-[#1C1110] text-white grid place-items-center shrink-0">
-                        <Play className="h-3.5 w-3.5 fill-current ml-0.5" aria-hidden="true" />
-                      </span>
-                      <span className="truncate max-w-[235px]">
-                        Quiero más · {topArtist?.name || artistTopTrack.title}
-                      </span>
-                    </button>
-                  )}
+                  {artistTopTrack && (() => {
+                    const isArtistTrackActive =
+                      isPlaying &&
+                      currentTrack?.artist.toLowerCase() === (topArtist?.name || '').toLowerCase();
+                    return (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handlePlayRankedTrack(
+                            artistTopTrack.trackId,
+                            artistTopTrack.title,
+                            artistTopTrack.artist,
+                          )
+                        }
+                        className={`inline-flex items-center gap-3 bg-white hover:bg-[#FFF5DF] text-[#1C1110] px-5 py-3 rounded-full text-sm font-extrabold shadow-[0_14px_36px_rgba(0,0,0,0.45)] transition-transform active:scale-95 ${
+                          reducedMotion ? '' : 'wrapped-sticker-pulse'
+                        }`}
+                      >
+                        <span className="h-7 w-7 rounded-full bg-[#1C1110] text-white grid place-items-center shrink-0">
+                          {isArtistTrackActive ? (
+                            <WrappedEqualizerBars playing reducedMotion={reducedMotion} />
+                          ) : (
+                            <Play className="h-3.5 w-3.5 fill-current ml-0.5" aria-hidden="true" />
+                          )}
+                        </span>
+                        <span className="truncate max-w-[235px]">
+                          {isArtistTrackActive
+                            ? `Sonando · ${topArtist?.name || artistTopTrack.title}`
+                            : `Escuchar · ${topArtist?.name || artistTopTrack.title}`}
+                        </span>
+                      </button>
+                    );
+                  })()}
 
                   {topArtist && (
                     <button
                       type="button"
                       onClick={() => onOpenArtist(topArtist.name)}
-                      className="inline-flex items-center gap-2 px-5 py-3 rounded-full border border-white/22 bg-white/[0.08] hover:bg-white/[0.15] text-xs sm:text-sm font-semibold text-white backdrop-blur-md transition-colors whitespace-nowrap"
+                      className="inline-flex items-center gap-2 px-5 py-3 rounded-full border border-white/22 bg-[#160C28]/78 hover:bg-white/[0.15] text-xs sm:text-sm font-semibold text-white transition-colors whitespace-nowrap"
                     >
                       <UserCheck className="h-4 w-4 text-[#FFD98A]" aria-hidden="true" />
                       <span>Ver perfil</span>
@@ -1507,7 +1855,7 @@ export function WrappedView({
                 {/* Sleek bordered runner-up bar */}
                 {summary.topArtists.length > 1 && (
                   <div
-                    className={`${staggerClass} mt-1 w-full max-w-[640px] rounded-2xl border border-white/14 bg-black/32 backdrop-blur-md px-3.5 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-center lg:justify-start gap-x-4 gap-y-2 text-xs sm:text-sm text-white/80 shadow-[0_12px_32px_rgba(0,0,0,0.35)]`}
+                    className={`${staggerClass} mt-1 w-full max-w-[640px] rounded-2xl border border-white/15 bg-[#0F0820]/74 px-3.5 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-center lg:justify-start gap-x-4 gap-y-2 text-xs sm:text-sm text-white/85 shadow-[0_12px_32px_rgba(0,0,0,0.35)]`}
                     style={animStyle(5, reducedMotion)}
                   >
                     {summary.topArtists.slice(1, 5).map((art, i) => (
@@ -1522,7 +1870,7 @@ export function WrappedView({
                         <span className="font-mono text-[#FFD98A]/85 font-semibold tabular-nums">
                           #{i + 2}
                         </span>
-                        <span className="font-semibold truncate max-w-[138px] text-white/90">
+                        <span className="font-semibold truncate max-w-[138px] text-white/92">
                           {art.name}
                         </span>
                       </button>
@@ -1531,18 +1879,6 @@ export function WrappedView({
                 )}
               </div>
             </div>
-
-            {isStory && (
-              <div className="flex justify-center pt-1">
-                <div className="inline-flex items-center gap-2 rounded-full border border-[#FFD98A]/30 bg-white/[0.05] px-4 py-1.5 backdrop-blur-md shadow-[0_8px_28px_rgba(0,0,0,0.28)]">
-                  <Sparkles className="h-3.5 w-3.5 text-[#FFD98A]" aria-hidden="true" />
-                  <span className="text-xs font-medium text-white/90 whitespace-nowrap">
-                    Un año lleno de buena música
-                  </span>
-                  <Heart className="h-3.5 w-3.5 text-[#FF7A59] fill-current" aria-hidden="true" />
-                </div>
-              </div>
-            )}
           </div>
         );
       }
@@ -1557,15 +1893,15 @@ export function WrappedView({
               MINUTOS ESCUCHADOS
             </p>
 
-            <div
-              className={`${staggerClass} font-display font-black tracking-[-0.05em] leading-[0.86] text-transparent bg-clip-text bg-gradient-to-b from-white via-[#FFD98A] to-[#FF7A59] tabular-nums drop-shadow-[0_12px_40px_rgba(0,0,0,0.45)]`}
+            <MinutesCounter
+              value={summary.totalMinutes}
+              animate={isStory && !reducedMotion}
+              className={`${staggerClass} font-display font-black tracking-[-0.05em] leading-[0.86] text-transparent bg-clip-text bg-gradient-to-b from-white via-[#FFD98A] to-[#FF7A59] tabular-nums`}
               style={{
-                fontSize: isStory ? 'clamp(3.6rem, 15dvh, 12.5rem)' : 'clamp(4rem, 13vw, 8.5rem)',
+                fontSize: isStory ? 'clamp(3.6rem, 15dvh, 12.2rem)' : 'clamp(4rem, 13vw, 8.5rem)',
                 ...animStyle(1, reducedMotion),
               }}
-            >
-              {summary.totalMinutes.toLocaleString('es-ES')}
-            </div>
+            />
 
             <p
               className={`${staggerClass} font-display text-2xl sm:text-4xl lg:text-5xl font-black tracking-[-0.02em] text-white/95`}
@@ -1574,21 +1910,25 @@ export function WrappedView({
               minutos
             </p>
 
-            <p
-              className={`${staggerClass} text-sm sm:text-xl font-semibold text-white/75`}
+            <div
+              className={`${staggerClass} flex flex-wrap items-center justify-center gap-2 sm:gap-3 pt-1`}
               style={animStyle(3, reducedMotion)}
             >
-              {formatHumanTimeSpan(summary.totalSec)} ·{' '}
-              <span className="text-white font-bold tabular-nums">{summary.activeDays}</span>{' '}
-              {summary.activeDays === 1 ? 'día activo' : 'días activos'} · racha de{' '}
-              <span className="text-[#FFD98A] font-bold tabular-nums">
-                {summary.bestStreakDays}
-              </span>{' '}
-              {summary.bestStreakDays === 1 ? 'día' : 'días'}
-            </p>
+              <span className="rounded-xl border border-white/15 bg-[#120822]/72 px-3 py-1.5 text-xs sm:text-sm font-semibold text-white/90 tabular-nums">
+                {formatHumanTimeSpan(summary.totalSec)}
+              </span>
+              <span className="rounded-xl border border-white/15 bg-[#120822]/72 px-3 py-1.5 text-xs sm:text-sm font-semibold text-white/90 tabular-nums">
+                <span className="text-[#FFD98A] font-bold">{summary.activeDays}</span>{' '}
+                {summary.activeDays === 1 ? 'día activo' : 'días activos'}
+              </span>
+              <span className="rounded-xl border border-[#FFD98A]/30 bg-[#1A0D2E]/78 px-3 py-1.5 text-xs sm:text-sm font-semibold text-white/90 tabular-nums">
+                Racha <span className="text-[#FFD98A] font-bold">{summary.bestStreakDays}</span>{' '}
+                {summary.bestStreakDays === 1 ? 'día' : 'días'}
+              </span>
+            </div>
 
             <p
-              className={`${staggerClass} text-xs sm:text-lg font-medium text-white/70`}
+              className={`${staggerClass} text-xs sm:text-base font-medium text-white/75`}
               style={animStyle(4, reducedMotion)}
             >
               <span className="text-[#FFD98A] font-bold font-mono tabular-nums">
@@ -1603,40 +1943,46 @@ export function WrappedView({
             </p>
 
             <div
-              className={`${staggerClass} w-full max-w-xl pt-2 sm:pt-4`}
+              className={`${staggerClass} w-full max-w-xl pt-2 sm:pt-3`}
               style={animStyle(5, reducedMotion)}
             >
-              <div className="h-16 sm:h-20 flex items-end gap-1.5 border-b border-white/15 pb-1.5">
-                {summary.monthlyTotals.map((m) => {
-                  const mPct =
-                    m.totalSec > 0
-                      ? Math.max(12, Math.round((m.totalSec / maxMonthVal) * 100))
-                      : 6;
-                  const isPeak = m.fullLabel === summary.topMonthLabel && m.totalSec > 0;
-                  return (
-                    <div
-                      key={m.monthIndex}
-                      className="flex-1 h-full flex flex-col justify-end items-center gap-1"
-                      title={`${m.fullLabel}: ${formatHumanTimeSpan(m.totalSec)}`}
-                    >
-                      <div className="w-full flex-1 flex items-end">
-                        <div
-                          className={`w-full rounded-t-md ${
-                            isPeak
-                              ? 'bg-gradient-to-t from-[#FF7A59] to-[#FFD98A] shadow-[0_0_16px_rgba(255,217,138,0.5)]'
-                              : m.totalSec > 0
-                                ? 'bg-white/35'
-                                : 'bg-white/10'
+              <div className="rounded-2xl border border-white/12 bg-[#0E071B]/68 px-3 pt-3 pb-2 sm:px-4 sm:pt-4 sm:pb-2.5">
+                <div className="h-16 sm:h-20 flex items-end gap-1.5 border-b border-white/12 pb-1.5">
+                  {summary.monthlyTotals.map((m) => {
+                    const mPct =
+                      m.totalSec > 0
+                        ? Math.max(12, Math.round((m.totalSec / maxMonthVal) * 100))
+                        : 6;
+                    const isPeak = m.fullLabel === summary.topMonthLabel && m.totalSec > 0;
+                    return (
+                      <div
+                        key={m.monthIndex}
+                        className="flex-1 h-full flex flex-col justify-end items-center gap-1"
+                        title={`${m.fullLabel}: ${formatHumanTimeSpan(m.totalSec)}`}
+                      >
+                        <div className="w-full flex-1 flex items-end">
+                          <div
+                            className={`w-full rounded-t-md ${
+                              isPeak
+                                ? 'bg-gradient-to-t from-[#FF7A59] to-[#FFD98A] shadow-[0_0_14px_rgba(255,217,138,0.45)]'
+                                : m.totalSec > 0
+                                  ? 'bg-white/38'
+                                  : 'bg-white/10'
+                            }`}
+                            style={{ height: `${mPct}%` }}
+                          />
+                        </div>
+                        <span
+                          className={`font-mono text-[10px] ${
+                            isPeak ? 'text-[#FFD98A] font-bold' : 'text-white/60'
                           }`}
-                          style={{ height: `${mPct}%` }}
-                        />
+                        >
+                          {m.shortLabel[0]}
+                        </span>
                       </div>
-                      <span className="font-mono text-[10px] text-white/60">
-                        {m.shortLabel[0]}
-                      </span>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>
@@ -1673,12 +2019,27 @@ export function WrappedView({
                     }}
                     className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent flex items-end justify-between p-3 sm:p-5">
-                    <span className="hidden sm:inline text-xs font-semibold text-white/90">
-                      Pulsa para escuchar
-                    </span>
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex items-end justify-between p-3 sm:p-5">
+                    {currentTrack &&
+                    currentTrack.title.toLowerCase() === topSong.title.toLowerCase() &&
+                    isPlaying ? (
+                      <span className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-[#FFD98A]">
+                        <WrappedEqualizerBars playing reducedMotion={reducedMotion} />
+                        <span className="hidden sm:inline">Sonando</span>
+                      </span>
+                    ) : (
+                      <span className="hidden sm:inline text-xs font-semibold text-white/90">
+                        Pulsa para escuchar
+                      </span>
+                    )}
                     <span className="h-9 w-9 sm:h-11 sm:w-11 ml-auto sm:ml-0 rounded-full bg-white text-[#1A0A2E] flex items-center justify-center shadow-xl transition-transform group-hover:scale-110">
-                      <Play className="h-4 w-4 sm:h-5 sm:w-5 fill-current ml-0.5" aria-hidden="true" />
+                      {currentTrack &&
+                      currentTrack.title.toLowerCase() === topSong.title.toLowerCase() &&
+                      isPlaying ? (
+                        <Pause className="h-4 w-4 sm:h-5 sm:w-5 fill-current" aria-hidden="true" />
+                      ) : (
+                        <Play className="h-4 w-4 sm:h-5 sm:w-5 fill-current ml-0.5" aria-hidden="true" />
+                      )}
                     </span>
                   </div>
                 </button>
@@ -1727,42 +2088,69 @@ export function WrappedView({
                 className={`${staggerClass} flex flex-col gap-1.5 sm:gap-2 pt-1`}
                 style={animStyle(4, reducedMotion)}
               >
-                {summary.topTracks.map((track, i) => (
-                  <button
-                    key={track.trackId}
-                    type="button"
-                    onClick={() => handlePlayRankedTrack(track.trackId, track.title, track.artist)}
-                    className="w-full rounded-xl sm:rounded-2xl border border-white/12 bg-black/35 hover:bg-white/12 backdrop-blur-md px-3 py-1.5 sm:px-3.5 sm:py-2.5 flex items-center gap-2.5 sm:gap-3 text-left transition-colors group"
-                  >
-                    <span
-                      className={`font-mono text-[11px] sm:text-xs font-bold tabular-nums w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center shrink-0 ${
-                        i === 0 ? 'bg-[#FFD98A] text-[#1A0A2E]' : 'bg-white/10 text-white/80'
+                {summary.topTracks.map((track, i) => {
+                  const isRowCurrent =
+                    Boolean(currentTrack) &&
+                    (currentTrack?.id === track.trackId ||
+                      (currentTrack?.title.toLowerCase() === track.title.toLowerCase() &&
+                        currentTrack?.artist.toLowerCase() === track.artist.toLowerCase()));
+                  return (
+                    <button
+                      key={track.trackId}
+                      type="button"
+                      onClick={() => handlePlayRankedTrack(track.trackId, track.title, track.artist)}
+                      className={`w-full rounded-xl sm:rounded-2xl border px-3 py-2 sm:px-3.5 sm:py-2.5 flex items-center gap-2.5 sm:gap-3 text-left transition-colors group ${
+                        isRowCurrent
+                          ? 'border-[#FFD98A]/55 bg-[#2A1546]/88 shadow-[0_6px_24px_rgba(255,217,138,0.12)]'
+                          : 'border-white/12 bg-[#0F0820]/74 hover:bg-white/12'
                       }`}
                     >
-                      {i + 1}
-                    </span>
-                    <img
-                      src={track.coverUrl || FALLBACK_ART}
-                      alt={track.title}
-                      referrerPolicy="no-referrer"
-                      onError={(e) => {
-                        if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
-                          e.currentTarget.src = FALLBACK_ART;
-                        }
-                      }}
-                      className="h-8 w-8 sm:h-10 sm:w-10 rounded-lg object-cover border border-white/15 shrink-0"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs sm:text-sm font-semibold text-white group-hover:text-[#FFD98A] truncate">
-                        {track.title}
-                      </p>
-                      <p className="text-[11px] sm:text-xs text-white/60 truncate">{track.artist}</p>
-                    </div>
-                    <span className="font-mono text-[11px] sm:text-xs tabular-nums text-white/75 shrink-0">
-                      {formatHumanTimeSpan(track.totalSec)}
-                    </span>
-                  </button>
-                ))}
+                      <span
+                        className={`font-mono text-[11px] sm:text-xs font-bold tabular-nums w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+                          isRowCurrent
+                            ? 'bg-[#FFD98A]/20 text-[#FFD98A]'
+                            : i === 0
+                              ? 'bg-[#FFD98A] text-[#1A0A2E]'
+                              : 'bg-white/10 text-white/80'
+                        }`}
+                      >
+                        {isRowCurrent && isPlaying ? (
+                          <WrappedEqualizerBars playing reducedMotion={reducedMotion} />
+                        ) : (
+                          i + 1
+                        )}
+                      </span>
+                      <img
+                        src={track.coverUrl || FALLBACK_ART}
+                        alt={track.title}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
+                            e.currentTarget.src = FALLBACK_ART;
+                          }
+                        }}
+                        className="h-9 w-9 sm:h-10 sm:w-10 rounded-lg object-cover border border-white/15 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p
+                          className={`text-xs sm:text-sm font-semibold truncate ${
+                            isRowCurrent
+                              ? 'text-[#FFD98A]'
+                              : 'text-white group-hover:text-[#FFD98A]'
+                          }`}
+                        >
+                          {track.title}
+                        </p>
+                        <p className="text-[11px] sm:text-xs text-white/62 truncate">
+                          {track.artist}
+                        </p>
+                      </div>
+                      <span className="font-mono text-[11px] sm:text-xs tabular-nums text-white/75 shrink-0">
+                        {formatHumanTimeSpan(track.totalSec)}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -1801,16 +2189,16 @@ export function WrappedView({
                 className={`${staggerClass} w-full grid grid-cols-2 gap-2.5 sm:gap-3.5 pt-1`}
                 style={animStyle(3, reducedMotion)}
               >
-                <div className="rounded-2xl border border-white/12 bg-black/35 backdrop-blur-md p-3 sm:p-4 text-left">
-                  <p className="text-[11px] sm:text-xs text-white/60">Horario favorito</p>
+                <div className="rounded-2xl border border-white/14 bg-[#0F0820]/76 p-3 sm:p-4 text-left">
+                  <p className="text-[11px] sm:text-xs text-white/62">Horario favorito</p>
                   <p className="font-mono text-lg sm:text-2xl font-bold text-[#FFD98A] tabular-nums mt-0.5 sm:mt-1">
                     {summary.peakHourLabel}
                   </p>
-                  <p className="text-[11px] sm:text-xs text-white/80 mt-0.5 truncate">{summary.peakPeriodLabel}</p>
+                  <p className="text-[11px] sm:text-xs text-white/82 mt-0.5 truncate">{summary.peakPeriodLabel}</p>
                 </div>
 
-                <div className="rounded-2xl border border-white/12 bg-black/35 backdrop-blur-md p-3 sm:p-4 text-left">
-                  <p className="text-[11px] sm:text-xs text-white/60">Canción en bucle</p>
+                <div className="rounded-2xl border border-white/14 bg-[#0F0820]/76 p-3 sm:p-4 text-left">
+                  <p className="text-[11px] sm:text-xs text-white/62">Canción en bucle</p>
                   <p className="font-display text-sm sm:text-lg font-bold text-white truncate mt-0.5 sm:mt-1">
                     {summary.repeatTrackTitle}
                   </p>
@@ -1822,7 +2210,7 @@ export function WrappedView({
             </div>
 
             <div
-              className={`${staggerClass} flex flex-col items-center justify-center rounded-3xl border border-white/12 bg-black/35 backdrop-blur-xl p-4 sm:p-7 shadow-2xl`}
+              className={`${staggerClass} flex flex-col items-center justify-center rounded-3xl border border-white/14 bg-[#0F0820]/76 p-4 sm:p-7 shadow-[0_24px_64px_rgba(0,0,0,0.45)]`}
               style={animStyle(2, reducedMotion)}
             >
               <RadialClockDial
@@ -1891,7 +2279,12 @@ export function WrappedView({
                     style={animStyle(i + 2, reducedMotion)}
                   >
                     <div className="flex items-baseline justify-between gap-3 text-sm sm:text-xl font-bold text-white/95">
-                      <span className="truncate">{label}</span>
+                      <span className="inline-flex items-baseline gap-2 min-w-0">
+                        <span className="font-mono text-[11px] sm:text-xs font-bold text-[#FFD98A]/80 tabular-nums shrink-0">
+                          0{i + 1}
+                        </span>
+                        <span className="truncate">{label}</span>
+                      </span>
                       <span className="font-mono tabular-nums text-white shrink-0">
                         {genre.sharePct}%{' '}
                         <span className="text-[11px] sm:text-sm font-medium text-white/55">
@@ -1907,7 +2300,7 @@ export function WrappedView({
                         style={{
                           width: `${barWidth}%`,
                           background: `linear-gradient(90deg, ${pal.c1}, ${pal.c2})`,
-                          boxShadow: `0 0 24px ${pal.c2}80`,
+                          boxShadow: `0 0 18px ${pal.c2}66`,
                           ...(isStory && !reducedMotion ? ({ '--wi': i + 2 } as CSSProperties) : {}),
                         }}
                       />
@@ -1931,7 +2324,7 @@ export function WrappedView({
         return (
           <div className="flex flex-col gap-3 sm:gap-4 max-w-4xl mx-auto w-full">
             <div
-              className={`${staggerClass} relative overflow-hidden rounded-2xl sm:rounded-3xl border border-white/18 bg-gradient-to-br from-[#1C0F36]/92 via-[#100920]/96 to-[#080412]/96 backdrop-blur-xl p-4 sm:p-6 flex flex-col gap-3 sm:gap-4 shadow-[0_28px_80px_rgba(0,0,0,0.72)]`}
+              className={`${staggerClass} relative overflow-hidden rounded-2xl sm:rounded-3xl border border-white/18 bg-gradient-to-br from-[#1C0F36] via-[#100920] to-[#080412] p-4 sm:p-6 flex flex-col gap-3 sm:gap-4 shadow-[0_28px_80px_rgba(0,0,0,0.72)]`}
               style={animStyle(0, reducedMotion)}
             >
               <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#9333EA] via-[#FF7A59] to-[#FFD98A]" />
@@ -2108,6 +2501,7 @@ export function WrappedView({
 
   if (viewMode === 'story') {
     const activeTheme = SLIDE_THEMES[slideIndex] ?? SLIDE_THEMES[0];
+    const soundActive = musicEnabled && isPlaying && !muted;
 
     return (
       <section
@@ -2117,51 +2511,49 @@ export function WrappedView({
         onTouchEnd={handleTouchEnd}
         onClick={handleStorySurfaceClick}
         className="fixed inset-0 z-50 h-[100dvh] w-screen overflow-hidden bg-[#050308] text-white flex flex-col justify-between select-none"
+        style={{ isolation: 'isolate' }}
       >
-        {/* Crossfading Ambient Layers */}
+        {/* Pure GPU Crossfading Slide Surface Layers (only opacity animates = zero mobile flicker) */}
         <div
-          className={`pointer-events-none fixed inset-0 transition-opacity duration-1000 ${
+          className={`pointer-events-none fixed inset-0 wrapped-gpu-layer transition-opacity duration-500 ${
             ambToggle ? 'opacity-0' : 'opacity-100'
           }`}
-          style={{ background: ambLayers[0] }}
+          style={{ background: ambLayers[0], willChange: 'opacity' }}
           aria-hidden="true"
         />
         <div
-          className={`pointer-events-none fixed inset-0 transition-opacity duration-1000 ${
+          className={`pointer-events-none fixed inset-0 wrapped-gpu-layer transition-opacity duration-500 ${
             ambToggle ? 'opacity-100' : 'opacity-0'
           }`}
-          style={{ background: ambLayers[1] }}
+          style={{ background: ambLayers[1], willChange: 'opacity' }}
           aria-hidden="true"
         />
 
-        {/* Active Slide Surface + Soft Backdrop Art */}
-        <div
-          className="pointer-events-none fixed inset-0 transition-all duration-700"
-          style={{ background: activeTheme.surface }}
-          aria-hidden="true"
-        />
+        {/* Subtle GPU-promoted Backdrop Art (removed heavy feTurbulence noise + mix-blend-overlay flicker) */}
         {stageBackdropArt && (
           <img
             src={stageBackdropArt}
             alt=""
             referrerPolicy="no-referrer"
-            className="pointer-events-none fixed inset-0 h-full w-full object-cover opacity-20 blur-3xl scale-125 transition-opacity duration-700"
+            decoding="async"
+            className="pointer-events-none fixed inset-0 h-full w-full object-cover opacity-[0.14] blur-2xl wrapped-gpu-layer"
+            style={{ transform: 'translate3d(0,0,0) scale(1.18)' }}
           />
         )}
         <div
-          className="pointer-events-none fixed inset-0 opacity-[0.07] mix-blend-overlay"
+          className="pointer-events-none fixed inset-0"
           style={{
-            backgroundImage:
-              "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/></filter><rect width='200' height='200' filter='url(%23n)' opacity='0.55'/></svg>\")",
+            background:
+              'radial-gradient(ellipse at 50% 10%, rgba(255,255,255,0.06), transparent 55%), linear-gradient(180deg, rgba(5,3,8,0.32) 0%, transparent 24%, transparent 74%, rgba(5,3,8,0.62) 100%)',
           }}
           aria-hidden="true"
         />
 
-        {/* Flowing Silk Wave Ribbons & Twinkling Sparkles (adapts to each slide's existing color) */}
+        {/* Flowing Silk Wave Ribbons (gentle GPU transform drift) */}
         <svg
           viewBox="0 0 1440 900"
           preserveAspectRatio="xMidYMid slice"
-          className={`pointer-events-none fixed inset-0 h-full w-full z-[1] opacity-75 ${
+          className={`pointer-events-none fixed inset-0 h-full w-full z-[1] opacity-65 ${
             reducedMotion ? '' : 'wrapped-wave-drift'
           }`}
           aria-hidden="true"
@@ -2169,14 +2561,14 @@ export function WrappedView({
           <defs>
             <linearGradient id="mxWrappedSilkA" x1="0%" y1="0%" x2="100%" y2="0%">
               <stop offset="0%" stopColor={activeTheme.accentColor} stopOpacity="0" />
-              <stop offset="40%" stopColor={activeTheme.accentColor} stopOpacity="0.28" />
-              <stop offset="78%" stopColor="#FF7A59" stopOpacity="0.22" />
+              <stop offset="40%" stopColor={activeTheme.accentColor} stopOpacity="0.26" />
+              <stop offset="78%" stopColor="#FF7A59" stopOpacity="0.20" />
               <stop offset="100%" stopColor="#FF7A59" stopOpacity="0" />
             </linearGradient>
             <linearGradient id="mxWrappedSilkB" x1="0%" y1="100%" x2="100%" y2="0%">
               <stop offset="0%" stopColor="#FF7A59" stopOpacity="0" />
-              <stop offset="45%" stopColor="#FF7A59" stopOpacity="0.24" />
-              <stop offset="85%" stopColor={activeTheme.accentColor} stopOpacity="0.16" />
+              <stop offset="45%" stopColor="#FF7A59" stopOpacity="0.22" />
+              <stop offset="85%" stopColor={activeTheme.accentColor} stopOpacity="0.14" />
               <stop offset="100%" stopColor={activeTheme.accentColor} stopOpacity="0" />
             </linearGradient>
           </defs>
@@ -2197,33 +2589,22 @@ export function WrappedView({
             strokeWidth="1.6"
             opacity="0.55"
           />
-          <path
-            d="M840,790 C1040,695 1230,650 1500,560"
-            fill="none"
-            stroke={activeTheme.accentColor}
-            strokeOpacity="0.24"
-            strokeWidth="1.4"
-          />
-          <g fill={activeTheme.accentColor} opacity="0.65">
+          <g fill={activeTheme.accentColor} opacity="0.6">
             <path d="M188 188 L191 196 L199 199 L191 202 L188 210 L185 202 L177 199 L185 196 Z" />
             <path d="M1260 175 L1263 182 L1270 185 L1263 188 L1260 195 L1257 188 L1250 185 L1257 182 Z" />
             <path d="M1110 740 L1113 748 L1121 751 L1113 754 L1110 762 L1107 754 L1099 751 L1107 748 Z" />
-            <path d="M295 720 L297 726 L303 728 L297 730 L295 736 L293 730 L287 728 L293 726 Z" opacity="0.55" />
           </g>
         </svg>
 
-        {/* Top Desktop Chrome: Brand + Segmented Progress Bar + Keyboard Hint & Actions */}
-        <header className="relative z-30 w-full px-3.5 pt-[calc(0.5rem+var(--safe-top))] sm:px-8 sm:pt-[calc(0.75rem+var(--safe-top))] flex flex-col gap-2 sm:gap-3 shrink-0">
-          {/* Segmented Progress Bar (like desktop Wrapped story) */}
+        {/* Top Chrome: Ref-Driven Segmented Progress Bar + Brand + Sound & Actions */}
+        <header className="relative z-30 w-full px-3.5 pt-[calc(0.45rem+var(--safe-top))] sm:px-8 sm:pt-[calc(0.75rem+var(--safe-top))] flex flex-col gap-1.5 sm:gap-2.5 shrink-0">
           <div
-            className="w-full max-w-[900px] mx-auto flex items-center gap-1.5 sm:gap-2"
+            className="w-full max-w-[920px] mx-auto flex items-center gap-1.5 sm:gap-2"
             role="tablist"
             aria-label="Capítulos del Wrapped"
           >
             {SLIDE_THEMES.map((theme, idx) => {
-              const isDone = idx < slideIndex;
               const isCurrent = idx === slideIndex;
-              const scaleX = isDone ? 1 : isCurrent ? Math.min(1, Math.max(0.02, slideProgress)) : 0;
               return (
                 <button
                   key={theme.id}
@@ -2232,13 +2613,16 @@ export function WrappedView({
                   aria-selected={isCurrent}
                   aria-label={`Capítulo ${idx + 1}: ${theme.label}`}
                   onClick={() => goToSlide(idx)}
-                  className="flex-1 py-1.5 sm:py-2 cursor-pointer group"
+                  className="flex-1 py-2 cursor-pointer group"
                 >
                   <span className="block h-[3px] w-full rounded-full bg-white/18 overflow-hidden">
                     <span
-                      className="block h-full w-full origin-left rounded-full bg-gradient-to-r from-white to-[#FFE9C4] shadow-[0_0_10px_rgba(255,255,255,0.6)]"
+                      ref={(el) => {
+                        progressBarRefs.current[idx] = el;
+                      }}
+                      className="block h-full w-full origin-left rounded-full bg-gradient-to-r from-white to-[#FFE9C4] will-change-transform"
                       style={{
-                        transform: `scaleX(${scaleX})`,
+                        transform: `scaleX(${idx < slideIndex ? 1 : 0})`,
                       }}
                     />
                   </span>
@@ -2265,19 +2649,19 @@ export function WrappedView({
                 />
               )}
               <div className="min-w-0">
-                <p className="text-[11px] sm:text-xs font-extrabold tracking-[0.1em] sm:tracking-[0.2em] uppercase text-white/80 whitespace-nowrap">
+                <p className="text-[11px] sm:text-xs font-extrabold tracking-[0.1em] sm:tracking-[0.18em] uppercase text-white/88 whitespace-nowrap">
                   MeloDix <span className="text-[#FFD98A]">Wrapped</span> · {summary.year}
                 </p>
-                <p className="text-[10px] sm:text-[11px] text-white/55 truncate">
+                <p className="text-[10px] sm:text-[11px] text-white/58 truncate">
                   {activeTheme.label} · {slideIndex + 1}/{totalSlides}
                   {isAdmin && adminDemoMode ? ' · Vista previa Admin' : ''}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <div
-                className={`hidden xl:flex items-center gap-2 text-[11px] font-medium text-white/45 px-3 py-1.5 rounded-full bg-black/30 border border-white/10 backdrop-blur-md transition-opacity duration-500 ${
+                className={`hidden xl:flex items-center gap-2 text-[11px] font-medium text-white/48 px-3 py-1.5 rounded-full bg-black/35 border border-white/10 transition-opacity duration-500 ${
                   hintFaded ? 'opacity-0 pointer-events-none' : 'opacity-100'
                 }`}
               >
@@ -2285,23 +2669,21 @@ export function WrappedView({
                 <kbd className="bg-white/10 px-1.5 py-0.5 rounded font-mono text-[10px]">→</kbd>
                 <span>navegar ·</span>
                 <kbd className="bg-white/10 px-1.5 py-0.5 rounded font-mono text-[10px]">espacio</kbd>
-                <span>pausa ·</span>
-                <kbd className="bg-white/10 px-1.5 py-0.5 rounded font-mono text-[10px]">F</kbd>
-                <span>fullscreen</span>
+                <span>pausa</span>
               </div>
 
               {isAdmin && adminDemoMode && (
                 <button
                   type="button"
                   onClick={() => setAdminDemoMode(false)}
-                  className="px-3 py-1.5 rounded-full border border-[#C084FC]/45 bg-[#2A1552]/80 hover:bg-[#3A1E6F] text-xs font-semibold text-[#F3E8FF] transition-colors whitespace-nowrap"
+                  className="px-3 py-1.5 rounded-full border border-[#C084FC]/45 bg-[#2A1552]/85 hover:bg-[#3A1E6F] text-xs font-semibold text-[#F3E8FF] transition-colors whitespace-nowrap"
                 >
                   Salir preview
                 </button>
               )}
 
               {summary.availableYears.length > 1 && (
-                <div className="hidden sm:inline-flex items-center gap-1 rounded-full border border-white/12 bg-black/35 p-0.5 backdrop-blur-md">
+                <div className="hidden sm:inline-flex items-center gap-1 rounded-full border border-white/12 bg-black/40 p-0.5">
                   {summary.availableYears.map((yr) => (
                     <button
                       key={yr}
@@ -2324,11 +2706,32 @@ export function WrappedView({
 
               <button
                 type="button"
+                onClick={handleToggleSoundButton}
+                aria-label={soundActive ? 'Silenciar música del Wrapped' : 'Activar música del Wrapped'}
+                className={`h-9 w-9 sm:w-auto sm:px-3 rounded-full border inline-flex items-center justify-center gap-1.5 text-xs font-medium transition-colors shrink-0 ${
+                  soundActive
+                    ? 'border-[#FFD98A]/45 bg-[#22123A]/85 text-[#FFD98A] hover:bg-[#2E1A4E]'
+                    : 'border-white/15 bg-black/45 text-white/80 hover:bg-white/15'
+                }`}
+              >
+                {soundActive ? (
+                  <Volume2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="h-4 w-4 shrink-0" aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline whitespace-nowrap">
+                  {soundActive ? 'Sonido' : 'Sin sonido'}
+                </span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => {
                   setAutoPlaying(false);
                   setViewMode('overview');
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/15 bg-black/40 hover:bg-white/15 text-xs font-medium text-white backdrop-blur-md transition-colors whitespace-nowrap"
+                aria-label="Ver todas las tarjetas"
+                className="h-9 inline-flex items-center gap-1.5 px-2.5 sm:px-3 rounded-full border border-white/15 bg-black/45 hover:bg-white/15 text-xs font-medium text-white transition-colors whitespace-nowrap"
               >
                 <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
                 <span className="hidden sm:inline">Ver todo</span>
@@ -2338,7 +2741,7 @@ export function WrappedView({
                 type="button"
                 onClick={() => onNavigate({ type: 'home' })}
                 aria-label="Cerrar historia Wrapped"
-                className="h-9 w-9 rounded-full border border-white/15 bg-black/40 hover:bg-white/20 text-white flex items-center justify-center backdrop-blur-md transition-colors"
+                className="h-9 w-9 rounded-full border border-white/15 bg-black/45 hover:bg-white/20 text-white flex items-center justify-center transition-colors shrink-0"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -2347,18 +2750,21 @@ export function WrappedView({
         </header>
 
         {/* Main Center Stage + Lateral Chevrons */}
-        <div className="relative z-20 flex-1 min-h-0 flex items-center justify-center w-full pb-[calc(0.75rem+var(--safe-bottom))] sm:pb-[calc(1rem+var(--safe-bottom))]">
+        <div
+          className="relative z-20 flex-1 min-h-0 flex items-center justify-center w-full"
+          style={{ contain: 'layout paint' }}
+        >
           <button
             type="button"
             disabled={slideIndex === 0}
             onClick={() => goToSlide(slideIndex - 1)}
             aria-label="Diapositiva anterior"
-            className="hidden md:grid place-items-center absolute left-6 lg:left-8 z-30 h-13 w-13 rounded-full border border-white/15 bg-white/8 hover:bg-white/18 disabled:opacity-20 disabled:pointer-events-none text-white backdrop-blur-xl transition-all active:scale-95"
+            className="hidden md:grid place-items-center absolute left-6 lg:left-8 z-30 h-12 w-12 rounded-full border border-white/16 bg-[#0F0820]/70 hover:bg-white/16 disabled:opacity-20 disabled:pointer-events-none text-white transition-all active:scale-95"
           >
             <ChevronLeft className="h-6 w-6" aria-hidden="true" />
           </button>
 
-          <div className="w-full max-w-[1320px] max-h-full overflow-y-auto overflow-x-hidden no-scrollbar px-4 sm:px-14 lg:px-24 py-2 sm:py-4 my-auto">
+          <div className="w-full max-w-[1320px] max-h-full overflow-y-auto overflow-x-hidden no-scrollbar px-4 sm:px-14 lg:px-24 py-2 sm:py-3 my-auto">
             <div key={slideIndex} className={reducedMotion ? '' : 'animate-wrapped-reveal'}>
               {renderSlideContent(slideIndex, true)}
             </div>
@@ -2369,17 +2775,102 @@ export function WrappedView({
             disabled={slideIndex === totalSlides - 1}
             onClick={() => goToSlide(slideIndex + 1)}
             aria-label="Siguiente diapositiva"
-            className="hidden md:grid place-items-center absolute right-6 lg:right-8 z-30 h-13 w-13 rounded-full border border-white/15 bg-white/8 hover:bg-white/18 disabled:opacity-20 disabled:pointer-events-none text-white backdrop-blur-xl transition-all active:scale-95"
+            className="hidden md:grid place-items-center absolute right-6 lg:right-8 z-30 h-12 w-12 rounded-full border border-white/16 bg-[#0F0820]/70 hover:bg-white/16 disabled:opacity-20 disabled:pointer-events-none text-white transition-all active:scale-95"
           >
             <ChevronRight className="h-6 w-6" aria-hidden="true" />
           </button>
         </div>
+
+        {/* Sleek Floating Music & Slide Dock (thumb-friendly on mobile, active across ALL tabs) */}
+        <footer className="relative z-30 w-full px-3.5 pb-[calc(0.65rem+var(--safe-bottom))] pt-1.5 sm:px-8 sm:pb-[calc(0.9rem+var(--safe-bottom))] shrink-0">
+          <div className="w-full max-w-[680px] mx-auto rounded-2xl border border-white/16 bg-[#0E071B]/86 shadow-[0_14px_40px_rgba(0,0,0,0.62)] px-2.5 py-2 sm:px-3.5 sm:py-2 flex items-center gap-2.5 sm:gap-3">
+            {activeSoundtrackTrack ? (
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <div className="relative h-9 w-9 sm:h-10 sm:w-10 rounded-xl overflow-hidden border border-white/18 bg-[#180F2C] shrink-0">
+                  <img
+                    src={activeSoundtrackTrack.coverUrl || FALLBACK_ART}
+                    alt={activeSoundtrackTrack.title}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      if (e.currentTarget.src !== window.location.origin + FALLBACK_ART) {
+                        e.currentTarget.src = FALLBACK_ART;
+                      }
+                    }}
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <WrappedEqualizerBars
+                      playing={isPlaying && !muted}
+                      reducedMotion={reducedMotion}
+                    />
+                    <p className="text-xs sm:text-[13px] font-semibold text-white truncate">
+                      {activeSoundtrackTrack.title}
+                    </p>
+                  </div>
+                  <p className="text-[10.5px] sm:text-[11px] text-white/58 truncate">
+                    {activeSoundtrackTrack.artist} · {activeTheme.label}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 min-w-0 flex-1 px-1">
+                <Music2 className="h-4 w-4 text-[#FFD98A] shrink-0" aria-hidden="true" />
+                <p className="text-xs text-white/70 truncate">
+                  Capítulo {slideIndex + 1}/{totalSlides} · {activeTheme.label}
+                </p>
+              </div>
+            )}
+
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={slideIndex === 0}
+                onClick={() => goToSlide(slideIndex - 1)}
+                aria-label="Pestaña anterior"
+                className="h-9 w-9 rounded-full border border-white/12 bg-white/[0.06] hover:bg-white/[0.14] disabled:opacity-25 disabled:pointer-events-none text-white flex items-center justify-center transition-colors active:scale-95"
+              >
+                <SkipBack className="h-4 w-4" aria-hidden="true" />
+              </button>
+
+              {activeSoundtrackTrack && (
+                <button
+                  type="button"
+                  onClick={handleToggleMusicPlayback}
+                  aria-label={isPlaying ? 'Pausar música' : 'Reproducir música'}
+                  className="h-9 w-9 sm:h-10 sm:w-10 rounded-full bg-white hover:bg-[#FFF3D1] text-[#140A24] flex items-center justify-center shadow-lg transition-transform active:scale-95"
+                >
+                  {isPlaying ? (
+                    <Pause className="h-4 w-4 fill-current" aria-hidden="true" />
+                  ) : (
+                    <Play className="h-4 w-4 fill-current ml-0.5" aria-hidden="true" />
+                  )}
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={slideIndex === totalSlides - 1}
+                onClick={() => goToSlide(slideIndex + 1)}
+                aria-label="Siguiente pestaña"
+                className="h-9 w-9 rounded-full border border-white/12 bg-white/[0.06] hover:bg-white/[0.14] disabled:opacity-25 disabled:pointer-events-none text-white flex items-center justify-center transition-colors active:scale-95"
+              >
+                <SkipForward className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </footer>
       </section>
     );
   }
 
   return (
-    <section aria-label={`MeloDix Wrapped ${summary.year}`} className="flex flex-col gap-5 pb-6">
+    <section
+      aria-label={`MeloDix Wrapped ${summary.year}`}
+      onClick={handleUserGestureUnlock}
+      className="flex flex-col gap-5 pb-8"
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-xs font-medium text-[#C084FC]">
@@ -2414,6 +2905,17 @@ export function WrappedView({
             </div>
           )}
 
+          {activeSoundtrackTrack && (
+            <button
+              type="button"
+              onClick={handleToggleMusicPlayback}
+              className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-[#FFD98A]/35 bg-[#1B0F30] hover:bg-[#271645] text-xs font-semibold text-[#FFD98A] transition-colors whitespace-nowrap"
+            >
+              <WrappedEqualizerBars playing={isPlaying && !muted} reducedMotion={reducedMotion} />
+              <span>{isPlaying ? 'Pausar música' : 'Escuchar Wrapped'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -2439,15 +2941,56 @@ export function WrappedView({
       </div>
 
       <div className="flex flex-col gap-5">
-        {SLIDE_THEMES.map((theme, idx) => (
-          <div
-            key={theme.id}
-            style={{ background: theme.surface }}
-            className="rounded-2xl border border-white/12 p-5 sm:p-9"
-          >
-            {renderSlideContent(idx, false)}
-          </div>
-        ))}
+        {SLIDE_THEMES.map((theme, idx) => {
+          const cardTrack = slideSoundtracks[idx] ?? null;
+          const isCardPlaying =
+            Boolean(cardTrack && currentTrack && currentTrack.id === cardTrack.id && isPlaying);
+          return (
+            <div
+              key={theme.id}
+              style={{ background: theme.surface }}
+              className="rounded-2xl border border-white/12 p-5 sm:p-9 flex flex-col gap-4"
+            >
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                <span className="text-[11px] font-extrabold tracking-[0.18em] uppercase text-white/75">
+                  0{idx + 1} · {theme.label}
+                </span>
+                {cardTrack && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      userPausedRef.current = false;
+                      setMusicEnabled(true);
+                      if (currentTrack?.id === cardTrack.id) {
+                        onTogglePlay?.();
+                      } else {
+                        lastRequestedTrackIdRef.current = cardTrack.id;
+                        onPlayTrack(
+                          cardTrack,
+                          soundtrackQueue.length > 0 ? soundtrackQueue : [cardTrack],
+                          false,
+                        );
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-semibold transition-colors max-w-[65%] ${
+                      isCardPlaying
+                        ? 'border-[#FFD98A]/55 bg-[#FFD98A]/18 text-[#FFD98A]'
+                        : 'border-white/18 bg-black/35 text-white/85 hover:bg-white/15'
+                    }`}
+                  >
+                    {isCardPlaying ? (
+                      <WrappedEqualizerBars playing reducedMotion={reducedMotion} />
+                    ) : (
+                      <Play className="h-3 w-3 fill-current shrink-0" aria-hidden="true" />
+                    )}
+                    <span className="truncate">{cardTrack.title}</span>
+                  </button>
+                )}
+              </div>
+              {renderSlideContent(idx, false)}
+            </div>
+          );
+        })}
       </div>
     </section>
   );

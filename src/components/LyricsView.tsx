@@ -581,6 +581,13 @@ export function LyricsView({
 
       const touch = e.touches[0];
       if (!touch) return;
+      if (active) {
+        if (mode === 'down' && externalMobileSheetRef.current && onSheetDragEndRef.current) {
+          onSheetDragEndRef.current(null, true);
+        }
+        active = false;
+        mode = 'none';
+      }
       clearTimers();
       active = true;
       mode = 'none';
@@ -600,7 +607,16 @@ export function LyricsView({
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (!active || e.touches.length !== 1) return;
+      if (!active) return;
+      if (e.touches.length === 0) {
+        finish(false);
+        return;
+      }
+      if (e.touches.length > 1) {
+        if (mode !== 'none') finish(false);
+        else active = false;
+        return;
+      }
       const touch = e.touches[0];
       if (!touch) return;
       const now = performance.now();
@@ -610,10 +626,10 @@ export function LyricsView({
         const instantVy = (touch.clientY - lastY) / dt;
         vx = vx * 0.4 + instantVx * 0.6;
         vy = vy * 0.4 + instantVy * 0.6;
-        lastX = touch.clientX;
-        lastY = touch.clientY;
         lastT = now;
       }
+      lastX = touch.clientX;
+      lastY = touch.clientY;
 
       const rawDx = touch.clientX - startX;
       const rawDy = touch.clientY - startY;
@@ -622,14 +638,14 @@ export function LyricsView({
         if (startedOnCover && Math.abs(rawDx) > 9 && Math.abs(rawDx) > Math.abs(rawDy) * 1.15) {
           mode = 'cover';
           dragOriginX = touch.clientX;
-        } else if (rawDy > 8 && rawDy > Math.abs(rawDx) * 1.15 && (onMinimizeRef.current || externalMobileSheetRef.current)) {
+        } else if (rawDy > 6 && rawDy > Math.abs(rawDx) * 1.1 && (onMinimizeRef.current || externalMobileSheetRef.current)) {
           mode = 'down';
           dragOriginY = touch.clientY;
           if (externalMobileSheetRef.current && onSheetDragBeginRef.current) {
             onSheetDragBeginRef.current('down', touch.clientY);
           } else {
-            stageEl.style.borderTopLeftRadius = '20px';
-            stageEl.style.borderTopRightRadius = '20px';
+            stageEl.style.borderTopLeftRadius = '24px';
+            stageEl.style.borderTopRightRadius = '24px';
           }
         } else if (Math.abs(rawDx) > 18 || rawDy < -14) {
           active = false;
@@ -729,6 +745,11 @@ export function LyricsView({
     stageEl.addEventListener('touchcancel', onTouchCancel, { passive: true });
 
     return () => {
+      if (active && mode === 'down' && externalMobileSheetRef.current && onSheetDragEndRef.current) {
+        onSheetDragEndRef.current(null, true);
+      }
+      active = false;
+      mode = 'none';
       clearTimers();
       stageEl.removeEventListener('touchstart', onTouchStart);
       stageEl.removeEventListener('touchmove', onTouchMove);
