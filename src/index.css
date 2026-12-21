@@ -808,6 +808,11 @@ html[data-accent="glass"] .glass-panel-clear {
   animation: none !important;
 }
 
+body[data-melodix-sheet-moving="1"] .glass-orb-a,
+body[data-melodix-sheet-moving="1"] .glass-orb-b {
+  animation-play-state: paused !important;
+}
+
 @media (max-width: 1023px) and (display-mode: standalone),
        (max-width: 1023px) and (display-mode: fullscreen) {
   :root {

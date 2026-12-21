@@ -194,6 +194,56 @@ async function httpJson<T>(
   }
 }
 
+async function httpText(
+  url: string,
+  options?: { headers?: Record<string, string>; timeoutMs?: number },
+): Promise<string> {
+  const cap = (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor;
+  const capHttp = cap?.Plugins?.CapacitorHttp;
+  const headers: Record<string, string> = {
+    'User-Agent': USER_AGENT,
+    ...(options?.headers ?? {}),
+  };
+  const timeoutMs = options?.timeoutMs ?? 4500;
+
+  if (capHttp?.request) {
+    const res = await capHttp.request({
+      url,
+      method: 'GET',
+      headers,
+      connectTimeout: timeoutMs,
+      readTimeout: timeoutMs,
+    });
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '');
+  }
+
+  const orig = getOriginalFetch();
+  const { signal, cleanup } = createTimeoutFetchSignal(timeoutMs);
+  try {
+    const res = await orig(url, { method: 'GET', headers, signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.text();
+  } finally {
+    cleanup();
+  }
+}
+
+function decodeHtmlEntitiesLocal(input: string): string {
+  return String(input || '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&#(\d+);/g, (_, num: string) => {
+      const code = Number(num);
+      return Number.isFinite(code) ? String.fromCharCode(code) : '';
+    });
+}
+
 function createTimeoutFetchSignal(timeoutMs: number): {
   signal: AbortSignal | undefined;
   cleanup: () => void;
@@ -594,46 +644,63 @@ async function fetchYouTubeMusicHome(): Promise<ApiTrack[]> {
 
 async function searchSaavn(query: string, timeoutMs = 4500): Promise<ApiTrack[]> {
   try {
-    const params = new URLSearchParams({ query });
+    const params = new URLSearchParams({ query, limit: '10' });
     const payload = await httpJson<{
       data?: {
         results?: Array<{
           id?: string;
           name?: string;
+          title?: string;
           duration?: string | number;
           year?: string;
           primaryArtists?: string;
           featuredArtists?: string;
+          artists?: {
+            primary?: Array<{ name?: string }>;
+            featured?: Array<{ name?: string }>;
+          };
           album?: { name?: string };
-          image?: { quality?: string; link?: string }[];
-          downloadUrl?: { quality?: string; link?: string }[];
+          image?: { quality?: string; link?: string; url?: string }[];
+          downloadUrl?: { quality?: string; link?: string; url?: string }[];
         }>;
       };
-    }>(`https://jiosaavn-api-privatecvc2.vercel.app/search/songs?${params.toString()}`, { timeoutMs });
+    }>(`https://saavn.sumit.co/api/search/songs?${params.toString()}`, { timeoutMs });
 
+    const pickUrl = (d?: { link?: string; url?: string }) => d?.url || d?.link || '';
     return (payload.data?.results ?? [])
       .map((item): ApiTrack | null => {
-        if (!item?.id || !item.name) return null;
+        const rawTitle = item?.name || item?.title;
+        if (!item?.id || !rawTitle) return null;
         const durationSec = Number(item.duration) || 0;
         if (durationSec < 60) return null;
         const downloads = item.downloadUrl ?? [];
         const bestAudio =
-          downloads.find((d) => d.quality === '320kbps')?.link ||
-          downloads.find((d) => d.quality === '160kbps')?.link ||
-          downloads.find((d) => d.quality === '96kbps')?.link;
+          pickUrl(downloads.find((d) => d.quality === '320kbps')) ||
+          pickUrl(downloads.find((d) => d.quality === '160kbps')) ||
+          pickUrl(downloads.find((d) => d.quality === '96kbps')) ||
+          pickUrl(downloads[downloads.length - 1]);
         if (!bestAudio) return null;
         const images = item.image ?? [];
         const coverUrl =
-          images.find((i) => i.quality === '500x500')?.link || images[images.length - 1]?.link;
+          pickUrl(images.find((i) => i.quality === '500x500')) ||
+          pickUrl(images[images.length - 1]) ||
+          undefined;
         const year = item.year && /^\d{4}$/.test(item.year) ? Number(item.year) : new Date().getFullYear();
-        const title = item.name.trim();
-        const artistParts = [item.primaryArtists, item.featuredArtists]
-          .flatMap((part) => (part ? part.split(',') : []))
+        const title = decodeHtmlEntitiesLocal(rawTitle).trim();
+        const newArtists = [
+          ...(item.artists?.primary ?? []).map((a) => a.name ?? ''),
+          ...(item.artists?.featured ?? []).map((a) => a.name ?? ''),
+        ];
+        const artistParts = [
+          ...(item.primaryArtists ? decodeHtmlEntitiesLocal(item.primaryArtists).split(',') : []),
+          ...(item.featuredArtists ? decodeHtmlEntitiesLocal(item.featuredArtists).split(',') : []),
+          ...newArtists.map((n) => (n ? decodeHtmlEntitiesLocal(n) : '')),
+        ]
           .map((part) => part.trim())
           .filter(Boolean);
         const dedupedArtists = Array.from(new Set(artistParts));
         const artist = dedupedArtists.length > 0 ? dedupedArtists.join(', ') : 'Artista';
-        const album = (item.album?.name || 'Catálogo').trim();
+        const album = decodeHtmlEntitiesLocal(item.album?.name || 'Catálogo').trim();
         return {
           id: `sv-${item.id}`,
           title,
@@ -649,6 +716,260 @@ async function searchSaavn(query: string, timeoutMs = 4500): Promise<ApiTrack[]>
           isPreview: false,
           formatLabel: 'AAC 320 · Completa',
           sampleRateLabel: 'Audio HD · Completa',
+        };
+      })
+      .filter((t): t is ApiTrack => Boolean(t));
+  } catch {
+    return [];
+  }
+}
+
+interface ScTranscodingRaw {
+  url?: string;
+  snipped?: boolean;
+  quality?: string;
+  format?: { protocol?: string; mime_type?: string };
+}
+
+interface ScTrackRaw {
+  id?: number;
+  title?: string;
+  duration?: number;
+  full_duration?: number;
+  playback_count?: number;
+  policy?: string;
+  user?: { username?: string };
+  media?: { transcodings?: ScTranscodingRaw[] };
+}
+
+let cachedScClientId: { value: string; expiresAt: number } | null = null;
+let scClientIdInFlight: Promise<string | null> | null = null;
+
+function stripTitleDecorationsLocal(raw: string): string {
+  return raw
+    .replace(/\s*[\(\[]\s*(?:official|oficial|video|audio|lyric(?:s)?|letra|hd|4k|remaster(?:ed)?|visualizer|music\s*video|videoclip|mv|feat\.?|ft\.?|con\s+[^)\]]*)[^)\]]*[\)\]]/gi, ' ')
+    .replace(/\s+(?:feat\.?|ft\.?)\s+.*$/i, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isDisallowedScTitleLocal(candidateTitle: string, targetTitle: string): boolean {
+  const cand = candidateTitle.toLowerCase();
+  const target = targetTitle.toLowerCase();
+  const checks: Array<[RegExp, RegExp]> = [
+    [/\b(mashup|megamix|mixtape|mix\b|blend|flip)\b/i, /\b(mashup|mix)\b/i],
+    [/\b(techno|hard\s*bounce|hardstyle|house|drum\s*and\s*bass|dnb|jersey|guaracha|funk|ph[o]?nk|psytrance|dubstep|edm)\b/i, /\b(techno|house|funk|drill|jersey|guaracha|remix)\b/i],
+    [/\b(slowed|sped\s*up|nightcore|8d\s*audio|bass\s*boosted|reverb|chipmunk|pitch(?:ed)?|underwater|muffled|low\s*pass)\b/i, /\b(slowed|sped\s*up|nightcore|8d)\b/i],
+    [/\b(filter\s*copy|filtrado|sin\s*copyright|copyright|reupload|tiktok|remake|loop|bajada|subida)\b/i, /\b(filter|tiktok)\b/i],
+    [/\b(type\s*beat|typebeat|instrumental|karaoke|acapella|a\s*cappella|cover|parodia|reaction|reacci[oó]n|live\s*session|en\s*vivo)\b/i, /\b(beat|instrumental|karaoke|cover|live|vivo)\b/i],
+    [/\b(remix|bootleg|rework|extended|edit|vip|club|free\s*dl|free\s*download|radio\s*edit|reprod|dj\b)\b/i, /\b(remix|bootleg|rework|extended|edit|vip|club|dj)\b/i],
+  ];
+  for (const [badRe, allowRe] of checks) {
+    if (badRe.test(cand) && !allowRe.test(target)) return true;
+  }
+  return false;
+}
+
+function pickBestScTranscodingLocal(track: ScTrackRaw): ScTranscodingRaw | null {
+  const list = track.media?.transcodings ?? [];
+  const prog = list.find((tr) => tr.url && !tr.snipped && tr.format?.protocol === 'progressive');
+  if (prog) return prog;
+  const hlsMp4Sq = list.find(
+    (tr) =>
+      tr.url &&
+      !tr.snipped &&
+      tr.format?.protocol === 'hls' &&
+      (tr.format?.mime_type ?? '').includes('mp4') &&
+      tr.quality === 'sq',
+  );
+  return hlsMp4Sq ?? null;
+}
+
+async function getSoundCloudClientIdLocal(forceRefresh = false): Promise<string | null> {
+  if (!forceRefresh && cachedScClientId && cachedScClientId.expiresAt > Date.now()) {
+    return cachedScClientId.value;
+  }
+  if (!forceRefresh && scClientIdInFlight) return scClientIdInFlight;
+
+  const task = (async (): Promise<string | null> => {
+    try {
+      const html = await httpText('https://soundcloud.com', { timeoutMs: 4200 });
+      const jsUrls = Array.from(html.matchAll(/https:\/\/a-v2\.sndcdn\.com\/assets\/[^"]+\.js/g)).map((m) => m[0]);
+      for (const jsUrl of jsUrls.slice(-5).reverse()) {
+        try {
+          const js = await httpText(jsUrl, { timeoutMs: 3600 });
+          const match = js.match(/client_id:"([a-zA-Z0-9]{20,40})"/);
+          if (match?.[1]) {
+            cachedScClientId = { value: match[1], expiresAt: Date.now() + 12 * 60 * 60 * 1000 };
+            return match[1];
+          }
+        } catch {
+          // Try next bundle
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      scClientIdInFlight = null;
+    }
+  })();
+
+  scClientIdInFlight = task;
+  return task;
+}
+
+async function findExactSoundCloudDirectStream(
+  title: string,
+  artist: string,
+  targetDurationSec?: number,
+  timeoutMs = 3400,
+): Promise<ResolvedStreamResult | null> {
+  const cleanTitleRaw = stripTitleDecorationsLocal(title) || title;
+  const cleanTitle = normalizeMatchText(cleanTitleRaw);
+  const primaryArtist = extractPrimaryArtistToken(artist);
+  if (!cleanTitle || !primaryArtist) return null;
+
+  const titleTokens = cleanTitle.split(' ').filter((w) => w.length >= 2);
+  const artistTokens = primaryArtist.split(' ').filter((w) => w.length >= 2);
+  const hasFullTitleMatch = (normCand: string): boolean => {
+    if (normCand.includes(cleanTitle)) return true;
+    if (titleTokens.length === 0) return false;
+    return titleTokens.filter((tok) => normCand.includes(tok)).length === titleTokens.length;
+  };
+  const hasArtistMatch = (text: string): boolean => {
+    if (!text) return false;
+    if (text.includes(primaryArtist)) return true;
+    if (artistTokens.length >= 2) return artistTokens.every((tok) => text.includes(tok));
+    const compactText = text.replace(/\s+/g, '');
+    const compactArtist = primaryArtist.replace(/\s+/g, '');
+    return compactArtist.length >= 4 && compactText.includes(compactArtist);
+  };
+
+  let clientId = await getSoundCloudClientIdLocal();
+  if (!clientId) return null;
+
+  const query = `${cleanTitleRaw} ${primaryArtist}`.trim();
+  try {
+    let payload: { collection?: ScTrackRaw[] };
+    try {
+      payload = await httpJson<{ collection?: ScTrackRaw[] }>(
+        `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(query)}&client_id=${encodeURIComponent(clientId)}&limit=30`,
+        { timeoutMs },
+      );
+    } catch {
+      const freshId = await getSoundCloudClientIdLocal(true);
+      if (!freshId) return null;
+      clientId = freshId;
+      payload = await httpJson<{ collection?: ScTrackRaw[] }>(
+        `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(query)}&client_id=${encodeURIComponent(clientId)}&limit=30`,
+        { timeoutMs },
+      );
+    }
+
+    const candidates = payload.collection ?? [];
+    const scored: Array<{ track: ScTrackRaw; tr: ScTranscodingRaw; score: number }> = [];
+    for (const item of candidates) {
+      if (!item.id || !item.title || item.policy === 'SNIP') continue;
+      const tr = pickBestScTranscodingLocal(item);
+      if (!tr?.url) continue;
+      const durSec = Math.round((item.full_duration ?? item.duration ?? 0) / 1000);
+      if (!Number.isFinite(durSec) || durSec < 75 || durSec > 900) continue;
+      const hasTargetDur = Boolean(targetDurationSec && targetDurationSec > 60);
+      if (hasTargetDur && Math.abs(durSec - targetDurationSec!) > 48) continue;
+      if (isDisallowedScTitleLocal(item.title, title)) continue;
+
+      const normCandTitle = normalizeMatchText(item.title);
+      const normCandUser = normalizeMatchText(item.user?.username ?? '');
+      if (!hasFullTitleMatch(normCandTitle)) continue;
+
+      const isOfficialUploader = hasArtistMatch(normCandUser);
+      const hasArtistInTitle = hasArtistMatch(normCandTitle);
+      if (!isOfficialUploader && !hasArtistInTitle) continue;
+      if (!isOfficialUploader && !hasTargetDur && durSec < 110) continue;
+
+      let score = 0;
+      if (isOfficialUploader) score += 60;
+      if (tr.format?.protocol === 'progressive') score += 20;
+      if (normCandTitle === cleanTitle) score += 40;
+      else if (normCandTitle.includes(cleanTitle)) score += 20;
+      if (/\b(original|audio|official|oficial|studio)\b/i.test(item.title)) score += 18;
+      if (normCandUser === primaryArtist) score += 30;
+      if (hasTargetDur) {
+        const diff = Math.abs(durSec - targetDurationSec!);
+        if (diff <= 5) score += 45;
+        else if (diff <= 15) score += 28;
+        else if (diff <= 30) score += 12;
+        else score -= 12;
+      }
+      const extraLen = Math.max(0, normCandTitle.length - cleanTitle.length - primaryArtist.length);
+      score -= Math.min(18, Math.floor(extraLen / 10));
+      score += Math.min(14, Math.log10(Math.max(10, item.playback_count ?? 10)) * 2.2);
+      scored.push({ track: item, tr, score });
+    }
+
+    if (scored.length === 0) return null;
+    scored.sort((a, b) => b.score - a.score);
+    const best = scored[0];
+    const isProgressive = best.tr.format?.protocol === 'progressive';
+    const sep = best.tr.url!.includes('?') ? '&' : '?';
+    const resolved = await httpJson<{ url?: string }>(
+      `${best.tr.url!}${sep}client_id=${encodeURIComponent(clientId)}`,
+      { timeoutMs: 2800 },
+    );
+    if (!resolved?.url || !/^https:\/\//i.test(resolved.url)) return null;
+
+    const durationSec = Math.round((best.track.full_duration ?? best.track.duration ?? 0) / 1000);
+    return {
+      url: resolved.url,
+      userAgent: MOBILE_CHROME_UA,
+      durationSec: durationSec > 60 ? durationSec : undefined,
+      formatLabel: isProgressive ? 'MP3 · Completa' : 'AAC 160 · Completa',
+      sampleRateLabel: 'Streaming · Completa',
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function searchAudiusDirect(query: string, timeoutMs = 2400, limit = 15): Promise<ApiTrack[]> {
+  try {
+    const endpoint = `https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(query)}&app_name=MeloDix&limit=${limit}`;
+    const payload = await httpJson<{
+      data?: Array<{
+        id?: string;
+        title?: string;
+        duration?: number;
+        genre?: string;
+        release_date?: string;
+        user?: { name?: string };
+        artwork?: { '150x150'?: string; '480x480'?: string };
+      }>;
+    }>(endpoint, { timeoutMs });
+    return (payload.data ?? [])
+      .map((item): ApiTrack | null => {
+        if (!item?.id || !item.title) return null;
+        const dur = typeof item.duration === 'number' ? Math.round(item.duration) : 180;
+        if (dur < 60) return null;
+        const yearMatch = item.release_date?.slice(0, 4);
+        const year = yearMatch && /^\d{4}$/.test(yearMatch) ? Number(yearMatch) : new Date().getFullYear();
+        const title = item.title.trim();
+        const artist = item.user?.name?.trim() || 'Artista Audius';
+        return {
+          id: `aud-${item.id}`,
+          title,
+          artist,
+          album: 'Audius Streaming',
+          genre: item.genre?.trim() || normalizeMusicGenre(undefined, { title, artist }),
+          durationSec: dur,
+          year,
+          coverUrl: item.artwork?.['480x480'] || item.artwork?.['150x150'],
+          sourceType: 'stream',
+          streamUrl: `https://api.audius.co/v1/tracks/${encodeURIComponent(item.id)}/stream?app_name=MeloDix`,
+          streamProvider: 'Audius',
+          isPreview: false,
+          formatLabel: 'MP3 · Completa',
+          sampleRateLabel: 'Audius · Completa',
         };
       })
       .filter((t): t is ApiTrack => Boolean(t));
@@ -1310,7 +1631,8 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
       racers.push(resolveYouTubeAudioStream(videoId, force));
     }
     if (title && artist && prefer !== 'yt') {
-      racers.push(findExactSaavnStream(title, artist, 2800, force));
+      racers.push(findExactSaavnStream(title, artist, 2400, force));
+      racers.push(findExactSoundCloudDirectStream(title, artist, undefined, 3200));
     }
     if (racers.length === 0) {
       racers.push(resolveYouTubeAudioStream(videoId, force));
@@ -1332,7 +1654,9 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     const artist = url.searchParams.get('artist')?.trim() ?? '';
     const collab = url.searchParams.get('collab')?.trim() ?? '';
     const force = url.searchParams.get('force') === '1';
-    const preferYt = url.searchParams.get('prefer') === 'yt';
+    const preferParam = url.searchParams.get('prefer') ?? '';
+    const preferYt = preferParam === 'yt';
+    const preferStream = preferParam === 'stream';
     const qualityMode = url.searchParams.get('quality') === 'data' ? 'data' : 'high';
     const adaptQuality = (payload: Record<string, unknown>) => {
       const sUrl = typeof payload.streamUrl === 'string' ? payload.streamUrl : '';
@@ -1353,11 +1677,14 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     if (!force && !preferYt) {
       const cached = resolveApiCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) {
-        return jsonResponse(adaptQuality(cached.payload as Record<string, unknown>));
+        const cachedPayload = cached.payload as Record<string, unknown>;
+        if (!preferStream || typeof cachedPayload.streamUrl === 'string') {
+          return jsonResponse(adaptQuality(cachedPayload));
+        }
       }
 
       const existing = resolveApiInFlight.get(cacheKey);
-      if (existing) {
+      if (existing && !preferStream) {
         const payload = await existing;
         return payload ? jsonResponse(adaptQuality(payload as Record<string, unknown>)) : jsonResponse({ error: 'No encontrado' }, 404);
       }
@@ -1371,20 +1698,56 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
       : cleanQuery || `${artist} ${title}`;
     const task = (async () => {
       try {
-        // Race direct JioSaavn audio lookup and YouTube Music search in parallel
+        const toPayload = (res: ResolvedStreamResult | null) =>
+          res?.url
+            ? {
+                streamUrl: res.url,
+                streamUserAgent: res.userAgent,
+                durationSec: res.durationSec,
+                formatLabel: res.formatLabel,
+                sampleRateLabel: res.sampleRateLabel,
+              }
+            : null;
+
+        // Race direct JioSaavn, SoundCloud CDN, Audius, and YouTube Innertube in parallel
         const saavnPromise = preferYt
           ? Promise.resolve(null)
-          : findExactSaavnStream(title, artist, 1400, force, targetDurationSec).then((sv) =>
-              sv?.url
+          : findExactSaavnStream(title, artist, 2200, force, targetDurationSec).then(toPayload);
+
+        const scPromise = preferYt
+          ? Promise.resolve(null)
+          : findExactSoundCloudDirectStream(title, artist, targetDurationSec, 3400).then(toPayload);
+
+        const audPromise = preferYt
+          ? Promise.resolve(null)
+          : searchAudiusDirect(queryText, 2400, 15).then((list) => {
+              const valid = list.filter((cand) => {
+                if (!cand.streamUrl || isDisallowedScTitleLocal(cand.title, title)) return false;
+                if (targetDurationSec && targetDurationSec > 60) {
+                  return Math.abs(cand.durationSec - targetDurationSec) <= 35;
+                }
+                return cand.durationSec >= 105;
+              });
+              const match = valid.find((c) =>
+                isExactTrackMatch({
+                  targetTitle: title,
+                  targetArtist: artist,
+                  targetDurationSec,
+                  candidateTitle: c.title,
+                  candidateArtist: c.artist,
+                  candidateDurationSec: c.durationSec,
+                }),
+              );
+              return match?.streamUrl
                 ? {
-                    streamUrl: sv.url,
-                    streamUserAgent: sv.userAgent,
-                    durationSec: sv.durationSec,
-                    formatLabel: sv.formatLabel,
-                    sampleRateLabel: sv.sampleRateLabel,
+                    streamUrl: match.streamUrl,
+                    streamUserAgent: MOBILE_CHROME_UA,
+                    durationSec: match.durationSec > 60 ? match.durationSec : targetDurationSec,
+                    formatLabel: match.formatLabel,
+                    sampleRateLabel: match.sampleRateLabel,
                   }
-                : null,
-            );
+                : null;
+            });
 
         const ytChainPromise = searchYouTubeMusic(queryText, 6, 'songs')
           .catch(() => [])
@@ -1415,13 +1778,17 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
         // Return the first branch that yields a playable direct streamUrl immediately
         const fastWinner = await firstNonNull<Record<string, unknown>>([
           saavnPromise.then((res) => (res?.streamUrl ? res : null)),
+          scPromise.then((res) => (res?.streamUrl ? res : null)),
           ytChainPromise.then((res) => (res?.streamUrl ? res : null)),
+          audPromise.then((res) => (res?.streamUrl ? res : null)),
         ]);
 
         const finalPayload =
           fastWinner ??
-          (await ytChainPromise) ??
-          (await saavnPromise);
+          (preferStream ? null : await ytChainPromise) ??
+          (await saavnPromise) ??
+          (await scPromise) ??
+          (await audPromise);
 
         if (finalPayload) {
           if (resolveApiCache.size > 400) {
@@ -1442,7 +1809,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     resolveApiInFlight.set(cacheKey, task);
     const payload = await task;
     if (!payload) return jsonResponse({ error: 'No encontrado' }, 404);
-    return jsonResponse(payload);
+    return jsonResponse(adaptQuality(payload as Record<string, unknown>));
   }
 
   if (pathname === '/api/music/suggest') {

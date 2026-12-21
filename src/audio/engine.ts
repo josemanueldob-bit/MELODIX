@@ -335,6 +335,8 @@ export class SonataAudioEngine {
     }
 
     if (hasNativeAudioPlayer()) {
+      // ExoPlayer cannot play relative /api/music/* proxy paths
+      if (!/^https?:\/\//i.test(rawUrl)) return false;
       this.stopLoop();
       this.activeMode = 'native';
       this.pendingNativeUrl = rawUrl;
@@ -1351,8 +1353,9 @@ export class SonataAudioEngine {
   public fallbackNativeToWeb(track: Track): void {
     if (!this.currentTrack || this.currentTrack.id !== track.id) return;
     this.nativeLoadedUrl = null;
+    const isHidden = typeof document !== 'undefined' && document.hidden;
     const url = this.getDirectMediaUrl(track);
-    if (url) {
+    if (url && /^https?:\/\//i.test(url) && !isHidden) {
       this.activeMode = 'remote';
       const el = this.ensureAudioElement(true);
       if (el) {
@@ -1361,6 +1364,11 @@ export class SonataAudioEngine {
         if (this.isPlaying) void el.play().catch(() => {});
         return;
       }
+    }
+    if (isHidden) {
+      // Never switch to a silent YouTube iframe when the phone screen is off; let App rescue or skip cleanly
+      this.callbacks.onRemoteStallFallback?.(track);
+      return;
     }
     const usableYt = this.pickPlayableYtVideoId(track);
     if (usableYt) {

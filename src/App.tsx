@@ -2827,6 +2827,7 @@ export default function App() {
                 (
                   resolved: {
                     streamUrl?: string;
+                    streamUserAgent?: string;
                     durationSec?: number;
                     formatLabel?: string;
                     sampleRateLabel?: string;
@@ -2843,6 +2844,7 @@ export default function App() {
                   const patch: Partial<Track> = {
                     ytVideoId: activeTrack.ytVideoId,
                     streamUrl: resolved.streamUrl,
+                    streamUserAgent: resolved.streamUserAgent ?? activeTrack.streamUserAgent,
                     durationSec:
                       resolved.durationSec && resolved.durationSec > 45
                         ? resolved.durationSec
@@ -2980,12 +2982,26 @@ export default function App() {
         });
       },
       onNativeStreamError: (failedTrack) => {
+        const isHiddenNow = typeof document !== 'undefined' && document.hidden;
         if (!isCapacitorNative() || currentTrackIdRef.current !== failedTrack.id) {
           engineRef.current?.fallbackNativeToWeb(failedTrack);
           return;
         }
-        if (nativeRetryTriedRef.current.has(failedTrack.id)) {
+        const failOrFallback = () => {
+          if (currentTrackIdRef.current !== failedTrack.id) return;
+          if (isHiddenNow && isPlayingRef.current) {
+            if (bgSkipStreakRef.current < MAX_BG_SKIPS) {
+              bgSkipStreakRef.current += 1;
+              advanceRef.current('next', true);
+            } else {
+              setIsAudioBuffering(false);
+            }
+            return;
+          }
           engineRef.current?.fallbackNativeToWeb(failedTrack);
+        };
+        if (nativeRetryTriedRef.current.has(failedTrack.id)) {
+          failOrFallback();
           return;
         }
         nativeRetryTriedRef.current.add(failedTrack.id);
@@ -2993,7 +3009,7 @@ export default function App() {
 
         const failedUrl = failedTrack.streamUrl ?? '';
         const wasSaavn = failedUrl.includes('saavncdn');
-        const retryUrl = failedTrack.ytVideoId
+        const retryUrl = failedTrack.ytVideoId && !isHiddenNow
           ? `/api/music/yt-stream?${new URLSearchParams({
               videoId: failedTrack.ytVideoId,
               title: failedTrack.title,
@@ -3004,7 +3020,9 @@ export default function App() {
           : `/api/music/resolve?${new URLSearchParams({
               title: failedTrack.title,
               artist: failedTrack.artist,
+              prefer: 'stream',
               force: '1',
+              ...(failedTrack.durationSec > 45 ? { duration: String(Math.round(failedTrack.durationSec)) } : {}),
             }).toString()}`;
 
         void fetch(retryUrl)
@@ -3045,14 +3063,12 @@ export default function App() {
                 patchTrackEverywhere(patched);
                 engineRef.current?.loadTrack(patched, true);
               } else {
-                engineRef.current?.fallbackNativeToWeb(failedTrack);
+                failOrFallback();
               }
             },
           )
           .catch(() => {
-            if (currentTrackIdRef.current === failedTrack.id) {
-              engineRef.current?.fallbackNativeToWeb(failedTrack);
-            }
+            failOrFallback();
           });
       },
       onBufferingChange: (buffering) => {
@@ -3090,9 +3106,9 @@ export default function App() {
         }
         remoteFallbackTriedRef.current.add(stalledTrack.id);
 
-        // While backgrounded on mobile, never replace direct <audio> with a silent YouTube iframe;
+        // While backgrounded on mobile/APK, never replace direct audio with a silent YouTube iframe;
         // try refreshing a direct stream URL quickly, and skip cleanly if this track still cannot play.
-        if (isHiddenNow && !isCapacitorNative()) {
+        if (isHiddenNow) {
           const directParams = new URLSearchParams({
             title: stalledTrack.title,
             artist: stalledTrack.artist,
@@ -3652,7 +3668,7 @@ export default function App() {
         }
         return;
       }
-      if (!isCapacitorNative() && effectiveTrack.ytVideoId) {
+      if (effectiveTrack.ytVideoId) {
         if (streamLookupTriedRef.current.has(effectiveTrack.id)) return;
         streamLookupTriedRef.current.add(effectiveTrack.id);
         // Silently resolve direct MP4/AAC backup (adaptive bitrate for Wi-Fi vs cellular)
@@ -3670,7 +3686,7 @@ export default function App() {
         }
         void fetch(`/api/music/resolve?${params.toString()}`)
           .then((res) => (res.ok ? res.json() : null))
-          .then((resolved: { streamUrl?: string; durationSec?: number; formatLabel?: string; sampleRateLabel?: string } | null) => {
+          .then((resolved: { streamUrl?: string; streamUserAgent?: string; durationSec?: number; formatLabel?: string; sampleRateLabel?: string } | null) => {
             if (!resolved?.streamUrl) {
               markStreamLookupFailed(effectiveTrack.id);
               return;
@@ -3679,6 +3695,7 @@ export default function App() {
             const patch: Partial<Track> = {
               ytVideoId: effectiveTrack.ytVideoId,
               streamUrl: resolved.streamUrl,
+              streamUserAgent: resolved.streamUserAgent ?? effectiveTrack.streamUserAgent,
               durationSec:
                 resolved.durationSec && resolved.durationSec > 45
                   ? resolved.durationSec

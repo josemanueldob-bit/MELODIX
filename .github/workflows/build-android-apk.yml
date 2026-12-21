@@ -157,6 +157,13 @@ jobs:
                       gradle,
                       count=1,
                   )
+              if "androidx.media3:media3-exoplayer-hls" not in gradle:
+                  gradle = re.sub(
+                      r'(dependencies\s*\{)',
+                      r"\1\n    implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'",
+                      gradle,
+                      count=1,
+                  )
               if "com.google.android.gms:play-services-auth" not in gradle:
                   gradle = re.sub(
                       r'(dependencies\s*\{)',
@@ -1051,8 +1058,8 @@ jobs:
                           }
                           DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
                               .setAllowCrossProtocolRedirects(true)
-                              .setConnectTimeoutMs(6000)
-                              .setReadTimeoutMs(12000)
+                              .setConnectTimeoutMs(10000)
+                              .setReadTimeoutMs(15000)
                               .setUserAgent(resolvedUa);
                           return new DefaultMediaSourceFactory(httpFactory);
                       }

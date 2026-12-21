@@ -586,7 +586,9 @@ export function LyricsView({
     const onTouchStart = (e: TouchEvent) => {
       if (window.innerWidth >= 1024 || e.touches.length !== 1) return;
       const target = e.target as HTMLElement | null;
-      if (target?.closest('[data-no-swipe="true"], input, button, form')) return;
+      if (target?.closest('[data-no-swipe="true"], input, form')) return;
+      const hitButton = target?.closest('button');
+      if (hitButton && !hitButton.hasAttribute('data-sheet-drag-ok')) return;
       const scroller = target?.closest('.melodix-scroll') as HTMLElement | null;
       if (scroller && scroller.scrollTop > 2) return;
 
@@ -1405,6 +1407,7 @@ export function LyricsView({
             {/* Live Single Lyric Line right beneath the cover */}
             <button
               type="button"
+              data-sheet-drag-ok="true"
               onClick={() => setMobileLyricsActive(true)}
               aria-label="Abrir letra de la canción"
               className="w-full flex items-center justify-between gap-3 py-0.5 text-left group"
