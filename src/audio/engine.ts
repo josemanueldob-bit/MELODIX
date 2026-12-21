@@ -266,6 +266,14 @@ export class SonataAudioEngine {
     }
   }
 
+  private isMobileWeb(): boolean {
+    if (typeof navigator === 'undefined' || hasNativeAudioPlayer()) return false;
+    return (
+      /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+    );
+  }
+
   public getActiveMode(): 'synth' | 'local' | 'remote' | 'youtube' | 'native' {
     return this.activeMode;
   }
@@ -543,8 +551,12 @@ export class SonataAudioEngine {
         if (this.retryRemotePlayback(this.currentTrack, el)) {
           return;
         }
-        // Do NOT kill direct <audio> to switch to a YouTube iframe while hidden on mobile
-        if (isHidden) return;
+        // Do NOT kill direct <audio> to switch to a YouTube iframe while hidden on mobile;
+        // let App try a fresh direct stream or auto-advance cleanly to the next song.
+        if (isHidden) {
+          this.callbacks.onRemoteStallFallback?.(this.currentTrack);
+          return;
+        }
         const usableYt = this.pickPlayableYtVideoId(this.currentTrack);
         if (usableYt) {
           this.activeMode = 'youtube';
@@ -660,13 +672,17 @@ export class SonataAudioEngine {
       this.audioEl = el;
     }
 
-    const ctx = this.ensureContext();
-    if (ctx && !this.mediaSource && this.eqFilters.length > 0) {
-      try {
-        this.mediaSource = ctx.createMediaElementSource(this.audioEl);
-        this.mediaSource.connect(this.eqFilters[0]);
-      } catch {
-        // Ignore reattach
+    // On mobile browsers, routing <audio> through AudioContext causes background OS suspension
+    // to silence local/offline tracks. Keep direct native <audio> output on mobile web.
+    if (!this.isMobileWeb()) {
+      const ctx = this.ensureContext();
+      if (ctx && !this.mediaSource && this.eqFilters.length > 0) {
+        try {
+          this.mediaSource = ctx.createMediaElementSource(this.audioEl);
+          this.mediaSource.connect(this.eqFilters[0]);
+        } catch {
+          // Ignore reattach
+        }
       }
     }
 
@@ -919,10 +935,21 @@ export class SonataAudioEngine {
       track.sourceType === 'stream' &&
       Boolean(usableYtVideoId);
 
-    if (this.audioEl) {
+    const willUseRemote =
+      Boolean(mediaUrl && (track.sourceType === 'local' || track.sourceType === 'stream')) &&
+      !willUseNative &&
+      isRemote;
+    const willUseLocal =
+      Boolean(mediaUrl && (track.sourceType === 'local' || track.sourceType === 'stream')) &&
+      !willUseNative &&
+      !isRemote;
+
+    // Skip redundant pause() when immediately replacing src on the same <audio> element
+    // so mobile OS keeps background audio focus alive between songs.
+    if (this.audioEl && !(willUseLocal && autoPlay && this.activeMode === 'local')) {
       this.audioEl.pause();
     }
-    if (this.remoteAudioEl) {
+    if (this.remoteAudioEl && !(willUseRemote && autoPlay && this.activeMode === 'remote')) {
       this.remoteAudioEl.pause();
     }
     // Skip redundant pauseVideo postMessage when loadVideoById immediately replaces the active video
@@ -1019,6 +1046,12 @@ export class SonataAudioEngine {
         if (name === 'AbortError') return;
         if (this.activeMode === 'remote' && this.isPlaying && this.currentTrack?.id === playingTrack.id) {
           this.clearRemoteStallTimer();
+          if (typeof document !== 'undefined' && document.hidden) {
+            if (this.remoteAudioEl && !this.retryRemotePlayback(playingTrack, this.remoteAudioEl)) {
+              this.callbacks.onRemoteStallFallback?.(playingTrack);
+            }
+            return;
+          }
           this.triggerRemoteFallback(playingTrack);
         }
       });

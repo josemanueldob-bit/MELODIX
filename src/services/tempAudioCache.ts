@@ -169,6 +169,10 @@ export async function cacheTempAudioTrack(track: Track): Promise<void> {
       }),
     );
 
+    if (!blobUrlMap.has(track.id)) {
+      blobUrlMap.set(track.id, URL.createObjectURL(blob));
+    }
+
     const nextEntries = await evictIfNeeded([
       ...loadMeta().filter((e) => e.trackId !== track.id),
       {
@@ -185,6 +189,15 @@ export async function cacheTempAudioTrack(track: Track): Promise<void> {
   } finally {
     inFlightCache.delete(track.id);
   }
+}
+
+/**
+ * Synchronous lookup into the already-hydrated in-memory blob map.
+ * Used on track `ended` transitions so mobile background playback stays synchronous.
+ */
+export function getTempCachedAudioUrlSync(trackId: string): string | null {
+  if (typeof window === 'undefined' || !trackId) return null;
+  return blobUrlMap.get(trackId) ?? null;
 }
 
 /**

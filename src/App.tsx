@@ -144,7 +144,7 @@ import {
 } from './services/offlineCache';
 import {
   cacheTempAudioTrack,
-  getTempCachedAudioUrl,
+  getTempCachedAudioUrlSync,
 } from './services/tempAudioCache';
 import {
   getNetworkQualityInfo,
@@ -1015,6 +1015,7 @@ export default function App() {
   );
   const resolvedCacheSaveTimerRef = useRef<number | null>(null);
   const remoteFallbackTriedRef = useRef<Set<string>>(new Set());
+  const bgSkipStreakRef = useRef(0);
   const ytFallbackTriedRef = useRef<Set<string>>(new Set());
   const failedYtIdsRef = useRef<Map<string, Set<string>>>(new Map());
   const ytAltAttemptsRef = useRef<Map<string, number>>(new Map());
@@ -2325,6 +2326,25 @@ export default function App() {
       if (document.visibilityState === 'hidden') {
         flushListeningSession(true);
         void flushDirtyDailyLogs('background');
+        // If a mobile browser is leaving the app while playing via YouTube iframe,
+        // immediately upgrade to a cached direct <audio> stream so sound keeps playing.
+        const isMobileBrowser =
+          !isCapacitorNative() &&
+          typeof navigator !== 'undefined' &&
+          (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+        const activeTrack = currentTrackRef.current;
+        if (
+          isMobileBrowser &&
+          activeTrack &&
+          engineRef.current?.getActiveMode() === 'youtube'
+        ) {
+          const cachedPatch = resolvedTrackCacheRef.current.get(activeTrack.id);
+          const candidate: Track = cachedPatch ? { ...activeTrack, ...cachedPatch } : activeTrack;
+          if (candidate.streamUrl) {
+            engineRef.current.tryUpgradeToDirectStream(candidate);
+          }
+        }
       }
     };
     const periodicTimer = window.setInterval(() => {
@@ -2511,6 +2531,7 @@ export default function App() {
           });
       },
       onPlaybackStarted: (startedTrack) => {
+        bgSkipStreakRef.current = 0;
         setBlockedTrackNotice((prev) => (prev && prev.trackId === startedTrack.id ? null : prev));
         if (startedTrack.ytVideoId && !startedTrack.streamUrl) {
           const prev = resolvedTrackCacheRef.current.get(startedTrack.id);
@@ -2526,8 +2547,83 @@ export default function App() {
       },
       onRemoteStallFallback: (stalledTrack) => {
         if (currentTrackIdRef.current !== stalledTrack.id) return;
-        if (remoteFallbackTriedRef.current.has(stalledTrack.id)) return;
+        const isHiddenNow = typeof document !== 'undefined' && document.hidden;
+        if (remoteFallbackTriedRef.current.has(stalledTrack.id)) {
+          if (isHiddenNow && isPlayingRef.current && bgSkipStreakRef.current < 4) {
+            bgSkipStreakRef.current += 1;
+            advanceRef.current('next', true);
+          }
+          return;
+        }
         remoteFallbackTriedRef.current.add(stalledTrack.id);
+
+        // While backgrounded on mobile, never replace direct <audio> with a silent YouTube iframe;
+        // try refreshing a direct stream URL first, and skip cleanly if this track still cannot play.
+        if (isHiddenNow && !isCapacitorNative()) {
+          const directParams = new URLSearchParams({
+            title: stalledTrack.title,
+            artist: stalledTrack.artist,
+            prefer: 'stream',
+            quality: getNetworkQualityInfo().effectiveQuality,
+          });
+          if (stalledTrack.durationSec > 45) {
+            directParams.set('duration', String(Math.round(stalledTrack.durationSec)));
+          }
+          if (stalledTrack.collaborators && stalledTrack.collaborators.length > 0) {
+            directParams.set('collab', stalledTrack.collaborators.join(','));
+          }
+          void fetch(`/api/music/resolve?${directParams.toString()}`)
+            .then((res) => (res.ok ? res.json() : null))
+            .then(
+              (
+                resolved: {
+                  streamUrl?: string;
+                  durationSec?: number;
+                  formatLabel?: string;
+                  sampleRateLabel?: string;
+                } | null,
+              ) => {
+                if (currentTrackIdRef.current !== stalledTrack.id) return;
+                if (resolved?.streamUrl && resolved.streamUrl !== stalledTrack.streamUrl) {
+                  const patched: Track = {
+                    ...stalledTrack,
+                    streamUrl: resolved.streamUrl,
+                    durationSec:
+                      resolved.durationSec && resolved.durationSec > 45
+                        ? resolved.durationSec
+                        : stalledTrack.durationSec,
+                    formatLabel: resolved.formatLabel ?? stalledTrack.formatLabel,
+                    sampleRateLabel: resolved.sampleRateLabel ?? stalledTrack.sampleRateLabel,
+                  };
+                  persistResolvedCacheEntry(stalledTrack.id, {
+                    streamUrl: patched.streamUrl,
+                    durationSec: patched.durationSec,
+                    formatLabel: patched.formatLabel,
+                    sampleRateLabel: patched.sampleRateLabel,
+                  });
+                  patchTrackEverywhere(patched);
+                  engineRef.current?.loadTrack(patched, isPlayingRef.current);
+                  return;
+                }
+                if (isPlayingRef.current && bgSkipStreakRef.current < 4) {
+                  bgSkipStreakRef.current += 1;
+                  advanceRef.current('next', true);
+                }
+              },
+            )
+            .catch(() => {
+              if (
+                currentTrackIdRef.current === stalledTrack.id &&
+                isPlayingRef.current &&
+                bgSkipStreakRef.current < 4
+              ) {
+                bgSkipStreakRef.current += 1;
+                advanceRef.current('next', true);
+              }
+            });
+          return;
+        }
+
         const failedSet = failedYtIdsRef.current.get(stalledTrack.id);
         const params = new URLSearchParams({
           title: stalledTrack.title,
@@ -2594,6 +2690,16 @@ export default function App() {
 
         const markPlaybackBlocked = () => {
           if (currentTrackIdRef.current !== failedYtTrack.id) return;
+          if (
+            typeof document !== 'undefined' &&
+            document.hidden &&
+            isPlayingRef.current &&
+            bgSkipStreakRef.current < 4
+          ) {
+            bgSkipStreakRef.current += 1;
+            advanceRef.current('next', true);
+            return;
+          }
           const watchId = Array.from(failedSet!)[0] || failedYtTrack.ytVideoId || failedVideoId;
           engineRef.current?.pause();
           setIsPlaying(false);
@@ -2981,13 +3087,15 @@ export default function App() {
   );
 
   const prefetchTrack = useCallback(
-    (track: Track) => {
+    (track: Track, allowAudioBytes = true) => {
       if (track.sourceType !== 'stream') return;
       const cachedPatch = resolvedTrackCacheRef.current.get(track.id);
       const effectiveTrack: Track = cachedPatch ? { ...track, ...cachedPatch } : track;
       if (effectiveTrack.streamUrl) {
-        engineRef.current?.preloadTrack(effectiveTrack);
-        void cacheTempAudioTrack(effectiveTrack);
+        if (allowAudioBytes) {
+          engineRef.current?.preloadTrack(effectiveTrack);
+          void cacheTempAudioTrack(effectiveTrack);
+        }
         return;
       }
       if (!isCapacitorNative() && effectiveTrack.ytVideoId) {
@@ -3020,8 +3128,11 @@ export default function App() {
             persistResolvedCacheEntry(effectiveTrack.id, patch);
             const patched: Track = { ...effectiveTrack, ...patch };
             patchTrackEverywhere(patched);
-            engineRef.current?.preloadTrack(patched);
-            // On mobile web, upgrade active YouTube playback early so leaving the app keeps playing
+            if (allowAudioBytes) {
+              engineRef.current?.preloadTrack(patched);
+              void cacheTempAudioTrack(patched);
+            }
+            // On mobile web, upgrade active YouTube playback at any time so leaving the app keeps playing
             const isMobileBrowser =
               !isCapacitorNative() &&
               typeof navigator !== 'undefined' &&
@@ -3030,8 +3141,7 @@ export default function App() {
             if (
               isMobileBrowser &&
               currentTrackIdRef.current === patched.id &&
-              engineRef.current?.getActiveMode() === 'youtube' &&
-              (engineRef.current.getCurrentTimeSec() || 0) <= 3.5
+              engineRef.current?.getActiveMode() === 'youtube'
             ) {
               engineRef.current.tryUpgradeToDirectStream(patched);
             }
@@ -3040,8 +3150,9 @@ export default function App() {
         return;
       }
       void fetchResolvedTrackPatch(effectiveTrack).then((patched) => {
-        if (patched) {
+        if (patched && allowAudioBytes) {
           engineRef.current?.preloadTrack(patched);
+          void cacheTempAudioTrack(patched);
         }
       });
     },
@@ -3079,19 +3190,18 @@ export default function App() {
             adaptedUrl !== effectiveTrack.streamUrl
               ? { ...effectiveTrack, streamUrl: adaptedUrl }
               : effectiveTrack;
-          // Play from temp anti-cut cache instantly when already available (zero buffer / survives tunnels)
-          void getTempCachedAudioUrl(adaptedTrack.id).then((tempUrl) => {
-            if (currentTrackIdRef.current !== track.id) return;
-            if (tempUrl) {
-              engineRef.current?.loadTrack(
-                { ...adaptedTrack, streamUrl: tempUrl, formatLabel: `${adaptedTrack.formatLabel} · Caché` },
-                autoPlay,
-              );
-              return;
-            }
-            engineRef.current?.loadTrack(adaptedTrack, autoPlay);
-            void cacheTempAudioTrack(adaptedTrack);
-          });
+          // Use synchronous in-memory blob lookup so mobile background `ended` -> `play()`
+          // stays synchronous and is never blocked by an async CacheStorage promise!
+          const syncTempUrl = getTempCachedAudioUrlSync(adaptedTrack.id);
+          if (syncTempUrl) {
+            engine.loadTrack(
+              { ...adaptedTrack, streamUrl: syncTempUrl, formatLabel: `${adaptedTrack.formatLabel} · Caché` },
+              autoPlay,
+            );
+            return;
+          }
+          engine.loadTrack(adaptedTrack, autoPlay);
+          void cacheTempAudioTrack(adaptedTrack);
           return;
         }
         engine.loadTrack(effectiveTrack, autoPlay);
@@ -3103,17 +3213,32 @@ export default function App() {
         typeof navigator !== 'undefined' &&
         (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
           (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+      const isHiddenNow = typeof document !== 'undefined' && document.hidden;
 
       if (effectiveTrack.ytVideoId && !native) {
         if (isMobileBrowser && autoPlay) {
-          // On mobile web, give direct <audio> a quick head-start so background playback won't pause
+          // While backgrounded, never fall back to a YouTube iframe (mobile OS mutes it immediately).
+          if (isHiddenNow) {
+            void fetchResolvedTrackPatch(effectiveTrack).then((patched) => {
+              if (currentTrackIdRef.current !== track.id) return;
+              if (patched?.streamUrl) {
+                engineRef.current?.loadTrack(patched, autoPlay);
+              } else if (isPlayingRef.current && bgSkipStreakRef.current < 4) {
+                bgSkipStreakRef.current += 1;
+                advanceRef.current('next', true);
+              }
+            });
+            return;
+          }
+          // In foreground on mobile web, give direct <audio> extra headroom so fewer songs land on YouTube iframe.
           let settled = false;
           const fallbackTimer = window.setTimeout(() => {
             if (settled) return;
             settled = true;
             if (currentTrackIdRef.current !== track.id) return;
+            if (typeof document !== 'undefined' && document.hidden) return;
             engineRef.current?.loadTrack(effectiveTrack, autoPlay);
-          }, 950);
+          }, 2400);
           void fetchResolvedTrackPatch(effectiveTrack).then((patched) => {
             if (currentTrackIdRef.current !== track.id) {
               window.clearTimeout(fallbackTimer);
@@ -3124,8 +3249,11 @@ export default function App() {
               window.clearTimeout(fallbackTimer);
               if (patched?.streamUrl) {
                 engineRef.current?.loadTrack(patched, autoPlay);
-              } else {
+              } else if (!(typeof document !== 'undefined' && document.hidden)) {
                 engineRef.current?.loadTrack(effectiveTrack, autoPlay);
+              } else if (isPlayingRef.current && bgSkipStreakRef.current < 4) {
+                bgSkipStreakRef.current += 1;
+                advanceRef.current('next', true);
               }
             } else if (patched?.streamUrl && engineRef.current?.getActiveMode() === 'youtube') {
               engineRef.current.tryUpgradeToDirectStream(patched);
@@ -3150,8 +3278,11 @@ export default function App() {
         if (currentTrackIdRef.current !== track.id) return;
         if (patched) {
           engineRef.current?.loadTrack(patched, autoPlay);
-        } else if (effectiveTrack.ytVideoId) {
+        } else if (effectiveTrack.ytVideoId && !isHiddenNow) {
           engineRef.current?.loadTrack(effectiveTrack, autoPlay);
+        } else if (isHiddenNow && isPlayingRef.current && bgSkipStreakRef.current < 4) {
+          bgSkipStreakRef.current += 1;
+          advanceRef.current('next', true);
         }
       });
     },
@@ -3217,11 +3348,17 @@ export default function App() {
       }
     }
 
-    // Preload only the immediate next track in the active queue (saves battery and mobile data)
+    // Always pre-resolve the tiny JSON stream URL for the next 2 tracks so background
+    // track changes can call audio.play() synchronously without waiting on network lookups.
+    const allowBytes = shouldAllowTempPreload();
     const next1 = queue[idx + 1];
-    if (next1 && shouldAllowTempPreload()) {
-      prefetchTrack(next1);
-      prefetchLyricsForTrack(next1);
+    const next2 = queue[idx + 2];
+    if (next1) {
+      prefetchTrack(next1, allowBytes);
+      if (allowBytes) prefetchLyricsForTrack(next1);
+    }
+    if (next2) {
+      prefetchTrack(next2, false);
     }
   }, [streamSessionTracks, libraryTracks, prefetchTrack]);
 
@@ -3607,8 +3744,8 @@ export default function App() {
   );
 
   const extendRadioQueue = useCallback(
-    async (seedTrack: Track, replaceAfterCurrent = false) => {
-      if (radioExtendInFlightRef.current || !seedTrack?.artist) return;
+    async (seedTrack: Track, replaceAfterCurrent = false, autoPlayNext = false) => {
+      if (radioExtendInFlightRef.current || !seedTrack?.artist) return false;
       radioExtendInFlightRef.current = true;
       infiniteRadioSeedRef.current = seedTrack;
       try {
@@ -3628,10 +3765,10 @@ export default function App() {
         if (mood && mood !== 'auto') params.set('mood', mood);
 
         const res = await fetch(`/api/music/radio?${params.toString()}`);
-        if (!res.ok) return;
+        if (!res.ok) return false;
         const data = (await res.json()) as { tracks?: Track[] };
         const incoming = Array.isArray(data.tracks) ? data.tracks : [];
-        if (incoming.length === 0) return;
+        if (incoming.length === 0) return false;
 
         const favSet = new Set(favoriteIds);
         const favTracks = allKnownTracks.filter((t) => favSet.has(t.id));
@@ -3644,20 +3781,31 @@ export default function App() {
           feedback: discoveryFeedbackRef.current,
           playedIds,
         });
-        if (blended.length === 0) return;
+        if (blended.length === 0) return false;
 
         const nextQueue = replaceAfterCurrent
           ? [seedTrack, ...blended]
           : [...playbackQueueRef.current, ...blended];
         playbackQueueRef.current = nextQueue;
         startTransition(() => setStreamSessionTracks(nextQueue));
+
+        if (autoPlayNext && currentTrackIdRef.current === seedTrack.id) {
+          const firstNext = blended[0];
+          currentTrackIdRef.current = firstNext.id;
+          setCurrentTrackId(firstNext.id);
+          setCurrentTimeSec(0);
+          resolveAndLoadTrack(firstNext, true);
+          setIsPlaying(true);
+        }
+        return true;
       } catch {
         // Ignore silent radio extend error
+        return false;
       } finally {
         radioExtendInFlightRef.current = false;
       }
     },
-    [allKnownTracks, favoriteIds],
+    [allKnownTracks, favoriteIds, resolveAndLoadTrack],
   );
 
   const handleStartRadio = useCallback(
@@ -3745,8 +3893,13 @@ export default function App() {
 
       if (nextIndex === null) {
         const seed = currentTrackRef.current ?? infiniteRadioSeedRef.current;
-        if (autoAdvance && seed) {
-          void extendRadioQueue(seed, false);
+        if (autoAdvance && seed && seed.sourceType === 'stream') {
+          void extendRadioQueue(seed, false, true).then((extended) => {
+            if (!extended && currentTrackIdRef.current === seed.id) {
+              setIsPlaying(false);
+            }
+          });
+          return;
         }
         setIsPlaying(false);
         return;
