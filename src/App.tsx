@@ -30,6 +30,7 @@ import {
   ListPlus,
   Loader2,
   Menu,
+  MessageCircle,
   Pause,
   Pencil,
   Play,
@@ -45,7 +46,6 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { SonataAudioEngine } from './audio/engine';
 import { DEFAULT_PLAYLISTS } from './data/catalog';
 import { DesktopStartupSplash } from './components/DesktopStartupSplash';
-import { ExploreView } from './components/ExploreView';
 import { HomeView, type HomeFeedData } from './components/HomeView';
 import { SeasonalBackdrop } from './components/SeasonalBackdrop';
 import {
@@ -65,6 +65,7 @@ import {
 import { SpectrumVisualizer } from './components/SpectrumVisualizer';
 import { TrackList } from './components/TrackList';
 import { TransportBar } from './components/TransportBar';
+import type { GlobalSleepTimerMode } from './components/SleepTimerModal';
 
 const AboutView = lazy(() => import('./components/AboutView').then((m) => ({ default: m.AboutView })));
 const AlbumView = lazy(() => import('./components/AlbumView').then((m) => ({ default: m.AlbumView })));
@@ -73,10 +74,14 @@ const ArtistView = lazy(() => import('./components/ArtistView').then((m) => ({ d
 const AuthModal = lazy(() => import('./components/AuthModal').then((m) => ({ default: m.AuthModal })));
 const DownloadsPortalView = lazy(() => import('./components/DownloadsPortalView').then((m) => ({ default: m.DownloadsPortalView })));
 const EqualizerPanel = lazy(() => import('./components/EqualizerPanel').then((m) => ({ default: m.EqualizerPanel })));
+const ExploreView = lazy(() => import('./components/ExploreView').then((m) => ({ default: m.ExploreView })));
 const loadLyricsView = () => import('./components/LyricsView');
 const LyricsView = lazy(() => loadLyricsView().then((m) => ({ default: m.LyricsView })));
 const OfflineDownloadsView = lazy(() => import('./components/OfflineDownloadsView').then((m) => ({ default: m.OfflineDownloadsView })));
 const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+const ShareCardModal = lazy(() => import('./components/ShareCardModal').then((m) => ({ default: m.ShareCardModal })));
+const SharedLinkBanner = lazy(() => import('./components/SharedLinkBanner').then((m) => ({ default: m.SharedLinkBanner })));
+const SleepTimerModal = lazy(() => import('./components/SleepTimerModal').then((m) => ({ default: m.SleepTimerModal })));
 const loadStatsView = () => import('./components/StatsView');
 const StatsView = lazy(() => loadStatsView().then((m) => ({ default: m.StatsView })));
 const TogetherView = lazy(() => import('./components/TogetherView').then((m) => ({ default: m.TogetherView })));
@@ -87,6 +92,16 @@ const TvPairMobileModal = lazy(() =>
   import('./components/TvPairMobileModal').then((m) => ({ default: m.TvPairMobileModal })),
 );
 import { MobileSheetController } from './utils/mobileSheetController';
+import type { FriendInviteBannerState } from './components/SharedLinkBanner';
+import {
+  PENDING_FRIEND_INVITE_KEY,
+  buildPlaylistWhatsAppText,
+  buildTrackWhatsAppText,
+  normalizeFriendCodeParam,
+  openWhatsAppShare,
+  parseSharedPlaylistParams,
+  type SharedPlaylistPayload,
+} from './utils/shareLinks';
 import {
   FIREBASE_DATABASE_ID,
   FIREBASE_PROJECT_ID,
@@ -97,7 +112,9 @@ import {
 import {
   ensureAndLoadUserCloudData,
   loadFullDailyPlayLogs,
+  lookupUserForFriend,
   publishFriendIdentity,
+  sendFriendRequest,
   subscribeIncomingFriendRequests,
   subscribeIncomingInvites,
   getTogetherServerNowMs,
@@ -884,6 +901,10 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudSyncError, setCloudSyncError] = useState('');
+  const [friendInviteBanner, setFriendInviteBanner] = useState<FriendInviteBannerState | null>(null);
+  const [sharedTrackBanner, setSharedTrackBanner] = useState<Track | null>(null);
+  const [sharedPlaylistBanner, setSharedPlaylistBanner] = useState<SharedPlaylistPayload | null>(null);
+  const processingFriendCodeRef = useRef<string | null>(null);
   const [listeningEvents, setListeningEvents] = useState<ListeningEvent[]>(() =>
     loadInitialListeningEvents(),
   );
@@ -1088,6 +1109,71 @@ export default function App() {
   const mobileSheetHandleRef = useRef<HTMLDivElement | null>(null);
   const mobileFooterElRef = useRef<HTMLElement | null>(null);
   const mobileSheetCtrlRef = useRef<MobileSheetController | null>(null);
+
+  // Global Sleep Timer (Audio Pro) & Share Card modal state
+  const [sleepTimerMode, setSleepTimerMode] = useState<GlobalSleepTimerMode>({ kind: 'off' });
+  const [sleepRemainingMs, setSleepRemainingMs] = useState(0);
+  const [sleepTimerModalOpen, setSleepTimerModalOpen] = useState(false);
+  const [shareCardTrack, setShareCardTrack] = useState<Track | null>(null);
+  const sleepTimerModeRef = useRef<GlobalSleepTimerMode>(sleepTimerMode);
+  sleepTimerModeRef.current = sleepTimerMode;
+
+  const clearSleepTimer = useCallback(() => {
+    setSleepTimerMode({ kind: 'off' });
+    setSleepRemainingMs(0);
+    engineRef.current?.setSleepFadeScale(1);
+  }, []);
+
+  const handleSetSleepMinutes = useCallback((minutes: number) => {
+    const endAtMs = Date.now() + Math.max(1, minutes) * 60_000;
+    setSleepTimerMode({ kind: 'minutes', minutes, endAtMs });
+    setSleepRemainingMs(Math.max(1, minutes) * 60_000);
+    engineRef.current?.setSleepFadeScale(1);
+  }, []);
+
+  const handleSetSleepEndOfTrack = useCallback(() => {
+    setSleepTimerMode({ kind: 'end-of-track' });
+    setSleepRemainingMs(0);
+    engineRef.current?.setSleepFadeScale(1);
+  }, []);
+
+  useEffect(() => {
+    if (sleepTimerMode.kind !== 'minutes') return;
+    const endAt = sleepTimerMode.endAtMs;
+    const tick = () => {
+      const rem = endAt - Date.now();
+      if (rem <= 0) {
+        engineRef.current?.pause();
+        setIsPlaying(false);
+        engineRef.current?.setSleepFadeScale(1);
+        setSleepTimerMode({ kind: 'off' });
+        setSleepRemainingMs(0);
+        return;
+      }
+      setSleepRemainingMs(rem);
+      // Gentle 12-second fade-out before pausing
+      if (rem <= 12_000) {
+        const ratio = Math.max(0.02, rem / 12_000);
+        engineRef.current?.setSleepFadeScale(ratio * ratio);
+      } else {
+        engineRef.current?.setSleepFadeScale(1);
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 500);
+    return () => window.clearInterval(id);
+  }, [sleepTimerMode]);
+
+  const sleepTimerLabel = useMemo(() => {
+    if (sleepTimerMode.kind === 'end-of-track') return 'Fin';
+    if (sleepTimerMode.kind === 'minutes' && sleepRemainingMs > 0) {
+      const totalSec = Math.ceil(sleepRemainingMs / 1000);
+      const mins = Math.floor(totalSec / 60);
+      const secs = totalSec % 60;
+      return `${mins}:${String(secs).padStart(2, '0')}`;
+    }
+    return null;
+  }, [sleepTimerMode, sleepRemainingMs]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1778,6 +1864,179 @@ export default function App() {
     allKnownTracks,
     listeningEvents,
   };
+
+  // Parse incoming share links (?friend=, ?track=, ?playlist=) once on boot
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const friendParam = normalizeFriendCodeParam(params.get('friend'));
+    const fromParam = params.get('from')?.trim().slice(0, 50) || null;
+    const trackParam = params.get('track')?.trim() || '';
+    const ytParam = params.get('yt')?.trim() || '';
+    const titleParam = params.get('title')?.trim().slice(0, 100) || '';
+    const artistParam = params.get('artist')?.trim().slice(0, 80) || '';
+    const albumParam = params.get('album')?.trim().slice(0, 80) || '';
+    const coverParam = params.get('cover')?.trim() || '';
+    const playlistParam = params.get('playlist')?.trim() || '';
+    const tracksParam = params.get('tracks')?.trim() || '';
+
+    let mutatedUrl = false;
+    if (friendParam) {
+      try {
+        localStorage.setItem(
+          PENDING_FRIEND_INVITE_KEY,
+          JSON.stringify({ code: friendParam, fromName: fromParam, savedAt: Date.now() }),
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      setFriendInviteBanner({
+        code: friendParam,
+        fromName: fromParam,
+        status: 'needs_auth',
+      });
+      params.delete('friend');
+      params.delete('from');
+      mutatedUrl = true;
+    } else {
+      try {
+        const rawPending = localStorage.getItem(PENDING_FRIEND_INVITE_KEY);
+        if (rawPending) {
+          const parsed = JSON.parse(rawPending) as { code?: string; fromName?: string | null; savedAt?: number };
+          const code = normalizeFriendCodeParam(parsed?.code);
+          if (code && (!parsed.savedAt || Date.now() - parsed.savedAt < 86_400_000)) {
+            setFriendInviteBanner({
+              code,
+              fromName: typeof parsed.fromName === 'string' ? parsed.fromName : null,
+              status: 'needs_auth',
+            });
+          } else {
+            localStorage.removeItem(PENDING_FRIEND_INVITE_KEY);
+          }
+        }
+      } catch {
+        // Ignore malformed cache
+      }
+    }
+
+    if ((trackParam || ytParam) && titleParam) {
+      const validYt = /^[A-Za-z0-9_-]{8,16}$/.test(ytParam) ? ytParam : undefined;
+      const safeCover = /^https:\/\//i.test(coverParam) ? coverParam : '/pwa-512x512.png';
+      setSharedTrackBanner({
+        id: validYt ? `yt-${validYt}` : trackParam || `shared-${Date.now()}`,
+        title: titleParam,
+        artist: artistParam || 'Artista',
+        album: albumParam || titleParam,
+        genre: 'Música',
+        year: new Date().getFullYear(),
+        durationSec: 210,
+        coverUrl: safeCover,
+        sourceType: 'stream',
+        streamProvider: 'YouTube Music',
+        isPreview: false,
+        formatLabel: 'HD',
+        sampleRateLabel: 'Audio HD · Completa',
+        ...(validYt ? { ytVideoId: validYt } : {}),
+      });
+      params.delete('track');
+      params.delete('yt');
+      params.delete('title');
+      params.delete('artist');
+      params.delete('album');
+      params.delete('cover');
+      mutatedUrl = true;
+    }
+
+    if (playlistParam && tracksParam) {
+      const parsedPlaylist = parseSharedPlaylistParams(playlistParam, tracksParam);
+      if (parsedPlaylist) {
+        setSharedPlaylistBanner(parsedPlaylist);
+      }
+      params.delete('playlist');
+      params.delete('tracks');
+      params.delete('cover');
+      mutatedUrl = true;
+    }
+
+    if (mutatedUrl) {
+      const nextQs = params.toString();
+      const nextUrl = `${window.location.pathname}${nextQs ? `?${nextQs}` : ''}${window.location.hash}`;
+      try {
+        window.history.replaceState({}, '', nextUrl);
+      } catch {
+        // Ignore history restriction
+      }
+    }
+  }, []);
+
+  // Automatically process pending friend invite once signed in
+  useEffect(() => {
+    if (!authReady || !currentUser || !friendInviteBanner) return;
+    if (friendInviteBanner.status !== 'needs_auth') return;
+    const code = friendInviteBanner.code;
+    if (processingFriendCodeRef.current === code) return;
+    processingFriendCodeRef.current = code;
+
+    let cancelled = false;
+    setFriendInviteBanner((prev) => (prev ? { ...prev, status: 'adding' } : prev));
+
+    void (async () => {
+      try {
+        const target = await lookupUserForFriend(code);
+        if (cancelled) return;
+        if (!target) {
+          try {
+            localStorage.removeItem(PENDING_FRIEND_INVITE_KEY);
+          } catch {
+            // ignore
+          }
+          setFriendInviteBanner({
+            code,
+            fromName: friendInviteBanner.fromName,
+            status: 'error',
+            message: 'No encontramos esa cuenta todavía. Pídele a tu amigo que abra MeloDix una vez.',
+          });
+          return;
+        }
+        const outcome = await sendFriendRequest(currentUser, target);
+        if (cancelled) return;
+        try {
+          localStorage.removeItem(PENDING_FRIEND_INVITE_KEY);
+        } catch {
+          // ignore
+        }
+        const messages: Record<typeof outcome, string> = {
+          sent: `Solicitud de amistad enviada a ${target.displayName}.`,
+          accepted_mutual: `¡Conectados! Ya sois amigos con ${target.displayName}.`,
+          already_friends: `${target.displayName} ya está en tu lista de amigos.`,
+          already_pending: `Ya tienes una solicitud pendiente con ${target.displayName}.`,
+        };
+        setFriendInviteBanner({
+          code,
+          fromName: target.displayName,
+          status: outcome,
+          message: messages[outcome],
+        });
+      } catch (err) {
+        if (cancelled) return;
+        try {
+          localStorage.removeItem(PENDING_FRIEND_INVITE_KEY);
+        } catch {
+          // ignore
+        }
+        setFriendInviteBanner({
+          code,
+          fromName: friendInviteBanner.fromName,
+          status: 'error',
+          message: err instanceof Error ? err.message : 'No se pudo completar la solicitud de amistad.',
+        });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, currentUser, friendInviteBanner]);
 
   // Subscribe to Firebase Auth & hydrate cross-device state
   useEffect(() => {
@@ -3954,7 +4213,17 @@ export default function App() {
   );
 
   useEffect(() => {
-    advanceRef.current = handleStepTrack;
+    advanceRef.current = (direction, autoAdvance) => {
+      if (direction === 'next' && autoAdvance && sleepTimerModeRef.current.kind === 'end-of-track') {
+        engineRef.current?.pause();
+        setIsPlaying(false);
+        engineRef.current?.setSleepFadeScale(1);
+        setSleepTimerMode({ kind: 'off' });
+        setSleepRemainingMs(0);
+        return;
+      }
+      handleStepTrack(direction, autoAdvance);
+    };
   }, [handleStepTrack]);
 
   const handleTogglePlay = () => {
@@ -5206,6 +5475,7 @@ export default function App() {
                 }}
               />
             ) : renderedMainView.type === 'explore' ? (
+              <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <ExploreView
                 initialFeed={homeFeed}
                 externalSearchRequest={exploreSearchRequest}
@@ -5234,6 +5504,7 @@ export default function App() {
                 onOpenAlbum={openAlbum}
                 onRefreshFeed={loadFeed}
               />
+              </Suspense>
             ) : renderedMainView.type === 'artist' ? (
               <Suspense fallback={<div className="h-64 rounded-2xl border border-[#2C204A] bg-[#140E24] animate-pulse" />}>
               <ArtistView
@@ -5345,6 +5616,9 @@ export default function App() {
                   handleUpdateAudioProConfig({ canvasBackground: !audioProConfig.canvasBackground })
                 }
                 getAudioEnergy={handleGetAudioEnergy}
+                onOpenSleepTimer={() => setSleepTimerModalOpen(true)}
+                sleepTimerLabel={sleepTimerLabel}
+                onShareTrack={(tr) => setShareCardTrack(tr)}
               />
               </Suspense>
             ) : renderedMainView.type === 'together' ? (
@@ -6210,14 +6484,29 @@ export default function App() {
                             </button>
 
                             {activePlaylist && (
-                              <button
-                                type="button"
-                                onClick={() => setEditingPlaylistId(activePlaylist.id)}
-                                className="inline-flex items-center gap-2 rounded-full border border-[#352759] bg-[#140E24] hover:bg-[#1E1538] px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#E6E0F8] transition-colors"
-                              >
-                                <Pencil className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
-                                <span>Editar</span>
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={filteredTracks.length === 0}
+                                  onClick={() =>
+                                    openWhatsAppShare(
+                                      buildPlaylistWhatsAppText(activePlaylist.name, filteredTracks),
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-2 rounded-full border border-emerald-500/35 bg-emerald-500/12 hover:bg-emerald-500/22 disabled:opacity-45 px-3.5 py-2 text-xs sm:text-sm font-semibold text-emerald-200 transition-colors"
+                                >
+                                  <MessageCircle className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+                                  <span>Compartir</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingPlaylistId(activePlaylist.id)}
+                                  className="inline-flex items-center gap-2 rounded-full border border-[#352759] bg-[#140E24] hover:bg-[#1E1538] px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#E6E0F8] transition-colors"
+                                >
+                                  <Pencil className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+                                  <span>Editar</span>
+                                </button>
+                              </>
                             )}
 
                             <button
@@ -6410,6 +6699,8 @@ export default function App() {
         onSheetDragBegin={handleMobileSheetDragBegin}
         onSheetDragMove={handleMobileSheetDragMove}
         onSheetDragEnd={handleMobileSheetDragEnd}
+        onOpenSleepTimer={() => setSleepTimerModalOpen(true)}
+        sleepTimerLabel={sleepTimerLabel}
       />
       </div>
 
@@ -6495,6 +6786,9 @@ export default function App() {
                 onSheetDragBegin={handleMobileSheetDragBegin}
                 onSheetDragMove={handleMobileSheetDragMove}
                 onSheetDragEnd={handleMobileSheetDragEnd}
+                onOpenSleepTimer={() => setSleepTimerModalOpen(true)}
+                sleepTimerLabel={sleepTimerLabel}
+                onShareTrack={(tr) => setShareCardTrack(tr)}
               />
             </Suspense>
           </div>
@@ -6570,8 +6864,79 @@ export default function App() {
           onOpenDownloads={() => navigateTo({ type: 'portal' })}
         />
       </Suspense>
+      {sleepTimerModalOpen && (
+        <Suspense fallback={null}>
+          <SleepTimerModal
+            open={sleepTimerModalOpen}
+            mode={sleepTimerMode}
+            remainingMs={sleepRemainingMs}
+            hasTrack={Boolean(currentTrack)}
+            onSelectMinutes={handleSetSleepMinutes}
+            onSelectEndOfTrack={handleSetSleepEndOfTrack}
+            onClear={clearSleepTimer}
+            onClose={() => setSleepTimerModalOpen(false)}
+          />
+        </Suspense>
+      )}
+      {shareCardTrack && (
+        <Suspense fallback={null}>
+          <ShareCardModal
+            open={Boolean(shareCardTrack)}
+            initialKind="track"
+            userName={currentUser?.displayName ?? currentUser?.email?.split('@')[0] ?? null}
+            track={shareCardTrack}
+            onClose={() => setShareCardTrack(null)}
+          />
+        </Suspense>
+      )}
       <QuickWebInstallModal />
       <OfflineIndicator />
+      {(friendInviteBanner || sharedTrackBanner || sharedPlaylistBanner) && (
+        <Suspense fallback={null}>
+          <SharedLinkBanner
+            friendInvite={friendInviteBanner}
+            sharedTrack={sharedTrackBanner}
+            sharedPlaylist={sharedPlaylistBanner}
+            onSignInForFriend={() => setAuthModalOpen(true)}
+            onOpenTogether={() => {
+              setFriendInviteBanner(null);
+              navigateTo({ type: 'together' });
+            }}
+            onDismissFriend={() => {
+              setFriendInviteBanner(null);
+              try {
+                localStorage.removeItem(PENDING_FRIEND_INVITE_KEY);
+              } catch {
+                // ignore
+              }
+            }}
+            onPlaySharedTrack={(track) => {
+              setSavedStreamTracks((prev) =>
+                prev.some((t) => t.id === track.id) ? prev : [track, ...prev],
+              );
+              playSpecificTrack(track, [track], true);
+              setSharedTrackBanner(null);
+            }}
+            onShareTrackWhatsApp={(track) => openWhatsAppShare(buildTrackWhatsAppText(track))}
+            onDismissTrack={() => setSharedTrackBanner(null)}
+            onPlaySharedPlaylist={(payload) => {
+              if (payload.tracks.length > 0) {
+                playSpecificTrack(payload.tracks[0], payload.tracks, false);
+              }
+              setSharedPlaylistBanner(null);
+            }}
+            onSaveSharedPlaylist={(payload) => {
+              handleImportPlaylist(
+                payload.name,
+                'Playlist compartida desde enlace de MeloDix',
+                payload.tracks,
+              );
+              setSharedPlaylistBanner(null);
+            }}
+            onDismissPlaylist={() => setSharedPlaylistBanner(null)}
+          />
+        </Suspense>
+      )}
 
       {libraryActionSheet && (() => {
         const sheetOfflineCount = libraryActionSheet.tracks.filter((t) =>

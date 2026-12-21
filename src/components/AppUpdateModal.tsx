@@ -124,6 +124,12 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
         const data = (await res.json()) as ReleaseUpdateInfo | null;
         if (cancelled || !data || typeof data.version !== 'string' || !data.version.trim()) return;
         if (isNewerVersion(data.version, currentVersion)) {
+          if (isElectron || isAndroidNative) {
+            const target = pickPlatformDownload(data, {
+              isPortable: Boolean(desktopBridge?.isPortable),
+            });
+            if (!target.isDirectAsset) return;
+          }
           setReleaseUpdate(data);
         }
       } catch {

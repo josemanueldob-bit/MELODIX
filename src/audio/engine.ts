@@ -150,6 +150,7 @@ export class SonataAudioEngine {
   private crossfadeSec = 0;
   private skipSilence = false;
   private crossfadeGainScale = 1;
+  private sleepFadeScale = 1;
   private pendingCrossfadeIn = false;
   private crossfadeInStartMs = 0;
   private crossfadeInDurationMs = 0;
@@ -642,7 +643,9 @@ export class SonataAudioEngine {
         this.attachRemoteListeners(el);
         this.remoteAudioEl = el;
       }
-      this.remoteAudioEl.volume = this.muted ? 0 : this.volume * this.crossfadeGainScale;
+      this.remoteAudioEl.volume = this.muted
+        ? 0
+        : this.volume * this.crossfadeGainScale * this.sleepFadeScale;
       return this.remoteAudioEl;
     }
 
@@ -708,7 +711,9 @@ export class SonataAudioEngine {
 
   private syncYtPlayerSettings(): void {
     if (!this.ytPlayer || !this.ytReady) return;
-    const vol = this.muted ? 0 : Math.round(this.volume * this.crossfadeGainScale * 100);
+    const vol = this.muted
+      ? 0
+      : Math.round(this.volume * this.crossfadeGainScale * this.sleepFadeScale * 100);
     if (this.lastYtVolume !== vol) {
       this.lastYtVolume = vol;
       this.ytPlayer.setVolume(vol);
@@ -1149,7 +1154,7 @@ export class SonataAudioEngine {
   private applyEffectiveOutputVolume(scale = this.crossfadeGainScale): void {
     const clampedScale = Math.max(0, Math.min(1, scale));
     this.crossfadeGainScale = clampedScale;
-    const effective = this.muted ? 0 : this.volume * clampedScale;
+    const effective = this.muted ? 0 : this.volume * clampedScale * this.sleepFadeScale;
     if (hasNativeAudioPlayer()) {
       nativeAudioSetVolume(effective);
     }
@@ -1165,6 +1170,11 @@ export class SonataAudioEngine {
     if (this.ytPlayer && this.ytReady) {
       this.syncYtPlayerSettings();
     }
+  }
+
+  public setSleepFadeScale(scale: number): void {
+    this.sleepFadeScale = Math.max(0, Math.min(1, Number.isFinite(scale) ? scale : 1));
+    this.applyEffectiveOutputVolume(this.crossfadeGainScale);
   }
 
   public setVolume(volume: number): void {

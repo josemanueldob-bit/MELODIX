@@ -164,6 +164,16 @@ async function createAppWindow() {
     return { action: 'deny' };
   });
 
+  // Packaged desktop always serves fresh files from the local server.
+  // Clearing serviceworkers + HTTP cache prevents old installed versions from staying stuck on localhost.
+  try {
+    const ses = mainWindow.webContents.session;
+    await ses.clearStorageData({ storages: ['serviceworkers', 'cachestorage'] });
+    await ses.clearCache();
+  } catch {
+    // Ignore cache clear failures and continue startup
+  }
+
   await mainWindow.loadURL(`http://localhost:${port}/`);
 }
 

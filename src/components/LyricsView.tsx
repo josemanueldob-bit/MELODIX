@@ -32,6 +32,7 @@ import {
   Maximize2,
   MicVocal,
   Minimize2,
+  Moon,
   MoreHorizontal,
   MoreVertical,
   Music,
@@ -42,6 +43,7 @@ import {
   Repeat,
   Repeat1,
   Search,
+  Share2,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -142,6 +144,9 @@ interface LyricsViewProps {
   onSheetDragBegin?: (mode: 'up' | 'down', clientY: number) => void;
   onSheetDragMove?: (clientY: number) => void;
   onSheetDragEnd?: (clientY: number | null, cancelled: boolean) => void;
+  onOpenSleepTimer?: () => void;
+  sleepTimerLabel?: string | null;
+  onShareTrack?: (track: Track) => void;
 }
 
 export function LyricsView({
@@ -180,6 +185,9 @@ export function LyricsView({
   onSheetDragBegin,
   onSheetDragMove,
   onSheetDragEnd,
+  onOpenSleepTimer,
+  sleepTimerLabel = null,
+  onShareTrack,
 }: LyricsViewProps) {
   const liveClockSec = usePlaybackTimeSec('exact', sheetEngaged && currentTimeSecProp === undefined);
   const currentTimeSec = currentTimeSecProp ?? liveClockSec;
@@ -1550,7 +1558,7 @@ export function LyricsView({
                               }
                             : undefined
                         }
-                        className={`w-full min-w-0 max-w-full text-left break-words transition-all duration-300 ${
+                        className={`w-full min-w-0 max-w-full text-left break-words transition-[transform,opacity,color] duration-300 ${
                           isActive
                             ? `${mobileActiveSizeClass} text-white font-bold scale-[1.015] origin-left`
                             : `${mobileIdleSizeClass} text-white font-medium hover:opacity-95`
@@ -1982,6 +1990,41 @@ export function LyricsView({
               >
                 <FileText className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
                 <span>Exportar letra (.lrc)</span>
+              </button>
+            )}
+
+            {onShareTrack && (
+              <button
+                type="button"
+                onClick={() => {
+                  onShareTrack(track);
+                  setMenuOpen(false);
+                }}
+                className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-[#E9D5FF] hover:bg-white/10 transition-colors text-left"
+              >
+                <Share2 className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+                <span>Compartir tarjeta (Historia / Post)</span>
+              </button>
+            )}
+
+            {onOpenSleepTimer && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenSleepTimer();
+                  setMenuOpen(false);
+                }}
+                className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-[#E9D5FF] hover:bg-white/10 transition-colors text-left"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Moon className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+                  <span>Temporizador de apagado</span>
+                </span>
+                {sleepTimerLabel && (
+                  <span className="font-mono text-[10px] font-semibold text-[#FFD98A] tabular-nums">
+                    {sleepTimerLabel}
+                  </span>
+                )}
               </button>
             )}
 
@@ -2417,7 +2460,7 @@ export function LyricsView({
                     }
                     className={`group w-full min-w-0 ${
                       isFullscreen ? 'max-w-4xl' : 'max-w-2xl'
-                    } transition-all duration-300 flex items-baseline gap-3 ${originClass} ${
+                    } transition-[transform,opacity] duration-300 flex items-baseline gap-3 ${originClass} ${
                       preferences.lyricsAlign === 'right'
                         ? 'flex-row-reverse text-right'
                         : preferences.lyricsAlign === 'center'

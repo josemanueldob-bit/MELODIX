@@ -3,38 +3,43 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>MeloDix – Reproductor Musical Libre para Android, PC y Web</title>
+    <title>MeloDix – Música gratis sin anuncios para Android, PC y Web</title>
     <meta
       name="description"
-      content="Descarga e instala MeloDix gratis en Android, Windows, macOS, iOS y Web. Reproductor musical GPL-3.0 con catálogo global, letras sincronizadas, ecualizador de 5 bandas, Wrapped y salas en grupo."
+      content="Descarga MeloDix gratis para Android, Windows, Linux y Web. Sin anuncios, con letras sincronizadas, importar listas de Spotify o YouTube, Wrapped y enlaces por WhatsApp."
     />
     <meta name="robots" content="index, follow" />
-    <link rel="canonical" href="https://josemanueldob-bit.github.io/MeloDix/" />
+    <link rel="canonical" href="https://josemanueldob-bit.github.io/MELODIX/" />
     <meta property="og:type" content="website" />
+    <meta property="og:locale" content="es_ES" />
     <meta property="og:site_name" content="MeloDix" />
-    <meta property="og:title" content="MeloDix – Reproductor Musical Libre para Android, PC y Web" />
+    <meta property="og:title" content="MeloDix – Música gratis sin anuncios para Android, PC y Web" />
     <meta
       property="og:description"
-      content="Instala MeloDix gratis o descarga el APK oficial. Catálogo global, letras sincronizadas, ecualizador de 5 bandas y escucha en grupo."
+      content="Instala MeloDix gratis sin anuncios. Importa tus playlists de Spotify o YouTube, canta con letras sincronizadas y añade amigos por WhatsApp."
     />
-    <meta property="og:url" content="https://josemanueldob-bit.github.io/MeloDix/" />
-    <meta property="og:image" content="./pwa-512x512.png" />
+    <meta property="og:url" content="https://josemanueldob-bit.github.io/MELODIX/" />
+    <meta property="og:image" content="./melodix-og.jpg" />
+    <meta property="og:image:width" content="1376" />
+    <meta property="og:image:height" content="768" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="MeloDix – Reproductor Musical Libre" />
+    <meta name="twitter:title" content="MeloDix – Música gratis sin anuncios" />
     <meta
       name="twitter:description"
-      content="Instala MeloDix gratis en Android, Windows, macOS, iOS y Web. Licencia libre GPL-3.0."
+      content="Música gratis en Android, Windows, Linux y Web. Sin anuncios, con letras en vivo, Wrapped y listas compartibles por WhatsApp."
     />
+    <meta name="twitter:image" content="./melodix-og.jpg" />
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "MeloDix",
+        "softwareVersion": "2.0.0",
         "applicationCategory": "MultimediaApplication",
-        "operatingSystem": "Android, Windows, macOS, iOS, Web",
+        "operatingSystem": "Android, Windows, Linux, macOS, iOS, Web",
         "license": "https://www.gnu.org/licenses/gpl-3.0.html",
-        "description": "Reproductor musical de código abierto bajo licencia GNU GPL-3.0 con catálogo global, letras sincronizadas, ecualizador de 5 bandas, Wrapped y salas de escucha en grupo.",
-        "url": "https://josemanueldob-bit.github.io/MeloDix/",
+        "description": "Reproductor musical gratuito sin anuncios con letras sincronizadas, importación de listas de Spotify y YouTube, tarjetas Wrapped para historias, crossfade y salas de escucha en grupo.",
+        "url": "https://josemanueldob-bit.github.io/MELODIX/",
         "offers": {
           "@type": "Offer",
           "price": "0",
@@ -1098,19 +1103,30 @@
         <p class="kicker">Código abierto · Android · Escritorio · Web</p>
         <h1>Tu música libre con <span>MeloDix</span></h1>
         <p class="hero-sub">
-          Reproductor musical gratuito bajo licencia GPL-3.0 con catálogo global, letras sincronizadas, ecualizador de 5 bandas, Wrapped anual y salas para escuchar en grupo.
+          Música gratis sin anuncios en Android, Windows, Linux y Web. Entra a escuchar al instante sin registrarte, importa tus listas de Spotify o YouTube, canta con letras en vivo y comparte canciones o invita amigos por WhatsApp.
         </p>
 
         <div class="hero-actions">
           <button type="button" id="hero-apk-btn" class="btn-primary">
-            <span id="hero-btn-label">Instalar Web App al instante</span>
+            <span id="hero-btn-label">Instalar App al instante</span>
           </button>
           <a href="./" data-player-link class="btn-secondary">
             <span>Abrir reproductor web</span>
           </a>
+          <button type="button" id="hero-wa-share" class="btn-secondary" style="border-color:rgba(52,211,153,0.45);background:rgba(16,185,129,0.12);color:#d1fae5;">
+            <span>Compartir por WhatsApp</span>
+          </button>
         </div>
 
-        <p class="hero-meta">Android 8.0+ · Windows · macOS · iOS · Sin anuncios · GPL-3.0</p>
+        <p class="hero-meta">Gratis y sin anuncios · Android 8.0+ · Windows (.exe) · Linux (.AppImage) · Web</p>
+
+        <div style="margin-top:8px;width:100%;max-width:860px;border-radius:20px;overflow:hidden;border:1px solid rgba(255,255,255,0.12);box-shadow:0 26px 80px rgba(0,0,0,0.68);">
+          <img
+            src="./melodix-og.jpg"
+            alt="MeloDix en móvil y ordenador con reproductor ultravioleta y forma de onda"
+            style="width:100%;height:auto;display:block;aspect-ratio:16/9;object-fit:cover;"
+          />
+        </div>
 
         <div class="metrics">
           <div class="metric-card">
@@ -1144,39 +1160,39 @@
 
         <div class="features-grid">
           <article class="simple-card">
-            <div class="card-icon" aria-hidden="true">♪</div>
-            <h3>Catálogo global y local</h3>
-            <p>Más de 300 artistas de España, Latinoamérica y listas internacionales con álbumes, singles y sesiones completas.</p>
+            <div class="card-icon" aria-hidden="true">⇄</div>
+            <h3>Importa de Spotify y YouTube</h3>
+            <p>Trae tus playlists de Spotify, Apple Music o YouTube Music en segundos, o sube archivos .txt, .csv y .m3u.</p>
           </article>
 
           <article class="simple-card">
             <div class="card-icon" aria-hidden="true">¶</div>
             <h3>Letras sincronizadas</h3>
-            <p>Sigue cada verso en tiempo real con fuentes combinadas, tamaño ampliable (A / A+ / A++) y color adaptativo.</p>
+            <p>Sigue cada verso en tiempo real con tamaño ampliable, fondo adaptativo a la portada y gestos fluidos en móvil.</p>
           </article>
 
           <article class="simple-card">
             <div class="card-icon" aria-hidden="true">≡</div>
-            <h3>Ecualizador de 5 bandas</h3>
-            <p>Motor Web Audio de baja latencia con preajustes (Bass Boost, Vocal, Club) y ajuste manual por frecuencia.</p>
+            <h3>Audio Pro sin cortes</h3>
+            <p>Ecualizador de 5 bandas, crossfade entre canciones, igualador automático de volumen y temporizador de apagado.</p>
           </article>
 
           <article class="simple-card">
             <div class="card-icon" aria-hidden="true">∞</div>
-            <h3>Escuchar Juntos</h3>
-            <p>Crea salas en grupo e invita a tus amigos para reproducir exactamente la misma cola y segundo en vivo.</p>
+            <h3>Amigos por WhatsApp</h3>
+            <p>Envía un enlace directo por WhatsApp para añadiros al instante, compartir playlists o escuchar en salas en vivo.</p>
           </article>
 
           <article class="simple-card">
             <div class="card-icon" aria-hidden="true">★</div>
-            <h3>MeloDix Wrapped</h3>
-            <p>Resumen interactivo con tus horas escuchadas, artistas favoritos y perfil musical guardado en tu cuenta.</p>
+            <h3>Tarjetas Wrapped para historias</h3>
+            <p>Genera tarjetas en formato Historia (9:16) o Post (4:5) de tu año, tu artista #1 o cualquier canción en un toque.</p>
           </article>
 
           <article class="simple-card">
             <div class="card-icon" aria-hidden="true">☁</div>
-            <h3>Nube y archivos locales</h3>
-            <p>Sincroniza playlists con Google o correo electrónico, y carga tus propios archivos MP3, FLAC, WAV y OGG.</p>
+            <h3>Sin registro y modo offline</h3>
+            <p>Escucha al instante sin crear cuenta. Inicia sesión cuando quieras guardar listas en la nube o descargarlas offline.</p>
           </article>
         </div>
       </section>
@@ -1209,7 +1225,7 @@
               <div class="dots" aria-hidden="true">
                 <span></span><span></span><span></span>
               </div>
-              <span class="mock-url">melodix.app · Interfaz v0.4</span>
+              <span class="mock-url">melodix.app · Interfaz v2.0</span>
             </div>
 
             <div class="mock-panel active" id="panel-player">
@@ -1315,8 +1331,8 @@
 
         <div class="dl-panel">
           <div class="dl-panel-head">
-            <h3 id="apk-heading">Instalación rápida y APK Universal v0.4</h3>
-            <p id="apk-sub">Comprobando compilación APK en GitHub Releases...</p>
+            <h3 id="apk-heading">Descarga MeloDix v2.0.0</h3>
+            <p id="apk-sub">Detectando la mejor versión para tu dispositivo...</p>
           </div>
 
           <div id="portal-notice" class="notice-box" role="status"></div>
@@ -1390,14 +1406,15 @@
         <div class="changelog">
           <article class="chg-card">
             <div class="chg-top">
-              <span>v0.4 · Catálogo Global &amp; Portal Web</span>
+              <span>v2.0.0 · Versión actual</span>
               <span>Diciembre 2026</span>
             </div>
-            <h3>Catálogo de España y Latinoamérica + Web oficial e instalación directa</h3>
+            <h3>Tarjetas Wrapped, compartir por WhatsApp, gestos móviles y Audio Pro</h3>
             <ul>
-              <li>Más de 300 artistas verificados de 21 países y 20 géneros oficiales con singles y colaboraciones enlazadas.</li>
-              <li>Web pública independiente en GitHub Pages con instalación instantánea de Web App y descarga automática de APK.</li>
-              <li>Letras sincronizadas ampliadas con tamaño configurable (A / A+ / A++) y diseño optimizado para móvil.</li>
+              <li>Enlaces directos por WhatsApp para añadir amigos al instante, compartir canciones con portada y mandar playlists completas.</li>
+              <li>Tarjetas visuales en formato Historia (9:16) y Post (4:5) de tu Wrapped, artista #1 o canción favorita en un toque.</li>
+              <li>Gestos horizontales en el mini-reproductor móvil, temporizador de apagado con bajada suave de 12 s y arranque más ligero.</li>
+              <li>Actualizador automático mejorado en Windows y limpieza de cachés antiguas al actualizar.</li>
             </ul>
           </article>
 
@@ -1545,11 +1562,11 @@
 
     <script>
       (function () {
-        var PLAYER_LIVE_URL = 'https://ais-pre-ihpuvzdcxjukdwfz7mv3x2-1033956877470.europe-west2.run.app';
+        var PLAYER_LIVE_URL = 'https://ais-pre-ifxx3mo2jnthali7atiwz6-822532141197.europe-west2.run.app';
         var isGitHubPages = window.location.hostname.endsWith('github.io');
         var ghOwner = isGitHubPages ? window.location.hostname.split('.')[0] : 'josemanueldob-bit';
         var ghPathParts = window.location.pathname.split('/').filter(Boolean);
-        var ghRepo = isGitHubPages && ghPathParts.length > 0 ? ghPathParts[0] : 'MeloDix0.5';
+        var ghRepo = isGitHubPages && ghPathParts.length > 0 ? ghPathParts[0] : 'MELODIX';
         var repoSlug = ghOwner + '/' + ghRepo;
         var baseOrigin = isGitHubPages ? PLAYER_LIVE_URL : window.location.origin;
         var resolvedPlayerUrl = baseOrigin + '/';
@@ -1638,19 +1655,50 @@
           noticeEl.classList.add('visible');
         }
 
+        var ua = (navigator.userAgent || '').toLowerCase();
+        var isAndroidOs = ua.indexOf('android') !== -1;
+        var isWindowsOs = ua.indexOf('windows') !== -1 || ua.indexOf('win32') !== -1 || ua.indexOf('win64') !== -1;
+        var isLinuxOs = ua.indexOf('linux') !== -1 && !isAndroidOs;
+        var heroWaBtn = document.getElementById('hero-wa-share');
+
+        if (heroWaBtn) {
+          heroWaBtn.addEventListener('click', function () {
+            var msg = 'Prueba MeloDix gratis: música sin anuncios, letras sincronizadas, importar listas de Spotify y tarjetas Wrapped para historias:\n' + window.location.href;
+            window.open('https://wa.me/?text=' + encodeURIComponent(msg), '_blank', 'noopener,noreferrer');
+          });
+        }
+
+        function getBestDownload() {
+          if (isWindowsOs && apkState.desktopAvailable && apkState.desktopWindowsUrl) {
+            return { url: apkState.desktopWindowsUrl, label: 'Descargar para Windows (.exe)', navLabel: 'Descargar .exe' };
+          }
+          if (isLinuxOs && apkState.desktopAvailable && apkState.desktopLinuxUrl) {
+            return { url: apkState.desktopLinuxUrl, label: 'Descargar para Linux (.AppImage)', navLabel: 'Descargar AppImage' };
+          }
+          if (apkState.available && apkState.downloadUrl) {
+            return { url: apkState.downloadUrl, label: isAndroidOs ? 'Descargar para Android (.apk)' : 'Descargar MeloDix APK', navLabel: 'Descargar APK' };
+          }
+          return null;
+        }
+
         function applyReleaseData(data) {
           if (!data) return;
           apkState = data;
+          var best = getBestDownload();
+          if (best) {
+            subEl.textContent = 'Última versión ' + (data.version || 'v2.0.0') + ' lista para tu dispositivo.';
+            heroBtnLabel.textContent = best.label;
+            navCta.textContent = best.navLabel;
+          } else {
+            subEl.textContent = 'Instalación instantánea disponible ahora mientras termina la compilación.';
+            heroBtnLabel.textContent = 'Instalar App al instante';
+            navCta.textContent = 'Instalar App';
+          }
           if (data.available) {
-            subEl.textContent = 'Compilación Android APK lista para descargar e instalar directamente.';
             bannerTitle.textContent = 'MeloDix Universal APK';
-            if (data.sizeBytes) {
-              metaEl.textContent = 'Android 8.0 – 16+ · ' + (data.sizeBytes / (1024 * 1024)).toFixed(1) + ' MB';
-            } else {
-              metaEl.textContent = 'Android 8.0 – 16+ · Descarga directa';
-            }
-            heroBtnLabel.textContent = 'Descargar MeloDix APK';
-            navCta.textContent = 'Descargar APK';
+            metaEl.textContent = data.sizeBytes
+              ? 'Android 8.0 – 16+ · ' + (data.sizeBytes / (1024 * 1024)).toFixed(1) + ' MB'
+              : 'Android 8.0 – 16+ · Descarga directa';
             bannerCta.textContent = 'Descargar APK';
             apkCardTitle.textContent = 'Descargar MeloDix.apk';
             apkCardDesc.textContent = 'Instalador Android listo desde GitHub Releases.';
@@ -1658,9 +1706,6 @@
             tvLink.removeAttribute('target');
             tvLink.setAttribute('download', 'MeloDix.apk');
           } else {
-            subEl.textContent = 'Instalación instantánea disponible ahora mientras compilas el APK en GitHub.';
-            heroBtnLabel.textContent = 'Instalar App al instante';
-            navCta.textContent = 'Instalar App';
             bannerCta.textContent = 'Instalar ahora';
           }
         }
@@ -1670,25 +1715,32 @@
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (rel) {
               if (!rel || !rel.assets) {
-                applyReleaseData({ available: false, downloadUrl: apkState.downloadUrl, actionsPageUrl: apkState.actionsPageUrl, sizeBytes: null });
+                applyReleaseData({ available: false, desktopAvailable: false, downloadUrl: apkState.downloadUrl, actionsPageUrl: apkState.actionsPageUrl, sizeBytes: null });
                 return;
               }
-              var asset = rel.assets.find(function (a) {
+              var apkAsset = rel.assets.find(function (a) {
                 return a.name && a.name.toLowerCase().endsWith('.apk');
               });
-              if (asset && asset.browser_download_url) {
-                applyReleaseData({
-                  available: true,
-                  downloadUrl: asset.browser_download_url,
-                  actionsPageUrl: apkState.actionsPageUrl,
-                  sizeBytes: asset.size || null
-                });
-              } else {
-                applyReleaseData({ available: false, downloadUrl: apkState.downloadUrl, actionsPageUrl: apkState.actionsPageUrl, sizeBytes: null });
-              }
+              var winAsset = rel.assets.find(function (a) {
+                var n = (a.name || '').toLowerCase();
+                return n.indexOf('setup') !== -1 && n.endsWith('.exe');
+              });
+              var linuxAsset = rel.assets.find(function (a) {
+                return a.name && a.name.toLowerCase().endsWith('.appimage');
+              });
+              applyReleaseData({
+                version: rel.tag_name || 'v2.0.0',
+                available: Boolean(apkAsset && apkAsset.browser_download_url),
+                downloadUrl: (apkAsset && apkAsset.browser_download_url) || apkState.downloadUrl,
+                desktopAvailable: Boolean((winAsset && winAsset.browser_download_url) || (linuxAsset && linuxAsset.browser_download_url)),
+                desktopWindowsUrl: winAsset && winAsset.browser_download_url,
+                desktopLinuxUrl: linuxAsset && linuxAsset.browser_download_url,
+                actionsPageUrl: apkState.actionsPageUrl,
+                sizeBytes: (apkAsset && apkAsset.size) || null
+              });
             })
             .catch(function () {
-              applyReleaseData({ available: false, downloadUrl: apkState.downloadUrl, actionsPageUrl: apkState.actionsPageUrl, sizeBytes: null });
+              applyReleaseData({ available: false, desktopAvailable: false, downloadUrl: apkState.downloadUrl, actionsPageUrl: apkState.actionsPageUrl, sizeBytes: null });
             });
         }
 
@@ -1705,15 +1757,22 @@
         }
 
         function triggerPrimaryAction() {
-          if (apkState.available) {
-            window.location.href = apkState.downloadUrl;
+          var best = getBestDownload();
+          if (best && best.url) {
+            window.location.href = best.url;
           } else {
             openInstallModal();
           }
         }
 
         heroBtn.addEventListener('click', triggerPrimaryAction);
-        bannerCta.addEventListener('click', triggerPrimaryAction);
+        bannerCta.addEventListener('click', function () {
+          if (apkState.available && apkState.downloadUrl) {
+            window.location.href = apkState.downloadUrl;
+          } else {
+            openInstallModal();
+          }
+        });
 
         function downloadWindowsBat() {
           var content = [

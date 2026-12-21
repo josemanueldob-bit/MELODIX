@@ -2655,7 +2655,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
         return jsonResponse({
           available: Boolean(apkAsset?.browser_download_url),
           downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-          version: release.tag_name || 'v1.9.9',
+          version: release.tag_name || 'v2.0.0',
           sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
           releasesPageUrl: release.html_url || releasesPageUrl,
           actionsPageUrl,
@@ -2681,7 +2681,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     return jsonResponse({
       available: false,
       downloadUrl: fallbackUrl,
-      version: 'v1.9.9',
+      version: '',
       sizeBytes: null,
       releasesPageUrl,
       actionsPageUrl,

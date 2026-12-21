@@ -101,6 +101,20 @@ export async function publishFriendIdentity(
   return mod.publishFriendIdentity(...args);
 }
 
+export async function lookupUserForFriend(
+  ...args: Parameters<typeof TogetherSyncModule.lookupUserForFriend>
+): ReturnType<typeof TogetherSyncModule.lookupUserForFriend> {
+  const mod = await loadTogetherSync();
+  return mod.lookupUserForFriend(...args);
+}
+
+export async function sendFriendRequest(
+  ...args: Parameters<typeof TogetherSyncModule.sendFriendRequest>
+): ReturnType<typeof TogetherSyncModule.sendFriendRequest> {
+  const mod = await loadTogetherSync();
+  return mod.sendFriendRequest(...args);
+}
+
 export async function updateRoomPlaybackState(
   ...args: Parameters<typeof TogetherSyncModule.updateRoomPlaybackState>
 ): ReturnType<typeof TogetherSyncModule.updateRoomPlaybackState> {

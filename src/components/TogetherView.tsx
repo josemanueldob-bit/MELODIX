@@ -16,7 +16,9 @@ import {
   Crown,
   Headphones,
   ListMusic,
+  Link2,
   LogOut,
+  MessageCircle,
   Pause,
   Play,
   Plus,
@@ -90,6 +92,12 @@ import {
 } from '../services/togetherSync';
 import { useVisibilityPause } from '../hooks/useVisibilityPause';
 import { formatDuration } from '../utils/playerLogic';
+import {
+  buildFriendInviteUrl,
+  buildFriendInviteWhatsAppText,
+  copyTextToClipboard,
+  openWhatsAppShare,
+} from '../utils/shareLinks';
 
 const FALLBACK_ART = '/pwa-512x512.png';
 
@@ -490,13 +498,30 @@ export function TogetherView({
 
   const handleCopyFriendCode = async () => {
     if (!myFriendCode) return;
-    try {
-      await navigator.clipboard.writeText(myFriendCode);
+    const ok = await copyTextToClipboard(myFriendCode);
+    if (ok) {
       setCopiedCode(true);
       window.setTimeout(() => setCopiedCode(false), 2000);
-    } catch {
-      // Ignore clipboard failure
     }
+  };
+
+  const handleCopyFriendInviteLink = async () => {
+    if (!myFriendCode || !user) return;
+    const link = buildFriendInviteUrl(myFriendCode, user.displayName || user.email?.split('@')[0]);
+    const ok = await copyTextToClipboard(link);
+    if (ok) {
+      showToast('Enlace de amistad copiado. Envíalo por donde quieras.');
+    }
+  };
+
+  const handleShareFriendWhatsApp = () => {
+    if (!myFriendCode || !user) return;
+    const text = buildFriendInviteWhatsAppText(
+      myFriendCode,
+      user.displayName || user.email?.split('@')[0],
+    );
+    openWhatsAppShare(text);
+    showToast('Abriendo WhatsApp con tu enlace para añadirte como amigo.');
   };
 
   const handleSendFriendRequest = async (e: FormEvent) => {
@@ -858,19 +883,30 @@ export function TogetherView({
 
           <div className="flex flex-wrap items-center gap-2">
             {myFriendCode && (
-              <button
-                type="button"
-                onClick={() => void handleCopyFriendCode()}
-                title="Copiar tu código de amigo para compartir"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#3B2A63] bg-[#160F29] hover:bg-[#22173E] text-xs font-mono text-[#E9D5FF] transition-colors"
-              >
-                {copiedCode ? (
-                  <Check className="h-3.5 w-3.5 text-[#34D399]" aria-hidden="true" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
-                )}
-                <span>{copiedCode ? 'Copiado' : myFriendCode}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleShareFriendWhatsApp}
+                  title="Enviar tu enlace de amigo por WhatsApp"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-xs font-semibold text-emerald-200 transition-colors whitespace-nowrap"
+                >
+                  <MessageCircle className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+                  <span>Invitar por WhatsApp</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyFriendCode()}
+                  title="Copiar tu código de amigo para compartir"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#3B2A63] bg-[#160F29] hover:bg-[#22173E] text-xs font-mono text-[#E9D5FF] transition-colors"
+                >
+                  {copiedCode ? (
+                    <Check className="h-3.5 w-3.5 text-[#34D399]" aria-hidden="true" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+                  )}
+                  <span>{copiedCode ? 'Copiado' : myFriendCode}</span>
+                </button>
+              </>
             )}
 
             <button
@@ -1037,7 +1073,8 @@ export function TogetherView({
                 Sistema de amistades MeloDix
               </h2>
               <p className="text-xs text-[#A79EC4]">
-                Comparte tu código <span className="font-mono text-[#E9D5FF]">{myFriendCode}</span> o busca a tus amigos por código o correo exacto.
+                Comparte tu enlace por WhatsApp para que al tocarlo os añadáis al instante, o usa tu código{' '}
+                <span className="font-mono text-[#E9D5FF]">{myFriendCode}</span>.
               </p>
             </div>
             <button
@@ -1049,6 +1086,30 @@ export function TogetherView({
               <X className="h-4 w-4" />
             </button>
           </div>
+
+          {myFriendCode && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-950/20 px-3.5 py-2.5">
+              <span className="text-xs text-emerald-100 flex-1 min-w-[180px]">
+                Tu enlace directo para añadirte como amigo:
+              </span>
+              <button
+                type="button"
+                onClick={handleShareFriendWhatsApp}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#22C55E] text-xs font-semibold text-white transition-colors whitespace-nowrap"
+              >
+                <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Enviar por WhatsApp</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyFriendInviteLink()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/15 bg-white/[0.05] hover:bg-white/10 text-xs font-semibold text-[#E9D5FF] transition-colors whitespace-nowrap"
+              >
+                <Link2 className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+                <span>Copiar enlace</span>
+              </button>
+            </div>
+          )}
 
           <form onSubmit={handleSendFriendRequest} className="flex flex-wrap gap-2">
             <input

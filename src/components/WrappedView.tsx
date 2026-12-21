@@ -32,6 +32,7 @@ import {
   Music2,
   Pause,
   Play,
+  Share2,
   SkipBack,
   SkipForward,
   Sparkles,
@@ -43,6 +44,7 @@ import {
   X,
 } from 'lucide-react';
 import { isCapacitorNative } from '../services/platform';
+import { ShareCardModal } from './ShareCardModal';
 import type { ListeningEvent, NavView, Track } from '../types/music';
 import { normalizeMusicGenre } from '../utils/genre';
 import { formatHumanTimeSpan } from '../utils/listeningStats';
@@ -654,6 +656,7 @@ export function WrappedView({
   const [copiedNotice, setCopiedNotice] = useState(false);
   const [playlistCreatedNotice, setPlaylistCreatedNotice] = useState(false);
   const [downloadingPoster, setDownloadingPoster] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
 
   const stageRef = useRef<HTMLElement | null>(null);
@@ -2459,12 +2462,21 @@ export function WrappedView({
             >
               <button
                 type="button"
+                onClick={() => setShareModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#9333EA] hover:bg-[#A855F7] text-white text-xs font-semibold transition-colors whitespace-nowrap"
+              >
+                <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Compartir tarjeta</span>
+              </button>
+
+              <button
+                type="button"
                 disabled={downloadingPoster}
                 onClick={() => void handleDownloadPoster()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#9333EA] hover:bg-[#A855F7] disabled:opacity-60 text-white text-xs font-semibold transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-white/18 bg-white/10 hover:bg-white/18 disabled:opacity-60 text-white text-xs font-medium transition-colors whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{downloadingPoster ? 'Generando...' : 'Descargar PNG'}</span>
+                <span>{downloadingPoster ? 'Generando...' : 'PNG'}</span>
               </button>
 
               <button
@@ -2992,6 +3004,15 @@ export function WrappedView({
           );
         })}
       </div>
+
+      <ShareCardModal
+        open={shareModalOpen}
+        initialKind="wrapped"
+        userName={userName}
+        track={currentTrack ?? matchedTopTracks[0] ?? null}
+        summary={summary}
+        onClose={() => setShareModalOpen(false)}
+      />
     </section>
   );
 }

@@ -12,6 +12,7 @@ import {
   GitBranch,
   Globe,
   Laptop,
+  MessageCircle,
   Monitor,
   Smartphone,
   Sparkles,
@@ -19,6 +20,7 @@ import {
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import type { NavView } from '../types/music';
+import { buildAppShareWhatsAppText, openWhatsAppShare } from '../utils/shareLinks';
 
 interface DownloadsPortalViewProps {
   onNavigate: (view: NavView) => void;
@@ -40,7 +42,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v1.9.9',
+  version: 'v2.0.0',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -59,7 +61,18 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v1.9.9 · Versión actual',
+    version: 'v2.0.0 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Tarjetas para compartir, gestos en mini-reproductor, temporizador de apagado y arranque ultrarrápido',
+    bullets: [
+      'Nuevas tarjetas para compartir en Historia (9:16) y Post (4:5): comparte en un toque tu resumen Wrapped, tu artista #1 o cualquier canción desde Reproduciendo (WhatsApp, Instagram o descarga en PNG).',
+      'Gestos en el mini-reproductor móvil: desliza hacia izquierda o derecha para cambiar de canción con vibración suave, o hacia arriba para abrir el reproductor completo.',
+      'Temporizador de apagado global en móvil y ordenador (5–60 min o al terminar la canción actual) con bajada suave de volumen de 12 segundos antes de pausar, junto al crossfade y normalización de volumen.',
+      'Arranque más rápido y menos consumo: carga diferida de Explorar y los nuevos modales, transiciones más ligeras en letras e inicio y limpieza automática de cachés antiguas al actualizar.',
+    ],
+  },
+  {
+    version: 'v1.9.9',
     date: 'Diciembre 2026',
     title: 'Actualizador automático mejorado y gestos del reproductor móvil ultra fluidos',
     bullets: [
@@ -451,33 +464,79 @@ export function DownloadsPortalView({ onNavigate }: DownloadsPortalViewProps) {
         </p>
 
         <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+          {(() => {
+            const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
+            const isWin = ua.includes('windows') || ua.includes('win32') || ua.includes('win64');
+            const isLinux = ua.includes('linux') && !isAndroid;
+
+            if (isWin && apkStatus.desktopAvailable && apkStatus.desktopWindowsUrl) {
+              return (
+                <a
+                  href={apkStatus.desktopWindowsUrl}
+                  download="MeloDix-Windows-Setup.exe"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2.5 px-6 py-3.5 rounded-full bg-white hover:bg-[#F3E8FF] text-[#0A0713] text-sm font-semibold shadow-[0_14px_38px_rgba(147,51,234,0.35)] transition-colors whitespace-nowrap"
+                >
+                  <Laptop className="h-4 w-4" aria-hidden="true" />
+                  <span>Descargar para Windows (.exe)</span>
+                </a>
+              );
+            }
+
+            if (isLinux && apkStatus.desktopAvailable && apkStatus.desktopLinuxUrl) {
+              return (
+                <a
+                  href={apkStatus.desktopLinuxUrl}
+                  download="MeloDix-Linux.AppImage"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2.5 px-6 py-3.5 rounded-full bg-white hover:bg-[#F3E8FF] text-[#0A0713] text-sm font-semibold shadow-[0_14px_38px_rgba(147,51,234,0.35)] transition-colors whitespace-nowrap"
+                >
+                  <Monitor className="h-4 w-4" aria-hidden="true" />
+                  <span>Descargar para Linux (.AppImage)</span>
+                </a>
+              );
+            }
+
+            return (
+              <button
+                type="button"
+                onClick={() => void handleDownloadApk()}
+                className="inline-flex items-center gap-2.5 px-6 py-3.5 rounded-full bg-white hover:bg-[#F3E8FF] text-[#0A0713] text-sm font-semibold shadow-[0_14px_38px_rgba(147,51,234,0.35)] transition-colors whitespace-nowrap"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                <span>
+                  {isAndroid && apkStatus.available
+                    ? 'Descargar para Android (.apk)'
+                    : apkStatus.available
+                      ? 'Descargar MeloDix APK'
+                      : 'Instalar App al instante'}
+                </span>
+              </button>
+            );
+          })()}
+
           <button
             type="button"
-            onClick={() => void handleDownloadApk()}
-            className="inline-flex items-center gap-2.5 px-6 py-3.5 rounded-full bg-white hover:bg-[#F3E8FF] text-[#0A0713] text-sm font-semibold shadow-[0_14px_38px_rgba(147,51,234,0.35)] transition-all whitespace-nowrap"
+            onClick={() => openWhatsAppShare(buildAppShareWhatsAppText())}
+            className="inline-flex items-center gap-2 px-5 py-3.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-sm font-semibold text-emerald-100 transition-colors whitespace-nowrap"
           >
-            <Download className="h-4 w-4" aria-hidden="true" />
-            <span>
-              {apkStatus.available ? 'Descargar MeloDix APK' : 'Instalar App al instante'}
-            </span>
+            <MessageCircle className="h-4 w-4 text-emerald-300" aria-hidden="true" />
+            <span>Compartir por WhatsApp</span>
           </button>
-
-          {apkStatus.desktopAvailable && apkStatus.desktopWindowsUrl && (
-            <a
-              href={apkStatus.desktopWindowsUrl}
-              download="MeloDix-Windows-Setup.exe"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-5 py-3.5 rounded-full border border-[#432D75] bg-[#160F2A] hover:bg-[#221640] text-sm font-semibold text-white transition-all whitespace-nowrap"
-            >
-              <Laptop className="h-4 w-4 text-[#C084FC]" aria-hidden="true" />
-              <span>Descargar para Windows (.exe)</span>
-            </a>
-          )}
         </div>
 
         <p className="text-xs text-[#9E91BF]">
-          Android 8.0+ · Windows (.exe) · Linux (.AppImage) · Web · GPL-3.0
+          Gratis y sin anuncios · Android 8.0+ · Windows (.exe) · Linux (.AppImage) · Web
         </p>
+
+        <div className="mt-2 w-full overflow-hidden rounded-2xl border border-white/12 bg-[#0E0A18] shadow-[0_24px_70px_rgba(0,0,0,0.65)]">
+          <img
+            src="/melodix-og.jpg"
+            alt="MeloDix en ordenador y móvil con interfaz ultravioleta y forma de onda"
+            referrerPolicy="no-referrer"
+            className="w-full h-auto aspect-video object-cover block"
+          />
+        </div>
 
         {/* 4 Metric Tiles */}
         <div className="mt-4 w-full grid grid-cols-2 lg:grid-cols-4 gap-3">

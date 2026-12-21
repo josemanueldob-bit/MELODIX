@@ -470,7 +470,7 @@ export function HomeView({
                   key={mix.id}
                   type="button"
                   onClick={() => onPlayTrack(mix.tracks[0], mix.tracks)}
-                  className={`group relative overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br ${mix.gradientClass} p-4 text-left flex flex-col justify-between min-h-[142px] hover:border-[#C084FC]/60 transition-all shadow-md shadow-black/25`}
+                  className={`group relative overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br ${mix.gradientClass} p-4 text-left flex flex-col justify-between min-h-[142px] hover:border-[#C084FC]/60 transition-[border-color,transform] shadow-md shadow-black/25`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <span className="inline-block px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-semibold uppercase tracking-wide text-white/95">
@@ -864,7 +864,7 @@ export function HomeView({
                           onClick={() => onStartRadio(track)}
                           title="Radio similar"
                           aria-label={`Radio similar a "${track.title}"`}
-                          className="hidden sm:inline-flex p-1.5 rounded-md text-[#8B7FA8] opacity-0 group-hover:opacity-100 hover:text-[#C084FC] transition-all"
+                          className="hidden sm:inline-flex p-1.5 rounded-md text-[#8B7FA8] opacity-0 group-hover:opacity-100 hover:text-[#C084FC] transition-[opacity,color]"
                         >
                           <Radio className="h-3.5 w-3.5" />
                         </button>

@@ -1,5 +1,18 @@
 # Historial de cambios de MeloDix
 
+## v2.0.0
+
+### Tarjetas para compartir y Wrapped
+- **Compartir en Historia (9:16) y Post (4:5)**: genera tarjetas visuales listas para Instagram, WhatsApp o guardar en PNG de tu resumen **Wrapped**, tu **Artista #1** o **cualquier canción** directamente desde el menú de Reproduciendo.
+
+### Experiencia de audio Pro
+- **Temporizador de apagado en móvil y ordenador**: elige 5, 10, 15, 30, 45 o 60 minutos —o «Al terminar esta canción»— con una bajada suave de volumen de 12 segundos antes de pausar, accesible desde la barra inferior en escritorio y desde el menú del reproductor.
+- **Crossfade y normalización integrados**: el fundido suave entre canciones y el igualador de volumen conviven sin cortes con el temporizador de apagado.
+
+### Gestos y arranque ultrarrápido
+- **Deslizar para cambiar de canción en el mini-reproductor móvil**: desliza hacia izquierda o derecha para pasar a la siguiente o anterior pista con respuesta táctil suave, sin interferir con el deslizado hacia arriba para abrir el reproductor.
+- **Inicio más ligero y fluido**: carga diferida de Explorar y de los nuevos modales, además de transiciones optimizadas en letras e inicio para consumir menos batería.
+
 ## v1.9.9
 
 ### Actualizador automático mejorado

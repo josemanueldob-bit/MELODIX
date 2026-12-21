@@ -5170,7 +5170,7 @@ export async function startServer() {
             url.searchParams.set('artist_name', track.artist);
             const lrRes = await fetch(url.toString(), {
               signal: AbortSignal.timeout(1600),
-              headers: { 'User-Agent': 'MeloDix/1.9.9 (LyricsSearch)' },
+              headers: { 'User-Agent': 'MeloDix/2.0.0 (LyricsSearch)' },
             });
             if (lrRes.ok) {
               const lrData = (await lrRes.json()) as { plainLyrics?: string; syncedLyrics?: string };
@@ -6336,7 +6336,7 @@ export async function startServer() {
             checkedAt: Date.now(),
             available: Boolean(apkAsset?.browser_download_url),
             downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-            version: release.tag_name || 'v1.9.9',
+            version: release.tag_name || 'v2.0.0',
             sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
             releasesPageUrl: release.html_url || releasesPageUrl,
             actionsPageUrl,
@@ -6364,7 +6364,7 @@ export async function startServer() {
       checkedAt: Date.now(),
       available: false,
       downloadUrl: fallbackUrl,
-      version: 'v1.9.9',
+      version: '',
       sizeBytes: null,
       releasesPageUrl,
       actionsPageUrl,
@@ -6411,25 +6411,140 @@ export async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(APP_ROOT, 'dist');
+    const isElectronServer = process.env.MELODIX_ELECTRON === '1';
+    if (isElectronServer) {
+      const killerSw = [
+        'self.addEventListener("install", () => { self.skipWaiting(); });',
+        'self.addEventListener("activate", (event) => {',
+        '  event.waitUntil((async () => {',
+        '    try {',
+        '      const keys = await caches.keys();',
+        '      await Promise.all(keys.filter((k) => /workbox|precache/i.test(k)).map((k) => caches.delete(k)));',
+        '    } catch {}',
+        '    try { await self.registration.unregister(); } catch {}',
+        '    try {',
+        '      const clients = await self.clients.matchAll({ type: "window" });',
+        '      for (const client of clients) { client.navigate(client.url); }',
+        '    } catch {}',
+        '  })());',
+        '});',
+      ].join('\n');
+      app.get('/sw.js', (_req, res) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        res.send(killerSw);
+      });
+    }
     app.use(
       express.static(distPath, {
-        maxAge: '1h',
+        maxAge: isElectronServer ? 0 : '1h',
         setHeaders: (res, filePath) => {
           if (filePath.includes(`${path.sep}assets${path.sep}`) && !filePath.endsWith('index.html')) {
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           } else if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
-            res.setHeader('Cache-Control', 'no-cache');
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
           }
         },
       }),
     );
-    app.get('*', (_req, res) => {
-      const indexFile = path.join(distPath, 'index.html');
-      if (fs.existsSync(indexFile)) {
-        res.sendFile(indexFile);
-      } else {
-        res.status(404).send('Build not found');
+    const escapeHtmlAttr = (raw: string): string =>
+      raw
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+
+    const safePreviewImage = (raw: unknown): string | null => {
+      if (typeof raw !== 'string') return null;
+      const trimmed = raw.trim();
+      if (!/^https:\/\//i.test(trimmed) || trimmed.length > 360) return null;
+      try {
+        const parsed = new URL(trimmed);
+        return parsed.protocol === 'https:' ? parsed.toString() : null;
+      } catch {
+        return null;
       }
+    };
+
+    const indexHtmlPath = path.join(distPath, 'index.html');
+    let cachedIndexHtml: string | null = null;
+
+    app.get('*', (req: Request, res: Response) => {
+      if (!fs.existsSync(indexHtmlPath)) {
+        res.status(404).send('Build not found');
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+
+      const qTitle = typeof req.query.title === 'string' ? req.query.title.trim().slice(0, 80) : '';
+      const qArtist = typeof req.query.artist === 'string' ? req.query.artist.trim().slice(0, 60) : '';
+      const qPlaylist = typeof req.query.playlist === 'string' ? req.query.playlist.trim().slice(0, 60) : '';
+      const qFriend = typeof req.query.friend === 'string' ? req.query.friend.trim().slice(0, 32) : '';
+      const qFrom = typeof req.query.from === 'string' ? req.query.from.trim().slice(0, 40) : '';
+      const qCover = safePreviewImage(req.query.cover);
+
+      if (!qTitle && !qPlaylist && !qFriend) {
+        res.sendFile(indexHtmlPath);
+        return;
+      }
+
+      if (!cachedIndexHtml || isElectronServer) {
+        cachedIndexHtml = fs.readFileSync(indexHtmlPath, 'utf8');
+      }
+
+      let ogTitle = 'MeloDix — Música gratis sin anuncios';
+      let ogDesc =
+        'Escucha música gratis sin anuncios en Android, PC y Web. Importa listas de Spotify o YouTube y canta con letras sincronizadas.';
+      if (qTitle) {
+        ogTitle = qArtist ? `${qTitle} — ${qArtist} | MeloDix` : `${qTitle} | MeloDix`;
+        ogDesc = `Escucha "${qTitle}"${qArtist ? ` de ${qArtist}` : ''} gratis y sin anuncios en MeloDix.`;
+      } else if (qPlaylist) {
+        ogTitle = `Playlist: ${qPlaylist} | MeloDix`;
+        ogDesc = `Abre la playlist "${qPlaylist}" en MeloDix y escúchala gratis al instante sin anuncios.`;
+      } else if (qFriend) {
+        ogTitle = qFrom
+          ? `${qFrom} te invitó a MeloDix`
+          : 'Únete con tu amigo en MeloDix';
+        ogDesc = 'Toca este enlace para añadiros como amigos y escuchar música sincronizada gratis en MeloDix.';
+      }
+
+      const safeTitle = escapeHtmlAttr(ogTitle);
+      const safeDesc = escapeHtmlAttr(ogDesc);
+      const safeImg = qCover ? escapeHtmlAttr(qCover) : null;
+
+      let html = cachedIndexHtml
+        .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
+        .replace(
+          /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
+          `<meta property="og:title" content="${safeTitle}" />`,
+        )
+        .replace(
+          /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
+          `<meta property="og:description" content="${safeDesc}" />`,
+        )
+        .replace(
+          /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/i,
+          `<meta name="twitter:title" content="${safeTitle}" />`,
+        )
+        .replace(
+          /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i,
+          `<meta name="twitter:description" content="${safeDesc}" />`,
+        );
+
+      if (safeImg) {
+        html = html
+          .replace(
+            /<meta\s+property="og:image"\s+content="[^"]*"\s*\/?>/i,
+            `<meta property="og:image" content="${safeImg}" />`,
+          )
+          .replace(
+            /<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/i,
+            `<meta name="twitter:image" content="${safeImg}" />`,
+          );
+      }
+
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(html);
     });
   }
 

@@ -17,6 +17,7 @@ import {
   Heart,
   ListPlus,
   MicVocal,
+  Moon,
   Pause,
   Play,
   Radio,
@@ -75,6 +76,8 @@ interface TransportBarProps {
   onSheetDragBegin?: (mode: 'up' | 'down', clientY: number) => void;
   onSheetDragMove?: (clientY: number) => void;
   onSheetDragEnd?: (clientY: number | null, cancelled: boolean) => void;
+  onOpenSleepTimer?: () => void;
+  sleepTimerLabel?: string | null;
 }
 
 export const TransportBar = memo(function TransportBar({
@@ -113,6 +116,8 @@ export const TransportBar = memo(function TransportBar({
   onSheetDragBegin,
   onSheetDragMove,
   onSheetDragEnd,
+  onOpenSleepTimer,
+  sleepTimerLabel = null,
 }: TransportBarProps) {
   const liveClockSec = usePlaybackTimeSec('whole', currentTimeSecProp === undefined);
   const currentTimeSec = currentTimeSecProp ?? liveClockSec;
@@ -168,6 +173,9 @@ export const TransportBar = memo(function TransportBar({
   const onSheetDragBeginRef = useRef(onSheetDragBegin);
   const onSheetDragMoveRef = useRef(onSheetDragMove);
   const onSheetDragEndRef = useRef(onSheetDragEnd);
+  const onNextRef = useRef(onNext);
+  const onPrevRef = useRef(onPrev);
+  const trackInfoRef = useRef<HTMLDivElement | null>(null);
   hasTrackRef.current = Boolean(currentTrack);
   hideOnMobileRef.current = hideOnMobile;
   onOpenNowPlayingRef.current = onOpenNowPlaying;
@@ -175,6 +183,8 @@ export const TransportBar = memo(function TransportBar({
   onSheetDragBeginRef.current = onSheetDragBegin;
   onSheetDragMoveRef.current = onSheetDragMove;
   onSheetDragEndRef.current = onSheetDragEnd;
+  onNextRef.current = onNext;
+  onPrevRef.current = onPrev;
 
   const suppressClickRef = useRef(false);
   const clickResetTimerRef = useRef<number | null>(null);
@@ -220,65 +230,142 @@ export const TransportBar = memo(function TransportBar({
     onTogglePlay();
   }, [onTogglePlay]);
 
-  // Direct 1:1 non-passive touch handler forwarding vertical upward drags to the single real sheet controller
+  // Direct 1:1 non-passive touch handler:
+  // - Vertical swipe UP opens the full player sheet
+  // - Horizontal swipe LEFT/RIGHT skips to next/previous track seamlessly
   useEffect(() => {
     const el = footerRef.current;
     if (!el) return;
 
     let active = false;
-    let dragging = false;
+    let mode: 'none' | 'up' | 'horizontal' = 'none';
     let startX = 0;
     let startY = 0;
+    let lastX = 0;
     let lastY = 0;
+    let crossedHaptic = false;
+    let skipResetTimer: number | null = null;
+
+    const resetTrackInfo = (durationMs: number) => {
+      const node = trackInfoRef.current;
+      if (!node) return;
+      node.style.transition = durationMs > 0 ? `transform ${durationMs}ms cubic-bezier(0.22, 1, 0.36, 1), opacity ${durationMs}ms ease-out` : 'none';
+      node.style.transform = 'translate3d(0, 0, 0)';
+      node.style.opacity = '1';
+    };
+
+    const scheduleClickReset = () => {
+      if (clickResetTimerRef.current !== null) {
+        window.clearTimeout(clickResetTimerRef.current);
+      }
+      clickResetTimerRef.current = window.setTimeout(() => {
+        clickResetTimerRef.current = null;
+        suppressClickRef.current = false;
+      }, 360);
+    };
 
     const onTouchStart = (e: globalThis.TouchEvent) => {
-      if (!hasTrackRef.current || hideOnMobileRef.current || !onSheetDragBeginRef.current) return;
+      if (!hasTrackRef.current || hideOnMobileRef.current) return;
       if (window.innerWidth >= 1024 || e.touches.length !== 1) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('[data-no-swipe="true"], input[type="range"]')) return;
       const touch = e.touches[0];
       if (!touch) return;
-      if (active && dragging) {
+      if (active && mode === 'up') {
         onSheetDragEndRef.current?.(null, true);
+      }
+      if (skipResetTimer !== null) {
+        window.clearTimeout(skipResetTimer);
+        skipResetTimer = null;
       }
 
       onPrefetchNowPlayingRef.current?.();
       active = true;
-      dragging = false;
+      mode = 'none';
+      crossedHaptic = false;
       startX = touch.clientX;
       startY = touch.clientY;
+      lastX = touch.clientX;
       lastY = touch.clientY;
       suppressClickRef.current = false;
+    };
+
+    const finish = (clientX: number | null, clientY: number | null, cancelled: boolean) => {
+      if (!active) return;
+      const finalMode = mode;
+      active = false;
+      mode = 'none';
+      const dx = (clientX ?? lastX) - startX;
+
+      if (finalMode === 'up') {
+        onSheetDragEndRef.current?.(clientY, cancelled);
+        scheduleClickReset();
+        return;
+      }
+
+      if (finalMode === 'horizontal') {
+        const node = trackInfoRef.current;
+        const shouldNext = !cancelled && dx <= -52;
+        const shouldPrev = !cancelled && dx >= 52;
+        if (shouldNext || shouldPrev) {
+          if (!crossedHaptic) triggerHaptic(8);
+          const dir = shouldNext ? -1 : 1;
+          if (node) {
+            node.style.transition = 'transform 130ms ease-out, opacity 120ms ease-out';
+            node.style.transform = `translate3d(${dir * 72}px, 0, 0)`;
+            node.style.opacity = '0';
+          }
+          skipResetTimer = window.setTimeout(() => {
+            skipResetTimer = null;
+            if (shouldNext) onNextRef.current();
+            else onPrevRef.current();
+            if (node) {
+              node.style.transition = 'none';
+              node.style.transform = `translate3d(${-dir * 32}px, 0, 0)`;
+              node.style.opacity = '0';
+              void node.offsetWidth;
+              resetTrackInfo(190);
+            }
+          }, 115);
+        } else {
+          resetTrackInfo(180);
+        }
+        scheduleClickReset();
+      }
     };
 
     const onTouchMove = (e: globalThis.TouchEvent) => {
       if (!active) return;
       if (!hasTrackRef.current || hideOnMobileRef.current) {
-        if (dragging) finish(null, true);
-        else active = false;
+        finish(lastX, lastY, true);
         return;
       }
       if (e.touches.length === 0) {
-        finish(lastY, false);
+        finish(lastX, lastY, false);
         return;
       }
       if (e.touches.length > 1) {
-        if (dragging) finish(lastY, false);
+        if (mode !== 'none') finish(lastX, lastY, false);
         else active = false;
         return;
       }
       const touch = e.touches[0];
       if (!touch) return;
+      lastX = touch.clientX;
       lastY = touch.clientY;
 
-      if (!dragging) {
-        const rawDy = startY - touch.clientY;
-        const dx = Math.abs(touch.clientX - startX);
-        if (rawDy > 6 && rawDy > dx * 1.1) {
-          dragging = true;
+      const rawDx = touch.clientX - startX;
+      const rawDy = startY - touch.clientY;
+
+      if (mode === 'none') {
+        if (rawDy > 6 && rawDy > Math.abs(rawDx) * 1.1 && onSheetDragBeginRef.current) {
+          mode = 'up';
           suppressClickRef.current = true;
-          onSheetDragBeginRef.current?.('up', touch.clientY);
-        } else if (dx > 14 || rawDy < -14) {
+          onSheetDragBeginRef.current('up', touch.clientY);
+        } else if (Math.abs(rawDx) > 8 && Math.abs(rawDx) > Math.abs(rawDy) * 1.25) {
+          mode = 'horizontal';
+          suppressClickRef.current = true;
+        } else if (rawDy < -14) {
           active = false;
           return;
         } else {
@@ -289,33 +376,34 @@ export const TransportBar = memo(function TransportBar({
       if (e.cancelable) {
         e.preventDefault();
       }
-      onSheetDragMoveRef.current?.(touch.clientY);
-    };
 
-    const finish = (clientY: number | null, cancelled: boolean) => {
-      if (!active) return;
-      const wasDragging = dragging;
-      active = false;
-      dragging = false;
-      if (!wasDragging) return;
-
-      onSheetDragEndRef.current?.(clientY, cancelled);
-      if (clickResetTimerRef.current !== null) {
-        window.clearTimeout(clickResetTimerRef.current);
+      if (mode === 'up') {
+        onSheetDragMoveRef.current?.(touch.clientY);
+      } else if (mode === 'horizontal') {
+        const clamped = Math.max(-96, Math.min(96, rawDx));
+        const node = trackInfoRef.current;
+        if (node) {
+          node.style.transition = 'none';
+          node.style.transform = `translate3d(${clamped}px, 0, 0)`;
+          node.style.opacity = String(Math.max(0.45, 1 - Math.abs(clamped) / 170));
+        }
+        const past = Math.abs(rawDx) >= 52;
+        if (past && !crossedHaptic) {
+          crossedHaptic = true;
+          triggerHaptic(6);
+        } else if (!past && crossedHaptic) {
+          crossedHaptic = false;
+        }
       }
-      clickResetTimerRef.current = window.setTimeout(() => {
-        clickResetTimerRef.current = null;
-        suppressClickRef.current = false;
-      }, 360);
     };
 
     const onTouchEnd = (e: globalThis.TouchEvent) => {
       const touch = e.changedTouches[0];
-      finish(touch ? touch.clientY : lastY, false);
+      finish(touch ? touch.clientX : lastX, touch ? touch.clientY : lastY, false);
     };
 
     const onTouchCancel = () => {
-      finish(null, true);
+      finish(null, null, true);
     };
 
     el.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -324,15 +412,20 @@ export const TransportBar = memo(function TransportBar({
     el.addEventListener('touchcancel', onTouchCancel, { passive: true });
 
     return () => {
-      if (active && dragging) {
+      if (active && mode === 'up') {
         onSheetDragEndRef.current?.(null, true);
       }
       active = false;
-      dragging = false;
+      mode = 'none';
+      if (skipResetTimer !== null) {
+        window.clearTimeout(skipResetTimer);
+        skipResetTimer = null;
+      }
       if (clickResetTimerRef.current !== null) {
         window.clearTimeout(clickResetTimerRef.current);
         clickResetTimerRef.current = null;
       }
+      resetTrackInfo(0);
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
@@ -370,8 +463,11 @@ export const TransportBar = memo(function TransportBar({
       </div>
 
       <div className="w-full flex items-center justify-between gap-2.5 sm:gap-4 md:grid md:grid-cols-[minmax(0,1fr)_minmax(360px,min(42vw,760px))_minmax(0,1fr)] md:items-center md:gap-5 lg:gap-8">
-        {/* Left: Track Info (anchored to left edge on desktop; tapping expands Now Playing on mobile) */}
-        <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0 flex-1 md:flex-none">
+        {/* Left: Track Info (anchored to left edge on desktop; tapping expands Now Playing on mobile; swipe left/right skips track) */}
+        <div
+          ref={trackInfoRef}
+          className="flex items-center gap-2.5 sm:gap-3.5 min-w-0 flex-1 md:flex-none will-change-transform"
+        >
           <button
             type="button"
             disabled={!currentTrack}
@@ -670,6 +766,24 @@ export const TransportBar = memo(function TransportBar({
           >
             <SlidersHorizontal className="h-4 w-4 lg:h-[19px] lg:w-[19px]" />
           </button>
+
+          {onOpenSleepTimer && (
+            <button
+              type="button"
+              onClick={onOpenSleepTimer}
+              title={sleepTimerLabel ? `Temporizador: ${sleepTimerLabel}` : 'Temporizador de apagado'}
+              aria-label="Temporizador de apagado"
+              aria-pressed={Boolean(sleepTimerLabel)}
+              className={`hidden lg:inline-flex items-center gap-1 rounded-full transition-colors ${
+                sleepTimerLabel
+                  ? 'px-2.5 py-1.5 text-[11px] font-mono font-semibold text-[#E9D5FF] bg-[#4C1D95]/70 border border-[#9333EA]/60'
+                  : 'p-2 lg:p-2.5 text-[#B6A9D6] hover:text-[#F5F3FF]'
+              }`}
+            >
+              <Moon className="h-4 w-4 lg:h-[18px] lg:w-[18px]" aria-hidden="true" />
+              {sleepTimerLabel && <span className="tabular-nums">{sleepTimerLabel}</span>}
+            </button>
+          )}
 
           <div className="flex items-center gap-2 lg:gap-2.5 pl-1">
             <button
