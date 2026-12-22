@@ -3,14 +3,16 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { EQ10_FREQUENCIES } from '../services/audioProPrefs';
+import { computeEqPreampDb, type DynamicProfile, EQ10_FREQUENCIES } from '../services/audioProPrefs';
 import {
   hasNativeAudioPlayer,
+  nativeAudioBeginTransition,
   nativeAudioPause,
   nativeAudioPlayStream,
   nativeAudioQueueNext,
   nativeAudioResume,
   nativeAudioSeek,
+  nativeAudioSetEffects,
   nativeAudioSetRate,
   nativeAudioSetVolume,
 } from '../services/nativeMedia';
@@ -21,6 +23,7 @@ import {
   getNetworkConnection,
   recordProviderSlowOrFail,
   recordProviderSuccess,
+  stepDownStreamBitrate,
 } from '../utils/streamHealth';
 
 function midiToFreq(midi: number): number {
@@ -116,8 +119,10 @@ export interface AudioEngineCallbacks {
 export class SonataAudioEngine {
   private ctx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
+  private preampGain: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private compMakeupGain: GainNode | null = null;
+  private limiter: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
   private eqFilters: BiquadFilterNode[] = [];
   private synthBus: GainNode | null = null;
@@ -154,6 +159,7 @@ export class SonataAudioEngine {
   private muted = false;
   private eq10Gains: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   private normalizeVolume = false;
+  private dynamicProfile: DynamicProfile = 'normal';
   private crossfadeSec = 0;
   private skipSilence = false;
   private crossfadeGainScale = 1;
@@ -240,6 +246,7 @@ export class SonataAudioEngine {
             const el = this.remoteAudioEl;
             const needsRecovery = el.paused || Boolean(el.error) || el.readyState < 2;
             if (!needsRecovery) return;
+            this.remoteRetryCount = 0;
             const restoreAt = Math.max(savedPos, this.currentTimeSec || 0);
             try {
               el.load();
@@ -430,6 +437,10 @@ export class SonataAudioEngine {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.muted ? 0 : this.volume;
 
+      // Auto-preamp headroom BEFORE the EQ stops positive band boosts from clipping internally
+      this.preampGain = this.ctx.createGain();
+      this.preampGain.gain.value = Math.pow(10, computeEqPreampDb(this.eq10Gains) / 20);
+
       this.eqFilters = EQ10_FREQUENCIES.map((band, index) => {
         const filter = this.ctx!.createBiquadFilter();
         filter.frequency.value = band.frequency;
@@ -447,19 +458,30 @@ export class SonataAudioEngine {
 
       this.compressor = this.ctx.createDynamicsCompressor();
       this.compMakeupGain = this.ctx.createGain();
+
+      // Transparent brickwall peak limiter prevents digital clipping / crackling at high volume
+      this.limiter = this.ctx.createDynamicsCompressor();
+      this.limiter.threshold.value = -1.0;
+      this.limiter.knee.value = 0;
+      this.limiter.ratio.value = 20;
+      this.limiter.attack.value = 0.002;
+      this.limiter.release.value = 0.08;
+
       this.applyNormalizationNode();
 
       this.synthBus = this.ctx.createGain();
       this.synthBus.gain.value = 0.72;
 
-      let prevNode: AudioNode = this.synthBus;
+      this.synthBus.connect(this.preampGain);
+      let prevNode: AudioNode = this.preampGain;
       for (const filter of this.eqFilters) {
         prevNode.connect(filter);
         prevNode = filter;
       }
       prevNode.connect(this.compressor);
       this.compressor.connect(this.compMakeupGain);
-      this.compMakeupGain.connect(this.analyser);
+      this.compMakeupGain.connect(this.limiter);
+      this.limiter.connect(this.analyser);
       this.analyser.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
     }
@@ -632,12 +654,13 @@ export class SonataAudioEngine {
   }
 
   private retryRemotePlayback(track: Track, el: HTMLAudioElement): boolean {
-    if (!this.isPlaying || this.remoteRetryCount >= 2) return false;
+    if (!this.isPlaying || this.remoteRetryCount >= 3) return false;
     const rawSrc = el.getAttribute('data-mx-src') || el.src;
     if (!rawSrc) return false;
     this.remoteRetryCount += 1;
     const resumeAt = Math.max(0, this.currentTimeSec || el.currentTime || 0);
-    const delayMs = this.remoteRetryCount === 1 ? 450 : 1200;
+    const delayMs = this.remoteRetryCount === 1 ? 450 : this.remoteRetryCount === 2 ? 1100 : 2200;
+    const steppedUrl = stepDownStreamBitrate(rawSrc);
     this.clearRemoteRetryTimer();
     this.remoteRetryTimer = window.setTimeout(() => {
       this.remoteRetryTimer = null;
@@ -650,6 +673,10 @@ export class SonataAudioEngine {
         return;
       }
       try {
+        if (steppedUrl) {
+          el.setAttribute('data-mx-src', steppedUrl);
+          el.src = steppedUrl;
+        }
         el.load();
         if (resumeAt > 0.5) {
           const restorePos = () => {
@@ -763,7 +790,7 @@ export class SonataAudioEngine {
       if (ctx && !this.mediaSource && this.eqFilters.length > 0) {
         try {
           this.mediaSource = ctx.createMediaElementSource(this.audioEl);
-          this.mediaSource.connect(this.eqFilters[0]);
+          this.mediaSource.connect(this.preampGain ?? this.eqFilters[0]);
         } catch {
           // Ignore reattach
         }
@@ -1087,6 +1114,9 @@ export class SonataAudioEngine {
     this.remoteRetryCount = 0;
     this.currentTrack = track;
     this.currentTimeSec = 0;
+    this.applyNormalizationNode();
+    this.applyEffectiveOutputVolume(this.crossfadeGainScale);
+    this.syncNativeEffects();
     this.lastTrackLoadMs = Date.now();
     this.lastExplicitSeekZeroMs = 0;
     this.pendingSeekTarget = null;
@@ -1336,6 +1366,18 @@ export class SonataAudioEngine {
     }
   }
 
+  /**
+   * Softly silences the previous native stream while keeping the Android foreground service,
+   * WakeLock, and WifiLock alive so resolving the next track never stalls under Doze mode.
+   */
+  public beginNativeTransition(): void {
+    this.pendingYtPlay = false;
+    this.stopLoop();
+    if (this.activeMode === 'native' && hasNativeAudioPlayer()) {
+      nativeAudioBeginTransition();
+    }
+  }
+
   public seek(seconds: number): void {
     if (!this.currentTrack) return;
     const clamped = Math.max(0, Math.min(this.currentTrack.durationSec, seconds));
@@ -1386,24 +1428,39 @@ export class SonataAudioEngine {
     return true;
   }
 
+  private getTrackLoudnessScale(): number {
+    if (!this.normalizeVolume) return 1;
+    const raw = this.currentTrack?.loudnessDb;
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+      return this.dynamicProfile === 'loud' ? 1 : 0.92;
+    }
+    // YouTube Music loudnessDb is relative to -14 LUFS (+ = louder track, - = quieter track).
+    // On HTMLAudioElement (max gain 1.0), attenuate loud tracks cleanly without distorting quiet ones.
+    const profileOffsetDb = this.dynamicProfile === 'loud' ? 2.5 : this.dynamicProfile === 'soft' ? -1 : 0;
+    const adjustDb = Math.max(-10, Math.min(0, -raw + profileOffsetDb));
+    return Math.pow(10, adjustDb / 20);
+  }
+
   private applyEffectiveOutputVolume(scale = this.crossfadeGainScale): void {
     const clampedScale = Math.max(0, Math.min(1, scale));
     this.crossfadeGainScale = clampedScale;
-    const effective = this.muted ? 0 : this.volume * clampedScale * this.sleepFadeScale;
+    const baseEffective = this.muted ? 0 : this.volume * clampedScale * this.sleepFadeScale;
+    const normScale = this.getTrackLoudnessScale();
+    const remoteEffective = Math.max(0, Math.min(1, baseEffective * normScale));
     if (hasNativeAudioPlayer()) {
-      nativeAudioSetVolume(effective);
+      nativeAudioSetVolume(baseEffective);
     }
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(effective, this.ctx.currentTime, 0.02);
+      this.masterGain.gain.setTargetAtTime(baseEffective, this.ctx.currentTime, 0.02);
     }
     if (this.audioEl && !this.mediaSource) {
-      this.audioEl.volume = effective;
+      this.audioEl.volume = remoteEffective;
     }
     if (this.remoteAudioEl) {
-      this.remoteAudioEl.volume = effective;
+      this.remoteAudioEl.volume = remoteEffective;
     }
     if (this.standbyRemoteAudioEl) {
-      this.standbyRemoteAudioEl.volume = effective;
+      this.standbyRemoteAudioEl.volume = baseEffective;
     }
     if (this.ytPlayer && this.ytReady) {
       this.syncYtPlayerSettings();
@@ -1518,29 +1575,89 @@ export class SonataAudioEngine {
     }
   }
 
+  private syncNativeEffects(): void {
+    if (!hasNativeAudioPlayer()) return;
+    const rawLoudness = this.currentTrack?.loudnessDb;
+    nativeAudioSetEffects({
+      eqGains: [...this.eq10Gains],
+      normalize: this.normalizeVolume,
+      dynamicProfile: this.dynamicProfile,
+      loudnessDb: typeof rawLoudness === 'number' && Number.isFinite(rawLoudness) ? rawLoudness : null,
+      preampDb: computeEqPreampDb(this.eq10Gains),
+    });
+  }
+
   private applyNormalizationNode(): void {
     if (!this.compressor || !this.compMakeupGain || !this.ctx) return;
     const now = this.ctx.currentTime;
-    if (this.normalizeVolume) {
-      this.compressor.threshold.setTargetAtTime(-24, now, 0.03);
-      this.compressor.knee.setTargetAtTime(24, now, 0.03);
-      this.compressor.ratio.setTargetAtTime(6, now, 0.03);
-      this.compressor.attack.setTargetAtTime(0.008, now, 0.03);
-      this.compressor.release.setTargetAtTime(0.25, now, 0.03);
-      this.compMakeupGain.gain.setTargetAtTime(1.22, now, 0.04);
-    } else {
+    const rawLoudness = this.currentTrack?.loudnessDb;
+    const hasRealLoudness = typeof rawLoudness === 'number' && Number.isFinite(rawLoudness);
+    // Pure linear gain matching -14 LUFS when real loudnessDb is present (Spotify-style)
+    const realTrackGainDb = hasRealLoudness ? Math.max(-10, Math.min(6, -rawLoudness)) : 0;
+
+    if (!this.normalizeVolume) {
+      if (this.dynamicProfile === 'loud') {
+        this.compressor.threshold.setTargetAtTime(-20, now, 0.03);
+        this.compressor.knee.setTargetAtTime(18, now, 0.03);
+        this.compressor.ratio.setTargetAtTime(3.5, now, 0.03);
+        this.compressor.attack.setTargetAtTime(0.008, now, 0.03);
+        this.compressor.release.setTargetAtTime(0.22, now, 0.03);
+        this.compMakeupGain.gain.setTargetAtTime(1.16, now, 0.04);
+      } else {
+        // 'soft' / 'normal' without normalization: transparent bypass (pure fidelity)
+        this.compressor.threshold.setTargetAtTime(0, now, 0.03);
+        this.compressor.knee.setTargetAtTime(0, now, 0.03);
+        this.compressor.ratio.setTargetAtTime(1, now, 0.03);
+        this.compressor.attack.setTargetAtTime(0.003, now, 0.03);
+        this.compressor.release.setTargetAtTime(0.25, now, 0.03);
+        this.compMakeupGain.gain.setTargetAtTime(1, now, 0.04);
+      }
+      return;
+    }
+
+    if (this.dynamicProfile === 'soft') {
+      // Pure fidelity: zero compression, only linear loudnessDb gain adjustment
       this.compressor.threshold.setTargetAtTime(0, now, 0.03);
       this.compressor.knee.setTargetAtTime(0, now, 0.03);
       this.compressor.ratio.setTargetAtTime(1, now, 0.03);
       this.compressor.attack.setTargetAtTime(0.003, now, 0.03);
       this.compressor.release.setTargetAtTime(0.25, now, 0.03);
-      this.compMakeupGain.gain.setTargetAtTime(1, now, 0.04);
+      const gainLinear = hasRealLoudness ? Math.pow(10, Math.max(-10, Math.min(4, realTrackGainDb - 1)) / 20) : 1;
+      this.compMakeupGain.gain.setTargetAtTime(gainLinear, now, 0.04);
+    } else if (this.dynamicProfile === 'loud') {
+      // Street/car profile: firmer dynamic leveling + +2.5 dB loudness lift (protected by peak limiter)
+      this.compressor.threshold.setTargetAtTime(-26, now, 0.03);
+      this.compressor.knee.setTargetAtTime(20, now, 0.03);
+      this.compressor.ratio.setTargetAtTime(5.5, now, 0.03);
+      this.compressor.attack.setTargetAtTime(0.006, now, 0.03);
+      this.compressor.release.setTargetAtTime(0.22, now, 0.03);
+      const targetDb = hasRealLoudness ? Math.max(-8, Math.min(6, realTrackGainDb + 2.5)) : 2.2;
+      this.compMakeupGain.gain.setTargetAtTime(Math.pow(10, targetDb / 20), now, 0.04);
+    } else {
+      // 'normal': balanced Spotify-like leveling with gentle glue compression
+      this.compressor.threshold.setTargetAtTime(-18, now, 0.03);
+      this.compressor.knee.setTargetAtTime(18, now, 0.03);
+      this.compressor.ratio.setTargetAtTime(hasRealLoudness ? 2.2 : 3.5, now, 0.03);
+      this.compressor.attack.setTargetAtTime(0.012, now, 0.03);
+      this.compressor.release.setTargetAtTime(0.28, now, 0.03);
+      const targetDb = hasRealLoudness ? Math.max(-10, Math.min(5, realTrackGainDb)) : 1.0;
+      this.compMakeupGain.gain.setTargetAtTime(Math.pow(10, targetDb / 20), now, 0.04);
     }
   }
 
   public setNormalizeVolume(enabled: boolean): void {
     this.normalizeVolume = Boolean(enabled);
     this.applyNormalizationNode();
+    this.applyEffectiveOutputVolume(this.crossfadeGainScale);
+    this.syncNativeEffects();
+  }
+
+  public setDynamicProfile(profile: DynamicProfile): void {
+    if (profile !== 'soft' && profile !== 'normal' && profile !== 'loud') return;
+    this.dynamicProfile = profile;
+    this.applyNormalizationNode();
+    this.applyEffectiveOutputVolume(this.crossfadeGainScale);
+    this.syncNativeEffects();
   }
 
   public setCrossfadeSec(seconds: number): void {
@@ -1567,10 +1684,16 @@ export class SonataAudioEngine {
     }
     this.eq10Gains = next;
     if (this.ctx) {
+      const now = this.ctx.currentTime;
+      if (this.preampGain) {
+        const preampLinear = Math.pow(10, computeEqPreampDb(next) / 20);
+        this.preampGain.gain.setTargetAtTime(preampLinear, now, 0.025);
+      }
       this.eqFilters.forEach((filter, idx) => {
-        filter.gain.setTargetAtTime(next[idx] ?? 0, this.ctx!.currentTime, 0.03);
+        filter.gain.setTargetAtTime(next[idx] ?? 0, now, 0.03);
       });
     }
+    this.syncNativeEffects();
   }
 
   public setEqGains(gains: [number, number, number, number, number]): void {

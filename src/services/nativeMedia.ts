@@ -51,11 +51,19 @@ interface CapacitorMediaPlugin {
     userAgent?: string;
     trackId?: string;
   }) => Promise<void> | void;
+  beginTransition?: () => Promise<void> | void;
   pauseAudio?: () => Promise<void> | void;
   resumeAudio?: () => Promise<void> | void;
   seekAudio?: (opts: { positionSec: number }) => Promise<void> | void;
   setVolume?: (opts: { volume: number }) => Promise<void> | void;
   setRate?: (opts: { playbackRate: number }) => Promise<void> | void;
+  setAudioEffects?: (opts: {
+    eqGains: number[];
+    normalize: boolean;
+    dynamicProfile: 'soft' | 'normal' | 'loud';
+    loudnessDb?: number | null;
+    preampDb: number;
+  }) => Promise<void> | void;
   stop?: () => Promise<void> | void;
   signInWithGoogle?: (opts: { webClientId: string }) => Promise<{ idToken?: string }> | { idToken?: string };
   signOutGoogle?: () => Promise<void> | void;
@@ -317,6 +325,13 @@ export function nativeAudioQueueNext(opts: {
   safeInvokePlugin(() => plugin.queueNextStream?.(opts));
 }
 
+export function nativeAudioBeginTransition(): void {
+  const plugin = getNativeMediaPlugin();
+  if (typeof plugin?.beginTransition === 'function') {
+    safeInvokePlugin(() => plugin.beginTransition?.());
+  }
+}
+
 export function nativeAudioPause(): void {
   const plugin = getNativeMediaPlugin();
   safeInvokePlugin(plugin?.pauseAudio ? () => plugin.pauseAudio?.() : undefined);
@@ -346,6 +361,18 @@ export function nativeAudioSetRate(playbackRate: number): void {
   safeInvokePlugin(
     plugin?.setRate ? () => plugin.setRate?.({ playbackRate }) : undefined,
   );
+}
+
+export function nativeAudioSetEffects(opts: {
+  eqGains: number[];
+  normalize: boolean;
+  dynamicProfile: 'soft' | 'normal' | 'loud';
+  loudnessDb?: number | null;
+  preampDb: number;
+}): void {
+  const plugin = getNativeMediaPlugin();
+  if (typeof plugin?.setAudioEffects !== 'function') return;
+  safeInvokePlugin(() => plugin.setAudioEffects?.(opts));
 }
 
 export function registerNativeMediaHandler(

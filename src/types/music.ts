@@ -154,6 +154,7 @@ export interface Track {
   ytVideoId?: string;
   altYtVideoIds?: string[];
   streamProvider?: 'YouTube Music' | 'JioSaavn' | 'Audius';
+  loudnessDb?: number;
   isPreview?: boolean;
   formatLabel: string;
   sampleRateLabel: string;

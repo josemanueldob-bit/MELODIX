@@ -13,6 +13,7 @@ interface ProviderHealth {
   failures: number;
   lastFailureMs: number;
   avgLatencyMs: number;
+  lastSuccessMs: number;
 }
 
 const providerHealthMap = new Map<StreamProviderKey, ProviderHealth>();
@@ -39,17 +40,24 @@ export function recordProviderSuccess(provider: StreamProviderKey, latencyMs?: n
     failures: 0,
     lastFailureMs: 0,
     avgLatencyMs: nextAvg,
+    lastSuccessMs: Date.now(),
   });
 }
 
 export function recordProviderSlowOrFail(provider: StreamProviderKey, hardFailure = false): void {
-  const prev = providerHealthMap.get(provider) ?? { failures: 0, lastFailureMs: 0, avgLatencyMs: 0 };
+  const prev = providerHealthMap.get(provider) ?? {
+    failures: 0,
+    lastFailureMs: 0,
+    avgLatencyMs: 0,
+    lastSuccessMs: 0,
+  };
   const withinWindow = Date.now() - prev.lastFailureMs < DEGRADED_COOLDOWN_MS;
   const failures = (withinWindow ? prev.failures : 0) + (hardFailure ? 2 : 1);
   providerHealthMap.set(provider, {
     failures,
     lastFailureMs: Date.now(),
     avgLatencyMs: prev.avgLatencyMs,
+    lastSuccessMs: prev.lastSuccessMs,
   });
 }
 
@@ -57,6 +65,17 @@ export function isProviderDegraded(provider: StreamProviderKey): boolean {
   const entry = providerHealthMap.get(provider);
   if (!entry || entry.failures < 2) return false;
   return Date.now() - entry.lastFailureMs < DEGRADED_COOLDOWN_MS;
+}
+
+function hasRecentHighLatency(): boolean {
+  const now = Date.now();
+  for (const [provider, entry] of providerHealthMap.entries()) {
+    if (isProviderDegraded(provider)) return true;
+    if (entry.avgLatencyMs >= 2600 && now - entry.lastSuccessMs < DEGRADED_COOLDOWN_MS) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -122,6 +141,7 @@ export function saveAudioQualityPref(pref: AudioQualityPref): void {
 
 export function getNetworkQualityInfo(pref: AudioQualityPref = loadAudioQualityPref()): {
   effectiveQuality: 'high' | 'data';
+  recommendedBitrateKbps: 96 | 160 | 320;
   isSlowOrMetered: boolean;
   saveData: boolean;
   online: boolean;
@@ -136,13 +156,17 @@ export function getNetworkQualityInfo(pref: AudioQualityPref = loadAudioQualityP
   const isCellular = connType === 'cellular' || connType === 'wimax';
   const downlink = typeof conn?.downlink === 'number' && Number.isFinite(conn.downlink) ? conn.downlink : 0;
   const rtt = typeof conn?.rtt === 'number' && Number.isFinite(conn.rtt) ? conn.rtt : 0;
-  const isWeakSignal = (downlink > 0 && downlink < 2.5) || rtt >= 250;
-  const isSlow = eff === 'slow-2g' || eff === '2g' || eff === '3g' || isWeakSignal;
+  const highLatency = hasRecentHighLatency();
+  const isVeryWeakSignal =
+    eff === 'slow-2g' || eff === '2g' || (downlink > 0 && downlink < 1.2) || rtt >= 450;
+  const isWeakSignal = isVeryWeakSignal || eff === '3g' || (downlink > 0 && downlink < 2.2) || rtt >= 280;
+  const isSlow = isWeakSignal || highLatency;
   const isSlowOrMetered = saveData || isSlow || isCellular;
 
   if (pref === 'high') {
     return {
       effectiveQuality: 'high',
+      recommendedBitrateKbps: 320,
       isSlowOrMetered,
       saveData,
       online,
@@ -150,44 +174,83 @@ export function getNetworkQualityInfo(pref: AudioQualityPref = loadAudioQualityP
     };
   }
   if (pref === 'data') {
+    const bitrate: 96 | 160 = isVeryWeakSignal ? 96 : 160;
     return {
       effectiveQuality: 'data',
+      recommendedBitrateKbps: bitrate,
       isSlowOrMetered: true,
       saveData,
       online,
-      label: 'Ahorro de datos (160 kbps)',
+      label: bitrate === 96 ? 'Ahorro de datos · Señal muy débil (96 kbps)' : 'Ahorro de datos (160 kbps)',
     };
   }
 
-  // 'auto': high quality (320 kbps) on Wi-Fi / good signal, faster start (160 kbps) on cellular / weak signal / Data Saver
+  // 'auto': 320 kbps on Wi-Fi / good signal, 160 kbps on cellular / weak signal / high latency / Data Saver,
+  // 96 kbps on very weak signal (2G / slow-2G / very high RTT / low downlink) so audio never stalls.
   const effectiveQuality: 'high' | 'data' = isSlowOrMetered ? 'data' : 'high';
+  const recommendedBitrateKbps: 96 | 160 | 320 =
+    effectiveQuality === 'high' ? 320 : isVeryWeakSignal ? 96 : 160;
+
   return {
     effectiveQuality,
+    recommendedBitrateKbps,
     isSlowOrMetered,
     saveData,
     online,
     label:
-      effectiveQuality === 'high'
+      recommendedBitrateKbps === 320
         ? 'Automática · Alta (Wi-Fi)'
-        : saveData
-          ? 'Automática · Ahorro de datos (160 kbps)'
-          : isWeakSignal || isSlow
-            ? 'Automática · Poca señal (160 kbps)'
-            : 'Automática · Datos móviles (160 kbps)',
+        : recommendedBitrateKbps === 96
+          ? 'Automática · Señal muy débil (96 kbps)'
+          : saveData
+            ? 'Automática · Ahorro de datos (160 kbps)'
+            : isWeakSignal
+              ? 'Automática · Poca señal (160 kbps)'
+              : highLatency
+                ? 'Automática · Latencia alta (160 kbps)'
+                : 'Automática · Datos móviles (160 kbps)',
   };
 }
 
 /**
- * Adjusts JioSaavn CDN bitrate suffix based on active quality preference (`_320.mp4` <-> `_160.mp4`).
+ * Adjusts JioSaavn CDN bitrate suffix based on active quality preference (`_320.mp4` <-> `_160.mp4` <-> `_96.mp4`).
  * Leaves other URLs untouched.
  */
-export function pickStreamUrlForQuality(streamUrl: string, quality: 'high' | 'data'): string {
+export function pickStreamUrlForQuality(
+  streamUrl: string,
+  quality: 'high' | 'data',
+  bitrateKbps?: 96 | 160 | 320,
+): string {
   if (!streamUrl) return streamUrl;
   if (!/saavncdn\.com|jiosaavn/i.test(streamUrl)) return streamUrl;
   if (quality === 'data') {
+    const target: 96 | 160 =
+      bitrateKbps === 96 || bitrateKbps === 160
+        ? bitrateKbps
+        : getNetworkQualityInfo().recommendedBitrateKbps === 96
+          ? 96
+          : 160;
+    if (target === 96) {
+      return streamUrl.replace(/_(?:320|160)(\.(?:mp4|m4a))(\?|$)/i, '_96$1$2');
+    }
     return streamUrl.replace(/_320(\.(?:mp4|m4a))(\?|$)/i, '_160$1$2');
   }
   return streamUrl.replace(/_(?:96|160)(\.(?:mp4|m4a))(\?|$)/i, '_320$1$2');
+}
+
+/**
+ * Steps a JioSaavn stream URL down one bitrate tier for fast retry recovery on weak mobile data.
+ * Returns null if the URL cannot be stepped down further.
+ */
+export function stepDownStreamBitrate(streamUrl: string): string | null {
+  if (!streamUrl || !/saavncdn\.com|jiosaavn/i.test(streamUrl)) return null;
+  if (/_320(\.(?:mp4|m4a))(\?|$)/i.test(streamUrl)) {
+    return streamUrl.replace(/_320(\.(?:mp4|m4a))(\?|$)/i, '_160$1$2');
+  }
+  if (/_160(\.(?:mp4|m4a))(\?|$)/i.test(streamUrl)) {
+    return streamUrl.replace(/_160(\.(?:mp4|m4a))(\?|$)/i, '_96$1$2');
+  }
+  return null;
 }
 
 export function shouldAllowTempPreload(pref: AudioQualityPref = loadAudioQualityPref()): boolean {

@@ -42,7 +42,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v2.2.2',
+  version: 'v2.3.0',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -61,7 +61,19 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v2.2.2 · Versión actual',
+    version: 'v2.3.0 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Audio blindado en segundo plano, calidad Pro y coincidencia exacta de canciones',
+    bullets: [
+      'Reconexión nativa de red (NetworkCallback), caché en disco SimpleCache (100 MB) y salto de caché en reintentos avanzados para evitar cortes y silencios al bloquear el móvil.',
+      'Prioridad Opus (~160 kbps) y calidad adaptativa (96–320 kbps) en YouTube Music, con cambio automático a AAC si el primer formato falla.',
+      'Ecualizador de 10 bandas, normalización real por canción (loudnessDb), perfiles de dinámica (Suave / Normal / Potente) y preamp anti-distorsión nativos en Android.',
+      'Atenuación negativa directa en ExoPlayer para evitar silenciados en móviles Xiaomi/MIUI/HyperOS.',
+      'Coincidencia exacta de canciones: eliminados los respaldos al primer resultado y bloqueadas variantes no deseadas (slowed, reverb, karaoke, cover, instrumental, live, remix).',
+    ],
+  },
+  {
+    version: 'v2.2.2',
     date: 'Diciembre 2026',
     title: 'Cambio instantáneo (gapless) entre canciones en segundo plano',
     bullets: [

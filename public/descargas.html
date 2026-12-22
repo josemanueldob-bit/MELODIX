@@ -34,7 +34,7 @@
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "MeloDix",
-        "softwareVersion": "2.2.2",
+        "softwareVersion": "2.3.0",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Android, Windows, Linux, macOS, iOS, Web",
         "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -1331,7 +1331,7 @@
 
         <div class="dl-panel">
           <div class="dl-panel-head">
-            <h3 id="apk-heading">Descarga MeloDix v2.2.2</h3>
+            <h3 id="apk-heading">Descarga MeloDix v2.3.0</h3>
             <p id="apk-sub">Detectando la mejor versión para tu dispositivo...</p>
           </div>
 
@@ -1406,7 +1406,20 @@
         <div class="changelog">
           <article class="chg-card">
             <div class="chg-top">
-              <span>v2.2.2 · Versión actual</span>
+              <span>v2.3.0 · Versión actual</span>
+              <span>Diciembre 2026</span>
+            </div>
+            <h3>Audio blindado en segundo plano, calidad Pro y coincidencia exacta de canciones</h3>
+            <ul>
+              <li>Reconexión nativa de red, caché en disco SimpleCache (100 MB) y respaldo automático de Opus a AAC al bloquear la pantalla.</li>
+              <li>Prioridad Opus (~160 kbps), calidad adaptativa en YouTube Music, ecualizador nativo en Android, normalización real por canción y perfiles Suave / Normal / Potente.</li>
+              <li>Atenuación segura en ExoPlayer (Xiaomi/MIUI/HyperOS) y filtro estricto contra canciones equivocadas, slowed, reverb, karaoke, cover o remixes no pedidos.</li>
+            </ul>
+          </article>
+
+          <article class="chg-card">
+            <div class="chg-top">
+              <span>v2.2.2</span>
               <span>Diciembre 2026</span>
             </div>
             <h3>Cambio instantáneo (gapless) entre canciones en segundo plano</h3>
@@ -1741,7 +1754,7 @@
           apkState = data;
           var best = getBestDownload();
           if (best) {
-            subEl.textContent = 'Última versión ' + (data.version || 'v2.2.2') + ' lista para tu dispositivo.';
+            subEl.textContent = 'Última versión ' + (data.version || 'v2.3.0') + ' lista para tu dispositivo.';
             heroBtnLabel.textContent = best.label;
             navCta.textContent = best.navLabel;
           } else {
@@ -1793,7 +1806,7 @@
                 return a.name && a.name.toLowerCase().endsWith('.appimage');
               });
               applyReleaseData({
-                version: rel.tag_name || 'v2.2.2',
+                version: rel.tag_name || 'v2.3.0',
                 available: Boolean(apkAsset && apkAsset.browser_download_url),
                 downloadUrl: (apkAsset && apkAsset.browser_download_url) || apkState.downloadUrl,
                 desktopAvailable: Boolean((winAsset && winAsset.browser_download_url) || (linuxAsset && linuxAsset.browser_download_url)),

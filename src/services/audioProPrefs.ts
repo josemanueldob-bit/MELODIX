@@ -82,9 +82,12 @@ export const AUTOEQ_PROFILES: ReadonlyArray<AutoEqProfile> = [
   { id: 'hyperx-cloud-ii', brand: 'HyperX', model: 'Cloud II', target: 'Harman OE', gains: [1.5, 1, -1.5, -1, 1, 1.5, 0.5, -2.5, -1, 1] },
 ];
 
+export type DynamicProfile = 'soft' | 'normal' | 'loud';
+
 export interface AudioProConfig {
   crossfadeSec: number; // 0 = disabled, 1..12s
   normalizeVolume: boolean;
+  dynamicProfile: DynamicProfile;
   skipSilence: boolean;
   canvasBackground: boolean;
   eq10Gains: Eq10Gains;
@@ -95,12 +98,33 @@ export interface AudioProConfig {
 export const DEFAULT_AUDIO_PRO_CONFIG: AudioProConfig = {
   crossfadeSec: 0,
   normalizeVolume: false,
+  dynamicProfile: 'normal',
   skipSilence: false,
   canvasBackground: true,
   eq10Gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   eq10PresetId: 'flat',
   autoEqId: null,
 };
+
+function sanitizeDynamicProfile(raw: unknown): DynamicProfile {
+  if (raw === 'soft' || raw === 'normal' || raw === 'loud') return raw;
+  return 'normal';
+}
+
+/**
+ * Automatic anti-clipping preamp attenuation (in dB, <= 0) based on the highest boosted EQ band.
+ */
+export function computeEqPreampDb(gains: readonly number[]): number {
+  let maxBoost = 0;
+  for (let i = 0; i < gains.length; i += 1) {
+    const g = Number(gains[i]);
+    if (Number.isFinite(g) && g > maxBoost) {
+      maxBoost = g;
+    }
+  }
+  if (maxBoost <= 0.25) return 0;
+  return -Math.min(12, Math.round(maxBoost * 0.85 * 10) / 10);
+}
 
 function sanitizeGains(raw: unknown): Eq10Gains {
   if (!Array.isArray(raw)) return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -122,6 +146,7 @@ export function loadAudioProConfig(): AudioProConfig {
     return {
       crossfadeSec: Number.isFinite(crossfadeRaw) ? Math.max(0, Math.min(12, Math.round(crossfadeRaw))) : 0,
       normalizeVolume: Boolean(parsed.normalizeVolume),
+      dynamicProfile: sanitizeDynamicProfile(parsed.dynamicProfile),
       skipSilence: Boolean(parsed.skipSilence),
       canvasBackground: parsed.canvasBackground !== undefined ? Boolean(parsed.canvasBackground) : true,
       eq10Gains: sanitizeGains(parsed.eq10Gains),
@@ -137,6 +162,7 @@ export function saveAudioProConfig(config: AudioProConfig): AudioProConfig {
   const normalized: AudioProConfig = {
     crossfadeSec: Math.max(0, Math.min(12, Math.round(config.crossfadeSec || 0))),
     normalizeVolume: Boolean(config.normalizeVolume),
+    dynamicProfile: sanitizeDynamicProfile(config.dynamicProfile),
     skipSilence: Boolean(config.skipSilence),
     canvasBackground: Boolean(config.canvasBackground),
     eq10Gains: sanitizeGains(config.eq10Gains),

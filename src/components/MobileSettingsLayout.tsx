@@ -526,6 +526,58 @@ export function MobileSettingsLayout({
               showToast(next ? 'Normalización activada.' : 'Normalización desactivada.');
             }}
           />
+          <div className="px-4 py-3 flex items-center justify-between gap-3 border-t border-white/[0.06]">
+            <div className="min-w-0">
+              <p className="text-[13px] font-medium text-[#F5F3FF]">
+                {isEn ? 'Dynamic profile' : 'Perfil de dinámica'}
+              </p>
+              <p className="text-[11px] text-[#9A8FBC] truncate">
+                {audioProConfig.dynamicProfile === 'soft'
+                  ? isEn
+                    ? 'Faithful (headphones)'
+                    : 'Fiel (cascos)'
+                  : audioProConfig.dynamicProfile === 'loud'
+                    ? isEn
+                      ? 'Punchy (street / car)'
+                      : 'Potente (calle / coche)'
+                    : isEn
+                      ? 'Balanced'
+                      : 'Equilibrado'}
+              </p>
+            </div>
+            <div className="inline-flex items-center gap-0.5 rounded-lg border border-white/10 bg-black/30 p-0.5 shrink-0">
+              {(
+                [
+                  { id: 'soft', label: isEn ? 'Soft' : 'Suave' },
+                  { id: 'normal', label: 'Normal' },
+                  { id: 'loud', label: isEn ? 'Loud' : 'Potente' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    onUpdateAudioProConfig?.({ dynamicProfile: opt.id });
+                    showToast(
+                      opt.id === 'soft'
+                        ? 'Dinámica: Suave (máxima fidelidad).'
+                        : opt.id === 'loud'
+                          ? 'Dinámica: Potente (calle / coche).'
+                          : 'Dinámica: Normal.',
+                    );
+                  }}
+                  aria-pressed={audioProConfig.dynamicProfile === opt.id}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    audioProConfig.dynamicProfile === opt.id
+                      ? 'bg-[#9333EA] text-white'
+                      : 'text-white/70 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <NavRow
             icon={Activity}
             label={isEn ? 'Crossfade' : 'Transición gradual (Crossfade)'}

@@ -1059,6 +1059,7 @@ interface ResolvedStreamResult {
   url: string;
   userAgent?: string;
   durationSec?: number;
+  loudnessDb?: number;
   formatLabel?: string;
   sampleRateLabel?: string;
 }
@@ -1254,11 +1255,19 @@ const INNERTUBE_AUDIO_CLIENTS: InnerTubeClientSpec[] = [
 async function fetchInnerTubeAudioWithClient(
   videoId: string,
   spec: InnerTubeClientSpec,
+  targetBitrateKbps: 96 | 160 | 320 = 320,
+  preferCodec: 'opus' | 'aac' = 'opus',
 ): Promise<ResolvedStreamResult | null> {
   try {
     const payload = await httpJson<{
       playabilityStatus?: { status?: string };
       videoDetails?: { lengthSeconds?: string };
+      playerConfig?: {
+        audioConfig?: {
+          loudnessDb?: number;
+          perceptualLoudnessDb?: number;
+        };
+      };
       streamingData?: {
         adaptiveFormats?: Array<{
           url?: string;
@@ -1298,30 +1307,65 @@ async function fetchInnerTubeAudioWithClient(
     );
     if (formats.length === 0) return null;
 
-    // Prefer high-quality AAC-LC (>= 96kbps, e.g. itag 140) over low-bitrate HE-AAC (itag 139 ~48kbps sounds underwater);
-    // otherwise pick crisp high-bitrate Opus (itag 251) before falling back to any remaining audio format.
     const sortedByBitrate = [...formats].sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
+    const hqOpus = sortedByBitrate.filter(
+      (f) => (f.mimeType ?? '').startsWith('audio/webm') && (f.bitrate ?? 0) >= 110000,
+    );
+    const midOpus = sortedByBitrate.filter(
+      (f) =>
+        (f.mimeType ?? '').startsWith('audio/webm') &&
+        (f.bitrate ?? 0) >= 60000 &&
+        (f.bitrate ?? 0) < 115000,
+    );
+    const anyOpus = sortedByBitrate.filter(
+      (f) => (f.mimeType ?? '').startsWith('audio/webm') && (f.bitrate ?? 0) >= 48000,
+    );
     const hqMp4Audio = sortedByBitrate.filter(
       (f) =>
         (f.mimeType ?? '').startsWith('audio/mp4') &&
         !(f.mimeType ?? '').includes('mp4a.40.5') &&
         (f.bitrate ?? 0) >= 96000,
     );
-    const hqWebmAudio = sortedByBitrate.filter(
-      (f) => (f.mimeType ?? '').startsWith('audio/webm') && (f.bitrate ?? 0) >= 96000,
-    );
     const mp4Audio = sortedByBitrate.filter((f) => (f.mimeType ?? '').startsWith('audio/mp4'));
 
-    const best = hqMp4Audio[0] ?? hqWebmAudio[0] ?? sortedByBitrate[0] ?? mp4Audio[0];
+    // Prioritize crisp Opus (itag 251 ~160 kbps) over AAC-LC (itag 140 ~128 kbps) for cleaner highs/lows & lower data use.
+    // On very weak signal (96 kbps tier), pick lighter Opus (e.g. itag 250 ~70 kbps) so playback stays smooth.
+    // When preferCodec === 'aac' (automatic fallback if an Opus URL failed), choose universal AAC-LC (MP4) first.
+    const best =
+      preferCodec === 'aac'
+        ? hqMp4Audio[0] ?? mp4Audio[0] ?? hqOpus[0] ?? anyOpus[0] ?? sortedByBitrate[0]
+        : targetBitrateKbps === 96
+          ? midOpus[0] ?? hqOpus[0] ?? hqMp4Audio[0] ?? anyOpus[0] ?? sortedByBitrate[0]
+          : hqOpus[0] ?? hqMp4Audio[0] ?? anyOpus[0] ?? mp4Audio[0] ?? sortedByBitrate[0];
     if (!best?.url) return null;
+
+    const rawLoudness =
+      payload.playerConfig?.audioConfig?.loudnessDb ??
+      payload.playerConfig?.audioConfig?.perceptualLoudnessDb;
+    const loudnessDb =
+      typeof rawLoudness === 'number' && Number.isFinite(rawLoudness) && rawLoudness >= -30 && rawLoudness <= 20
+        ? Math.round(rawLoudness * 100) / 100
+        : undefined;
 
     const lenSec = Number(payload.videoDetails?.lengthSeconds);
     const durationSec = Number.isFinite(lenSec) && lenSec > 10 ? Math.round(lenSec) : undefined;
+    const isOpus = (best.mimeType ?? '').startsWith('audio/webm');
+    const approxKbps = Math.round((best.bitrate ?? 0) / 1000);
+    const formatLabel = isOpus
+      ? approxKbps >= 110
+        ? 'Opus · 160 kbps'
+        : approxKbps >= 60
+          ? 'Opus · Ligero'
+          : 'Opus · Completa'
+      : approxKbps >= 110
+        ? 'AAC · 128 kbps'
+        : 'AAC · Completa';
     return {
       url: best.url,
       userAgent: spec.userAgent,
       durationSec,
-      formatLabel: (best.mimeType ?? '').startsWith('audio/mp4') ? 'AAC · Completa' : 'Opus · Completa',
+      loudnessDb,
+      formatLabel,
       sampleRateLabel: 'YouTube Music · Completa',
     };
   } catch {
@@ -1332,31 +1376,35 @@ async function fetchInnerTubeAudioWithClient(
 async function resolveYouTubeAudioStream(
   videoId: string,
   force = false,
+  targetBitrateKbps: 96 | 160 | 320 = 320,
+  preferCodec: 'opus' | 'aac' = 'opus',
 ): Promise<ResolvedStreamResult | null> {
   const cleanId = videoId.trim();
   if (!cleanId) return null;
+  const tierKey = targetBitrateKbps === 96 ? 'low' : 'std';
+  const cacheKey = `${cleanId}::${tierKey}::${preferCodec}`;
   if (!force) {
-    const cached = ytStreamCache.get(cleanId);
+    const cached = ytStreamCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return cached.result;
     }
-    const existing = ytStreamInFlight.get(cleanId);
+    const existing = ytStreamInFlight.get(cacheKey);
     if (existing) return existing;
   } else {
-    ytStreamCache.delete(cleanId);
+    ytStreamCache.delete(cacheKey);
   }
 
   const task = (async (): Promise<ResolvedStreamResult | null> => {
     try {
       // Try primary VR client first alongside IOS client in parallel, then remaining fallbacks sequentially if needed
       let result = await firstNonNull([
-        fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[0]),
-        fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[2]),
+        fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[0], targetBitrateKbps, preferCodec),
+        fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[2], targetBitrateKbps, preferCodec),
       ]);
       if (!result) {
         result = await firstNonNull([
-          fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[1]),
-          fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[3]),
+          fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[1], targetBitrateKbps, preferCodec),
+          fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[3], targetBitrateKbps, preferCodec),
         ]);
       }
       if (!result?.url) return null;
@@ -1365,17 +1413,17 @@ async function resolveYouTubeAudioStream(
         const firstKey = ytStreamCache.keys().next().value;
         if (firstKey) ytStreamCache.delete(firstKey);
       }
-      ytStreamCache.set(cleanId, {
+      ytStreamCache.set(cacheKey, {
         result,
         expiresAt: Date.now() + 90 * 60 * 1000,
       });
       return result;
     } finally {
-      ytStreamInFlight.delete(cleanId);
+      ytStreamInFlight.delete(cacheKey);
     }
   })();
 
-  ytStreamInFlight.set(cleanId, task);
+  ytStreamInFlight.set(cacheKey, task);
   return task;
 }
 
@@ -1624,18 +1672,21 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     const artist = url.searchParams.get('artist')?.trim() ?? '';
     const force = url.searchParams.get('force') === '1';
     const prefer = url.searchParams.get('prefer') ?? '';
+    const rawBitrate = Number(url.searchParams.get('bitrate'));
+    const targetBitrate: 96 | 160 | 320 = rawBitrate === 96 ? 96 : rawBitrate === 160 ? 160 : 320;
+    const preferCodec: 'opus' | 'aac' = url.searchParams.get('codec') === 'aac' ? 'aac' : 'opus';
     if (!videoId) return jsonResponse({ error: 'Falta videoId' }, 400);
 
     const racers: Array<Promise<ResolvedStreamResult | null>> = [];
     if (prefer !== 'saavn') {
-      racers.push(resolveYouTubeAudioStream(videoId, force));
+      racers.push(resolveYouTubeAudioStream(videoId, force, targetBitrate, preferCodec));
     }
     if (title && artist && prefer !== 'yt') {
       racers.push(findExactSaavnStream(title, artist, 2400, force));
       racers.push(findExactSoundCloudDirectStream(title, artist, undefined, 3200));
     }
     if (racers.length === 0) {
-      racers.push(resolveYouTubeAudioStream(videoId, force));
+      racers.push(resolveYouTubeAudioStream(videoId, force, targetBitrate, preferCodec));
     }
 
     const winner = await firstNonNull(racers);
@@ -1644,6 +1695,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
       streamUrl: winner.url,
       streamUserAgent: winner.userAgent,
       durationSec: winner.durationSec,
+      loudnessDb: winner.loudnessDb,
       formatLabel: winner.formatLabel,
       sampleRateLabel: winner.sampleRateLabel,
     });
@@ -1658,9 +1710,21 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     const preferYt = preferParam === 'yt';
     const preferStream = preferParam === 'stream';
     const qualityMode = url.searchParams.get('quality') === 'data' ? 'data' : 'high';
+    const rawBitrate = Number(url.searchParams.get('bitrate'));
+    const preferCodec: 'opus' | 'aac' = url.searchParams.get('codec') === 'aac' ? 'aac' : 'opus';
+    const targetBitrate: 96 | 160 | 320 =
+      rawBitrate === 96 ? 96 : rawBitrate === 160 ? 160 : qualityMode === 'data' ? 160 : 320;
     const adaptQuality = (payload: Record<string, unknown>) => {
       const sUrl = typeof payload.streamUrl === 'string' ? payload.streamUrl : '';
       if (qualityMode !== 'data' || !sUrl || !/saavncdn\.com|jiosaavn/i.test(sUrl)) return payload;
+      if (targetBitrate === 96) {
+        const ultraLightUrl = sUrl.replace(/_(?:320|160)(\.(?:mp4|m4a))(\?|$)/i, '_96$1$2');
+        return {
+          ...payload,
+          streamUrl: ultraLightUrl,
+          formatLabel: ultraLightUrl !== sUrl ? 'Audio Ligero · 96 kbps' : payload.formatLabel,
+        };
+      }
       const lightUrl = sUrl.replace(/_320(\.(?:mp4|m4a))(\?|$)/i, '_160$1$2');
       return {
         ...payload,
@@ -1704,6 +1768,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
                 streamUrl: res.url,
                 streamUserAgent: res.userAgent,
                 durationSec: res.durationSec,
+                loudnessDb: res.loudnessDb,
                 formatLabel: res.formatLabel,
                 sampleRateLabel: res.sampleRateLabel,
               }
@@ -1749,27 +1814,28 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
                 : null;
             });
 
-        const ytChainPromise = searchYouTubeMusic(queryText, 6, 'songs')
+        const ytChainPromise = searchYouTubeMusic(queryText, 8, 'songs')
           .catch(() => [])
           .then(async (ytSongs) => {
-            const exact =
-              ytSongs.find((c) =>
-                isExactTrackMatch({
-                  targetTitle: title,
-                  targetArtist: artist,
-                  targetDurationSec,
-                  candidateTitle: c.title,
-                  candidateArtist: c.artist,
-                  candidateDurationSec: c.durationSec,
-                }),
-              ) ?? ytSongs[0];
+            // Strictly require an exact title/artist/duration/variant match — never substitute ytSongs[0]
+            const exact = ytSongs.find((c) =>
+              isExactTrackMatch({
+                targetTitle: title,
+                targetArtist: artist,
+                targetDurationSec,
+                candidateTitle: c.title,
+                candidateArtist: c.artist,
+                candidateDurationSec: c.durationSec,
+              }),
+            );
             if (!exact?.ytVideoId) return null;
-            const ytAudio = await resolveYouTubeAudioStream(exact.ytVideoId, force);
+            const ytAudio = await resolveYouTubeAudioStream(exact.ytVideoId, force, targetBitrate, preferCodec);
             return {
               ytVideoId: exact.ytVideoId,
               streamUrl: ytAudio?.url,
               streamUserAgent: ytAudio?.userAgent,
               durationSec: ytAudio?.durationSec ?? exact.durationSec,
+              loudnessDb: ytAudio?.loudnessDb,
               formatLabel: ytAudio?.formatLabel ?? exact.formatLabel,
               sampleRateLabel: ytAudio?.sampleRateLabel ?? exact.sampleRateLabel,
             };
@@ -3184,7 +3250,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
         return jsonResponse({
           available: Boolean(apkAsset?.browser_download_url),
           downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-          version: release.tag_name || 'v2.2.2',
+          version: release.tag_name || 'v2.3.0',
           sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
           tvDownloadUrl: tvApkAsset?.browser_download_url || undefined,
           tvSizeBytes: typeof tvApkAsset?.size === 'number' ? tvApkAsset.size : null,

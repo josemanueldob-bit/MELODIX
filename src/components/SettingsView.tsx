@@ -1077,7 +1077,7 @@ export function SettingsView({
                   <SettingToggleRow
                     icon={Gauge}
                     title="Normalización de volumen"
-                    description="Compresor dinámico suave para equilibrar canciones más bajas y más fuertes"
+                    description="Iguala el volumen entre canciones usando la sonoridad real (loudnessDb) estilo Spotify"
                     checked={audioProConfig.normalizeVolume}
                     onToggle={() => {
                       const next = !audioProConfig.normalizeVolume;
@@ -1085,6 +1085,56 @@ export function SettingsView({
                       showToast(next ? 'Normalización de volumen activada.' : 'Normalización desactivada.');
                     }}
                   />
+
+                  <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="h-9 w-9 shrink-0 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-[#C084FC]">
+                        <Gauge className="h-4 w-4" aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-white">Perfil de dinámica</p>
+                        <p className="text-xs text-white/60 mt-0.5">
+                          {audioProConfig.dynamicProfile === 'soft'
+                            ? 'Suave (Fiel): sin compresión, ideal para cascos buenos'
+                            : audioProConfig.dynamicProfile === 'loud'
+                              ? 'Potente: volumen más uniforme para calle o coche'
+                              : 'Normal: equilibrio entre pegada y volumen constante'}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-black/30 p-0.5 shrink-0">
+                      {(
+                        [
+                          { id: 'soft', label: 'Suave' },
+                          { id: 'normal', label: 'Normal' },
+                          { id: 'loud', label: 'Potente' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            onUpdateAudioProConfig?.({ dynamicProfile: opt.id });
+                            showToast(
+                              opt.id === 'soft'
+                                ? 'Perfil de dinámica: Suave (máxima fidelidad).'
+                                : opt.id === 'loud'
+                                  ? 'Perfil de dinámica: Potente (calle/coche).'
+                                  : 'Perfil de dinámica: Normal.',
+                            );
+                          }}
+                          aria-pressed={audioProConfig.dynamicProfile === opt.id}
+                          className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                            audioProConfig.dynamicProfile === opt.id
+                              ? 'bg-[#9333EA] text-white'
+                              : 'text-white/70 hover:text-white hover:bg-white/10'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
                   <SettingToggleRow
                     icon={RefreshCw}

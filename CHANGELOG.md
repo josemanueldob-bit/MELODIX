@@ -1,5 +1,21 @@
 # Historial de cambios de MeloDix
 
+## v2.3.0
+
+### Audio en segundo plano y datos móviles más sólidos
+- **Reconexión nativa de red (`NetworkCallback`)**: si pierdes cobertura o cambias de Wi-Fi a 4G/5G con la pantalla apagada, el servicio Android retoma ExoPlayer al instante en cuanto vuelve la red.
+- **Caché nativa en disco (`SimpleCache` de 100 MB)** y buffers ampliados (15 s / 90 s): los reintentos reutilizan lo ya descargado para reducir cortes y gasto de datos; a partir del segundo reintento salta la caché por si un fragmento quedó caducado o corrupto.
+- **Reintentos en segundo plano con respaldo AAC**: conserva siempre el identificador exacto de YouTube aunque la pantalla esté apagada y cambia automáticamente de Opus a AAC si el primer formato falla.
+
+### Calidad de sonido Pro
+- **Prioridad Opus (~160 kbps) y calidad adaptativa en YouTube Music**: elige Opus 251 con buena señal y baja automáticamente a un bitrate más ligero (96–160 kbps) cuando hay mala cobertura.
+- **Ecualizador, BassBoost y normalización real nativos en Android**: conectados directamente al `audioSessionId` de ExoPlayer usando el `loudnessDb` real de cada canción, con perfiles de dinámica (**Suave / Normal / Potente**) y preamp automático anti-distorsión.
+- **Atenuación segura en Xiaomi/MIUI/HyperOS**: el ajuste negativo de volumen se aplica de forma directa en ExoPlayer y `LoudnessEnhancer` queda reservado exclusivamente para refuerzo positivo (`0..500` mB).
+
+### Coincidencia exacta de canciones
+- **Cero resultados inventados**: eliminados los respaldos inseguros que devolvían el primer resultado sin verificar (`ytSongs[0]` / `allowed[0]`).
+- **Filtro estricto de variantes no deseadas**: rechaza versiones `slowed`, `reverb`, `nightcore`, `sped up`, `karaoke`, `instrumental`, `8D`, `cover`, `live`, `acoustic`, `remix`, `mashup`, `bootleg` o `sin voz` salvo que el título original las pida explícitamente.
+
 ## v2.2.2
 
 ### Cambio instantáneo entre canciones (gapless)

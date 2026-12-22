@@ -164,6 +164,20 @@ jobs:
                       gradle,
                       count=1,
                   )
+              if "androidx.media3:media3-datasource" not in gradle:
+                  gradle = re.sub(
+                      r'(dependencies\s*\{)',
+                      r"\1\n    implementation 'androidx.media3:media3-datasource:1.5.1'",
+                      gradle,
+                      count=1,
+                  )
+              if "androidx.media3:media3-database" not in gradle:
+                  gradle = re.sub(
+                      r'(dependencies\s*\{)',
+                      r"\1\n    implementation 'androidx.media3:media3-database:1.5.1'",
+                      gradle,
+                      count=1,
+                  )
               if "com.google.android.gms:play-services-auth" not in gradle:
                   gradle = re.sub(
                       r'(dependencies\s*\{)',
@@ -325,6 +339,7 @@ jobs:
                   import java.net.HttpURLConnection;
                   import java.net.URL;
                   import java.util.concurrent.atomic.AtomicBoolean;
+                  import org.json.JSONArray;
 
                   @CapacitorPlugin(name = "MeloDixMedia")
                   public class MeloDixMediaPlugin extends Plugin {
@@ -453,6 +468,18 @@ jobs:
                       }
 
                       @PluginMethod
+                      public void beginTransition(PluginCall call) {
+                          if (!MeloDixMediaService.isServiceRunning()) {
+                              call.resolve();
+                              return;
+                          }
+                          Intent intent = new Intent(getContext(), MeloDixMediaService.class);
+                          intent.setAction(MeloDixMediaService.ACTION_BEGIN_TRANSITION);
+                          dispatchServiceIntent(intent, false);
+                          call.resolve();
+                      }
+
+                      @PluginMethod
                       public void pauseAudio(PluginCall call) {
                           if (!MeloDixMediaService.isServiceRunning()) {
                               call.resolve();
@@ -515,6 +542,37 @@ jobs:
                           intent.setAction(MeloDixMediaService.ACTION_SET_RATE);
                           intent.putExtra("playbackRate", rate != null ? rate.floatValue() : 1.0f);
                           dispatchServiceIntent(intent, false);
+                          call.resolve();
+                      }
+
+                      @PluginMethod
+                      public void setAudioEffects(PluginCall call) {
+                          float[] gains = new float[10];
+                          JSONArray arr = call.getArray("eqGains");
+                          if (arr != null) {
+                              for (int i = 0; i < 10 && i < arr.length(); i++) {
+                                  double v = arr.optDouble(i, 0.0);
+                                  if (Double.isNaN(v) || Double.isInfinite(v)) v = 0.0;
+                                  gains[i] = (float) Math.max(-12.0, Math.min(12.0, v));
+                              }
+                          }
+                          boolean normalize = Boolean.TRUE.equals(call.getBoolean("normalize", false));
+                          String profile = call.getString("dynamicProfile", "normal");
+                          if (profile == null || profile.isEmpty()) profile = "normal";
+                          Double loudnessObj = call.getDouble("loudnessDb");
+                          boolean hasLoudness = loudnessObj != null && !Double.isNaN(loudnessObj) && !Double.isInfinite(loudnessObj);
+                          float loudnessDb = hasLoudness ? loudnessObj.floatValue() : 0f;
+                          Double preampObj = call.getDouble("preampDb", 0.0);
+                          float preampDb = (preampObj != null && !Double.isNaN(preampObj) && !Double.isInfinite(preampObj))
+                              ? preampObj.floatValue()
+                              : 0f;
+
+                          MeloDixMediaService.setPendingAudioEffects(gains, normalize, profile, hasLoudness, loudnessDb, preampDb);
+                          if (MeloDixMediaService.isServiceRunning()) {
+                              Intent intent = new Intent(getContext(), MeloDixMediaService.class);
+                              intent.setAction(MeloDixMediaService.ACTION_SET_AUDIO_EFFECTS);
+                              dispatchServiceIntent(intent, false);
+                          }
                           call.resolve();
                       }
 
@@ -873,8 +931,16 @@ jobs:
                   import android.graphics.Color;
                   import android.graphics.drawable.Icon;
                   import android.media.MediaMetadata;
+                  import android.media.audiofx.BassBoost;
+                  import android.media.audiofx.Equalizer;
+                  import android.media.audiofx.LoudnessEnhancer;
                   import android.media.session.MediaSession;
                   import android.media.session.PlaybackState;
+                  import android.net.ConnectivityManager;
+                  import android.net.Network;
+                  import android.net.NetworkCapabilities;
+                  import android.net.NetworkRequest;
+                  import android.net.wifi.WifiManager;
                   import android.os.Build;
                   import android.os.Bundle;
                   import android.os.Handler;
@@ -887,10 +953,16 @@ jobs:
                   import androidx.media3.common.PlaybackException;
                   import androidx.media3.common.PlaybackParameters;
                   import androidx.media3.common.Player;
+                  import androidx.media3.database.StandaloneDatabaseProvider;
+                  import androidx.media3.datasource.DataSource;
                   import androidx.media3.datasource.DefaultHttpDataSource;
+                  import androidx.media3.datasource.cache.CacheDataSource;
+                  import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
+                  import androidx.media3.datasource.cache.SimpleCache;
                   import androidx.media3.exoplayer.DefaultLoadControl;
                   import androidx.media3.exoplayer.ExoPlayer;
                   import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+                  import java.io.File;
                   import java.io.InputStream;
                   import java.net.HttpURLConnection;
                   import java.net.URL;
@@ -903,11 +975,13 @@ jobs:
                       public static final String ACTION_MEDIA_COMMAND = "com.melodix.app.MEDIA_COMMAND";
                       public static final String ACTION_PLAY_STREAM = "com.melodix.app.PLAY_STREAM";
                       public static final String ACTION_QUEUE_NEXT = "com.melodix.app.QUEUE_NEXT";
+                      public static final String ACTION_BEGIN_TRANSITION = "com.melodix.app.BEGIN_TRANSITION";
                       public static final String ACTION_PAUSE_AUDIO = "com.melodix.app.PAUSE_AUDIO";
                       public static final String ACTION_RESUME_AUDIO = "com.melodix.app.RESUME_AUDIO";
                       public static final String ACTION_SEEK_AUDIO = "com.melodix.app.SEEK_AUDIO";
                       public static final String ACTION_SET_VOLUME = "com.melodix.app.SET_VOLUME";
                       public static final String ACTION_SET_RATE = "com.melodix.app.SET_RATE";
+                      public static final String ACTION_SET_AUDIO_EFFECTS = "com.melodix.app.SET_AUDIO_EFFECTS";
                       public static final String ACTION_STOP_SERVICE = "com.melodix.app.STOP_SERVICE";
 
                       private static final String CHANNEL_ID = "melodix_playback";
@@ -919,33 +993,181 @@ jobs:
 
                       private static volatile boolean currentlyPlaying = false;
                       private static volatile boolean serviceRunning = false;
+                      private static volatile boolean transitioningActive = false;
+
+                      // Shared pending DSP state so EQ/normalization changes apply immediately even before ExoPlayer starts
+                      private static final float[] EQ10_HZ = { 31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f };
+                      private static final Object EFFECTS_LOCK = new Object();
+                      private static final float[] pendingEqGains = new float[10];
+                      private static volatile boolean pendingNormalize = false;
+                      private static volatile String pendingDynamicProfile = "normal";
+                      private static volatile boolean pendingHasLoudness = false;
+                      private static volatile float pendingLoudnessDb = 0f;
+                      private static volatile float pendingPreampDb = 0f;
+
+                      public static void setPendingAudioEffects(
+                          float[] gains,
+                          boolean normalize,
+                          String dynamicProfile,
+                          boolean hasLoudness,
+                          float loudnessDb,
+                          float preampDb
+                      ) {
+                          synchronized (EFFECTS_LOCK) {
+                              if (gains != null) {
+                                  for (int i = 0; i < 10 && i < gains.length; i++) {
+                                      pendingEqGains[i] = Math.max(-12f, Math.min(12f, gains[i]));
+                                  }
+                              }
+                              pendingNormalize = normalize;
+                              pendingDynamicProfile = (dynamicProfile != null && !dynamicProfile.isEmpty()) ? dynamicProfile : "normal";
+                              pendingHasLoudness = hasLoudness;
+                              pendingLoudnessDb = Math.max(-30f, Math.min(20f, loudnessDb));
+                              pendingPreampDb = Math.max(-12f, Math.min(0f, preampDb));
+                          }
+                      }
+
+                      private Equalizer nativeEqualizer = null;
+                      private BassBoost nativeBassBoost = null;
+                      private LoudnessEnhancer nativeLoudnessEnhancer = null;
+                      private int attachedAudioSessionId = C.AUDIO_SESSION_ID_UNSET;
+
+                      // Process-wide disk cache singleton (prevents "Another SimpleCache instance uses the folder")
+                      private static final long MAX_AUDIO_CACHE_BYTES = 100L * 1024L * 1024L;
+                      private static final Object AUDIO_CACHE_LOCK = new Object();
+                      private static SimpleCache sharedAudioCache = null;
+
+                      private static SimpleCache getOrCreateAudioCache(Context ctx) {
+                          synchronized (AUDIO_CACHE_LOCK) {
+                              if (sharedAudioCache == null) {
+                                  try {
+                                      File cacheDir = new File(ctx.getApplicationContext().getCacheDir(), "exo_audio_cache");
+                                      if (!cacheDir.exists()) {
+                                          cacheDir.mkdirs();
+                                      }
+                                      LeastRecentlyUsedCacheEvictor evictor = new LeastRecentlyUsedCacheEvictor(MAX_AUDIO_CACHE_BYTES);
+                                      StandaloneDatabaseProvider dbProvider = new StandaloneDatabaseProvider(ctx.getApplicationContext());
+                                      sharedAudioCache = new SimpleCache(cacheDir, evictor, dbProvider);
+                                  } catch (Exception ignored) {
+                                      return null;
+                                  }
+                              }
+                              return sharedAudioCache;
+                          }
+                      }
 
                       private MediaSession mediaSession;
                       private NotificationManager notificationManager;
+                      private ConnectivityManager connectivityManager;
+                      private ConnectivityManager.NetworkCallback networkCallback;
                       private PowerManager.WakeLock wakeLock;
+                      private WifiManager.WifiLock wifiLock;
                       private ExoPlayer exoPlayer;
                       private final ExecutorService artExecutor = Executors.newSingleThreadExecutor();
                       private final Handler mainHandler = new Handler(Looper.getMainLooper());
                       private boolean foregroundStarted = false;
                       private boolean nativeStreamActive = false;
+                      private volatile boolean wantPlayback = false;
+                      private volatile boolean networkAvailable = true;
+                      private volatile boolean networkLostDuringPlayback = false;
                       private volatile boolean transitioningToNext = false;
                       private long lastSessionSyncMs = 0;
                       private long lastWidgetSyncMs = 0;
                       private float pendingVolume = 1.0f;
+                      private float effectAttenuationScale = 1.0f;
                       private float pendingRate = 1.0f;
                       private String currentStreamUrl = null;
+                      private String currentStreamUserAgent = null;
                       private String queuedNextUrl = null;
                       private boolean queuedNextAdded = false;
+                      private int nativeStreamRetryCount = 0;
+                      private static final int MAX_NATIVE_RETRIES = 3;
 
                       private final Runnable transitionReleaseRunnable = new Runnable() {
                           @Override
                           public void run() {
                               transitioningToNext = false;
+                              transitioningActive = false;
                               if (!nativeStreamActive && !isPlaying) {
                                   updateWakeLock(false);
                                   updateMediaSessionState();
                                   refreshForegroundNotification();
                                   syncWidgetsNow();
+                              }
+                          }
+                      };
+
+                      private final Runnable nativeRetryRunnable = new Runnable() {
+                          @Override
+                          public void run() {
+                              if (!nativeStreamActive || !wantPlayback || exoPlayer == null || currentStreamUrl == null || currentStreamUrl.isEmpty()) {
+                                  return;
+                              }
+                              try {
+                                  long resumeAt = Math.max(0L, positionMs);
+                                  boolean bypassCache = nativeStreamRetryCount >= 2;
+                                  androidx.media3.exoplayer.source.MediaSource retrySource =
+                                      createMediaSourceFactory(currentStreamUrl, currentStreamUserAgent, bypassCache)
+                                          .createMediaSource(MediaItem.fromUri(currentStreamUrl));
+                                  exoPlayer.setPlayWhenReady(true);
+                                  if (resumeAt > 500L) {
+                                      exoPlayer.setMediaSource(retrySource, resumeAt);
+                                  } else {
+                                      exoPlayer.setMediaSource(retrySource);
+                                  }
+                                  exoPlayer.prepare();
+                                  isPlaying = true;
+                                  currentlyPlaying = true;
+                                  updateWakeLock(true);
+                                  mainHandler.removeCallbacks(progressTicker);
+                                  mainHandler.post(progressTicker);
+                              } catch (Exception ignored) {
+                                  nativeStreamActive = false;
+                                  isPlaying = false;
+                                  currentlyPlaying = false;
+                                  transitioningToNext = true;
+                                  transitioningActive = true;
+                                  updateWakeLock(true);
+                                  mainHandler.removeCallbacks(transitionReleaseRunnable);
+                                  mainHandler.postDelayed(transitionReleaseRunnable, 25000L);
+                                  MeloDixMediaPlugin.emitMediaAction("nativeError", 0);
+                              }
+                          }
+                      };
+
+                      private final Runnable networkRestoreRunnable = new Runnable() {
+                          @Override
+                          public void run() {
+                              if (!nativeStreamActive || !wantPlayback || exoPlayer == null) {
+                                  return;
+                              }
+                              if (currentStreamUrl == null || currentStreamUrl.isEmpty()) {
+                                  return;
+                              }
+                              int state = exoPlayer.getPlaybackState();
+                              boolean hasError = exoPlayer.getPlayerError() != null;
+                              if (!hasError && state == Player.STATE_READY && exoPlayer.isPlaying()) {
+                                  networkLostDuringPlayback = false;
+                                  return;
+                              }
+                              boolean needsRecover = hasError
+                                  || networkLostDuringPlayback
+                                  || state == Player.STATE_IDLE
+                                  || (state == Player.STATE_BUFFERING && !exoPlayer.isPlaying());
+                              if (needsRecover) {
+                                  networkLostDuringPlayback = false;
+                                  nativeStreamRetryCount = 0;
+                                  mainHandler.removeCallbacks(nativeRetryRunnable);
+                                  mainHandler.removeCallbacks(transitionReleaseRunnable);
+                                  if (hasError || state == Player.STATE_IDLE || state == Player.STATE_ENDED) {
+                                      mainHandler.post(nativeRetryRunnable);
+                                  } else {
+                                      exoPlayer.setPlayWhenReady(true);
+                                      exoPlayer.play();
+                                  }
+                                  updateWakeLock(true);
+                                  mainHandler.removeCallbacks(progressTicker);
+                                  mainHandler.post(progressTicker);
                               }
                           }
                       };
@@ -1003,6 +1225,15 @@ jobs:
                           return serviceRunning;
                       }
 
+                      public static boolean isTransitioning() {
+                          return transitioningActive;
+                      }
+
+                      private int stickyReturnMode() {
+                          return (isPlaying || wantPlayback || transitioningToNext || nativeStreamActive) ? START_STICKY : START_NOT_STICKY;
+                      }
+
+                      @SuppressWarnings("deprecation")
                       @Override
                       public void onCreate() {
                           super.onCreate();
@@ -1019,10 +1250,22 @@ jobs:
                               wakeLock.setReferenceCounted(false);
                           }
 
+                          WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                          if (wm != null) {
+                              int wifiMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                                  ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                                  : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                              wifiLock = wm.createWifiLock(wifiMode, "MeloDix::WifiPlayback");
+                              wifiLock.setReferenceCounted(false);
+                          }
+
+                          registerNetworkCallback();
+
                           mediaSession = new MediaSession(this, "MeloDixMediaSession");
                           mediaSession.setCallback(new MediaSession.Callback() {
                               @Override
                               public void onPlay() {
+                                  wantPlayback = true;
                                   if (nativeStreamActive && exoPlayer != null) {
                                       exoPlayer.play();
                                   }
@@ -1031,6 +1274,22 @@ jobs:
 
                               @Override
                               public void onPause() {
+                                  wantPlayback = false;
+                                  networkLostDuringPlayback = false;
+                                  mainHandler.removeCallbacks(nativeRetryRunnable);
+                                  mainHandler.removeCallbacks(networkRestoreRunnable);
+                                  if (nativeStreamActive && exoPlayer != null) {
+                                      exoPlayer.pause();
+                                  }
+                                  MeloDixMediaPlugin.emitMediaAction("pause", 0);
+                              }
+
+                              @Override
+                              public void onStop() {
+                                  wantPlayback = false;
+                                  networkLostDuringPlayback = false;
+                                  mainHandler.removeCallbacks(nativeRetryRunnable);
+                                  mainHandler.removeCallbacks(networkRestoreRunnable);
                                   if (nativeStreamActive && exoPlayer != null) {
                                       exoPlayer.pause();
                                   }
@@ -1039,11 +1298,21 @@ jobs:
 
                               @Override
                               public void onSkipToNext() {
+                                  transitioningToNext = true;
+                                  transitioningActive = true;
+                                  updateWakeLock(true);
+                                  mainHandler.removeCallbacks(transitionReleaseRunnable);
+                                  mainHandler.postDelayed(transitionReleaseRunnable, 25000L);
                                   MeloDixMediaPlugin.emitMediaAction("next", 0);
                               }
 
                               @Override
                               public void onSkipToPrevious() {
+                                  transitioningToNext = true;
+                                  transitioningActive = true;
+                                  updateWakeLock(true);
+                                  mainHandler.removeCallbacks(transitionReleaseRunnable);
+                                  mainHandler.postDelayed(transitionReleaseRunnable, 25000L);
                                   MeloDixMediaPlugin.emitMediaAction("prev", 0);
                               }
 
@@ -1068,7 +1337,79 @@ jobs:
                           mediaSession.setActive(true);
                       }
 
+                      private void registerNetworkCallback() {
+                          try {
+                              connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                              if (connectivityManager == null) return;
+                              networkCallback = new ConnectivityManager.NetworkCallback() {
+                                  @Override
+                                  public void onAvailable(Network network) {
+                                      networkAvailable = true;
+                                      if (nativeStreamActive && wantPlayback) {
+                                          mainHandler.removeCallbacks(networkRestoreRunnable);
+                                          mainHandler.postDelayed(networkRestoreRunnable, 600L);
+                                      }
+                                  }
+
+                                  @Override
+                                  public void onLost(Network network) {
+                                      boolean stillConnected = false;
+                                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && connectivityManager != null) {
+                                          try {
+                                              Network active = connectivityManager.getActiveNetwork();
+                                              stillConnected = active != null && !active.equals(network);
+                                          } catch (Exception ignored) {
+                                          }
+                                      }
+                                      if (!stillConnected) {
+                                          networkAvailable = false;
+                                      }
+                                      if (nativeStreamActive && wantPlayback) {
+                                          networkLostDuringPlayback = true;
+                                      }
+                                  }
+
+                                  @Override
+                                  public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                                      boolean hasInternet = caps != null
+                                          && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                                      if (hasInternet) {
+                                          networkAvailable = true;
+                                          if (networkLostDuringPlayback && nativeStreamActive && wantPlayback) {
+                                              mainHandler.removeCallbacks(networkRestoreRunnable);
+                                              mainHandler.postDelayed(networkRestoreRunnable, 500L);
+                                          }
+                                      }
+                                  }
+                              };
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                                  connectivityManager.registerDefaultNetworkCallback(networkCallback);
+                              } else {
+                                  NetworkRequest req = new NetworkRequest.Builder()
+                                      .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                                      .build();
+                                  connectivityManager.registerNetworkCallback(req, networkCallback);
+                              }
+                          } catch (Exception ignored) {
+                              networkCallback = null;
+                          }
+                      }
+
+                      private void unregisterNetworkCallback() {
+                          if (connectivityManager != null && networkCallback != null) {
+                              try {
+                                  connectivityManager.unregisterNetworkCallback(networkCallback);
+                              } catch (Exception ignored) {
+                              }
+                          }
+                          networkCallback = null;
+                      }
+
                       private DefaultMediaSourceFactory createMediaSourceFactory(String url, String requestedUa) {
+                          return createMediaSourceFactory(url, requestedUa, false);
+                      }
+
+                      private DefaultMediaSourceFactory createMediaSourceFactory(String url, String requestedUa, boolean bypassCache) {
                           String resolvedUa;
                           if (requestedUa != null && !requestedUa.isEmpty()) {
                               resolvedUa = requestedUa;
@@ -1080,9 +1421,23 @@ jobs:
                           DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
                               .setAllowCrossProtocolRedirects(true)
                               .setConnectTimeoutMs(10000)
-                              .setReadTimeoutMs(15000)
+                              .setReadTimeoutMs(18000)
                               .setUserAgent(resolvedUa);
-                          return new DefaultMediaSourceFactory(httpFactory);
+
+                          SimpleCache cache = bypassCache ? null : getOrCreateAudioCache(this);
+                          DataSource.Factory dataSourceFactory = cache != null
+                              ? new CacheDataSource.Factory()
+                                  .setCache(cache)
+                                  .setUpstreamDataSourceFactory(httpFactory)
+                                  .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                              : httpFactory;
+                          return new DefaultMediaSourceFactory(dataSourceFactory);
+                      }
+
+                      private void applyExoPlayerVolume() {
+                          if (exoPlayer == null) return;
+                          float effective = Math.max(0f, Math.min(1f, pendingVolume * effectAttenuationScale));
+                          exoPlayer.setVolume(effective);
                       }
 
                       private ExoPlayer ensureExoPlayer() {
@@ -1090,7 +1445,8 @@ jobs:
                               return exoPlayer;
                           }
                           DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                              .setBufferDurationsMs(10000, 30000, 400, 1200)
+                              .setBufferDurationsMs(15000, 90000, 500, 1500)
+                              .setBackBuffer(15000, true)
                               .setPrioritizeTimeOverSizeThresholds(true)
                               .build();
 
@@ -1107,14 +1463,18 @@ jobs:
                               .setWakeMode(C.WAKE_MODE_NETWORK)
                               .build();
 
-                          exoPlayer.setVolume(pendingVolume);
+                          applyExoPlayerVolume();
                           exoPlayer.setPlaybackParameters(new PlaybackParameters(pendingRate));
+                          attachAudioEffects(exoPlayer.getAudioSessionId());
 
                           exoPlayer.addListener(new Player.Listener() {
                               @Override
                               public void onPlaybackStateChanged(int playbackState) {
                                   if (!nativeStreamActive || exoPlayer == null) return;
                                   if (playbackState == Player.STATE_READY) {
+                                      nativeStreamRetryCount = 0;
+                                      mainHandler.removeCallbacks(nativeRetryRunnable);
+                                      attachAudioEffects(exoPlayer.getAudioSessionId());
                                       long dur = exoPlayer.getDuration();
                                       if (dur > 0 && dur != C.TIME_UNSET) {
                                           durationMs = dur;
@@ -1124,14 +1484,16 @@ jobs:
                                       refreshForegroundNotification();
                                   } else if (playbackState == Player.STATE_ENDED) {
                                       mainHandler.removeCallbacks(progressTicker);
+                                      mainHandler.removeCallbacks(nativeRetryRunnable);
                                       nativeStreamActive = false;
                                       currentStreamUrl = null;
                                       queuedNextUrl = null;
                                       queuedNextAdded = false;
                                       isPlaying = false;
                                       currentlyPlaying = false;
-                                      // Keep CPU awake while JS resolves and loads the next track in background
+                                      // Keep CPU + Wi-Fi awake while JS resolves and loads the next track in background
                                       transitioningToNext = true;
+                                      transitioningActive = true;
                                       updateWakeLock(true);
                                       mainHandler.removeCallbacks(transitionReleaseRunnable);
                                       mainHandler.postDelayed(transitionReleaseRunnable, 25000L);
@@ -1146,12 +1508,14 @@ jobs:
                                       currentStreamUrl = queuedNextUrl;
                                       queuedNextUrl = null;
                                       queuedNextAdded = false;
+                                      nativeStreamRetryCount = 0;
                                       positionMs = 0;
                                       long dur = exoPlayer.getDuration();
                                       if (dur > 0 && dur != C.TIME_UNSET) {
                                           durationMs = dur;
                                       }
                                       transitioningToNext = true;
+                                      transitioningActive = true;
                                       updateWakeLock(true);
                                       mainHandler.removeCallbacks(transitionReleaseRunnable);
                                       mainHandler.postDelayed(transitionReleaseRunnable, 15000L);
@@ -1166,10 +1530,18 @@ jobs:
                               @Override
                               public void onIsPlayingChanged(boolean playing) {
                                   if (!nativeStreamActive || exoPlayer == null) return;
+                                  if (playing) {
+                                      nativeStreamRetryCount = 0;
+                                      transitioningToNext = false;
+                                      transitioningActive = false;
+                                      mainHandler.removeCallbacks(transitionReleaseRunnable);
+                                  }
                                   isPlaying = playing;
                                   currentlyPlaying = playing;
                                   positionMs = Math.max(0, exoPlayer.getCurrentPosition());
-                                  boolean keepAwake = playing || exoPlayer.getPlaybackState() == Player.STATE_BUFFERING;
+                                  boolean keepAwake = playing
+                                      || transitioningToNext
+                                      || exoPlayer.getPlaybackState() == Player.STATE_BUFFERING;
                                   updateWakeLock(keepAwake);
                                   updateMediaSessionState();
                                   refreshForegroundNotification();
@@ -1183,13 +1555,49 @@ jobs:
                               @Override
                               public void onPlayerError(PlaybackException error) {
                                   mainHandler.removeCallbacks(progressTicker);
+                                  if (!wantPlayback) {
+                                      return;
+                                  }
+                                  // Recover transient Wi-Fi <-> mobile drops natively (reusing SimpleCache chunks) without waiting for WebView JS
+                                  if (nativeStreamActive
+                                      && currentStreamUrl != null
+                                      && !currentStreamUrl.isEmpty()
+                                      && nativeStreamRetryCount < MAX_NATIVE_RETRIES) {
+                                      nativeStreamRetryCount++;
+                                      long delayMs = nativeStreamRetryCount == 1 ? 700L : (nativeStreamRetryCount == 2 ? 1800L : 3500L);
+                                      transitioningToNext = true;
+                                      transitioningActive = true;
+                                      updateWakeLock(true);
+                                      mainHandler.removeCallbacks(nativeRetryRunnable);
+                                      mainHandler.postDelayed(nativeRetryRunnable, delayMs);
+                                      return;
+                                  }
+                                  // If completely offline (tunnel/elevator), keep stream armed so NetworkCallback.onAvailable resumes immediately
+                                  if (!networkAvailable
+                                      && nativeStreamActive
+                                      && currentStreamUrl != null
+                                      && !currentStreamUrl.isEmpty()) {
+                                      networkLostDuringPlayback = true;
+                                      transitioningToNext = true;
+                                      transitioningActive = true;
+                                      updateWakeLock(true);
+                                      mainHandler.removeCallbacks(transitionReleaseRunnable);
+                                      mainHandler.postDelayed(transitionReleaseRunnable, 60000L);
+                                      return;
+                                  }
                                   nativeStreamActive = false;
                                   currentStreamUrl = null;
                                   queuedNextUrl = null;
                                   queuedNextAdded = false;
+                                  nativeStreamRetryCount = 0;
                                   isPlaying = false;
                                   currentlyPlaying = false;
-                                  updateWakeLock(false);
+                                  // Keep WakeLock + WifiLock alive for 25s so JS can swap to a backup stream cleanly
+                                  transitioningToNext = true;
+                                  transitioningActive = true;
+                                  updateWakeLock(true);
+                                  mainHandler.removeCallbacks(transitionReleaseRunnable);
+                                  mainHandler.postDelayed(transitionReleaseRunnable, 25000L);
                                   MeloDixMediaPlugin.emitMediaAction("nativeError", 0);
                               }
                           });
@@ -1249,23 +1657,39 @@ jobs:
                       }
 
                       private void updateWakeLock(boolean active) {
-                          if (wakeLock == null) return;
-                          if (active && !wakeLock.isHeld()) {
-                              wakeLock.acquire(4 * 60 * 60 * 1000L);
-                          } else if (!active && wakeLock.isHeld()) {
-                              wakeLock.release();
+                          if (wakeLock != null) {
+                              if (active && !wakeLock.isHeld()) {
+                                  wakeLock.acquire(4 * 60 * 60 * 1000L);
+                              } else if (!active && wakeLock.isHeld()) {
+                                  wakeLock.release();
+                              }
+                          }
+                          if (wifiLock != null) {
+                              try {
+                                  if (active && !wifiLock.isHeld()) {
+                                      wifiLock.acquire();
+                                  } else if (!active && wifiLock.isHeld()) {
+                                      wifiLock.release();
+                                  }
+                              } catch (Exception ignored) {
+                              }
                           }
                       }
 
                       @Override
                       public int onStartCommand(Intent intent, int flags, int startId) {
-                          // Guarantee startForeground() is called on every start command (even null or stop intents)
-                          promoteToForeground();
+                          // Guarantee startForeground() is active without unnecessary notification churn
+                          if (!foregroundStarted) {
+                              promoteToForeground();
+                          }
 
                           if (intent == null) {
-                              stopForegroundSafe();
-                              stopSelf(startId);
-                              return START_NOT_STICKY;
+                              if (!isPlaying && !nativeStreamActive && !transitioningToNext) {
+                                  stopForegroundSafe();
+                                  stopSelf(startId);
+                                  return START_NOT_STICKY;
+                              }
+                              return START_STICKY;
                           }
 
                           String action = intent.getAction();
@@ -1273,8 +1697,18 @@ jobs:
                           if (ACTION_STOP_SERVICE.equals(action)) {
                               mainHandler.removeCallbacks(progressTicker);
                               mainHandler.removeCallbacks(transitionReleaseRunnable);
+                              mainHandler.removeCallbacks(nativeRetryRunnable);
+                              mainHandler.removeCallbacks(networkRestoreRunnable);
+                              wantPlayback = false;
+                              networkLostDuringPlayback = false;
                               transitioningToNext = false;
+                              transitioningActive = false;
                               nativeStreamActive = false;
+                              currentStreamUrl = null;
+                              currentStreamUserAgent = null;
+                              queuedNextUrl = null;
+                              queuedNextAdded = false;
+                              nativeStreamRetryCount = 0;
                               isPlaying = false;
                               currentlyPlaying = false;
                               if (exoPlayer != null) {
@@ -1296,17 +1730,29 @@ jobs:
                               if (cmd != null && !cmd.isEmpty()) {
                                   if ("toggle".equals(cmd) && nativeStreamActive && exoPlayer != null) {
                                       if (exoPlayer.isPlaying()) {
+                                          wantPlayback = false;
+                                          networkLostDuringPlayback = false;
+                                          mainHandler.removeCallbacks(nativeRetryRunnable);
+                                          mainHandler.removeCallbacks(networkRestoreRunnable);
                                           exoPlayer.pause();
                                           MeloDixMediaPlugin.emitMediaAction("pause", 0);
                                       } else {
+                                          wantPlayback = true;
                                           exoPlayer.play();
                                           MeloDixMediaPlugin.emitMediaAction("play", 0);
                                       }
                                   } else {
+                                      if ("next".equals(cmd) || "prev".equals(cmd)) {
+                                          transitioningToNext = true;
+                                          transitioningActive = true;
+                                          updateWakeLock(true);
+                                          mainHandler.removeCallbacks(transitionReleaseRunnable);
+                                          mainHandler.postDelayed(transitionReleaseRunnable, 25000L);
+                                      }
                                       MeloDixMediaPlugin.emitMediaAction(cmd, 0);
                                   }
                               }
-                              return START_NOT_STICKY;
+                              return stickyReturnMode();
                           }
 
                           if (ACTION_PLAY_STREAM.equals(action)) {
@@ -1320,11 +1766,18 @@ jobs:
                                   boolean autoPlay = intent.getBooleanExtra("autoPlay", true);
 
                                   mainHandler.removeCallbacks(transitionReleaseRunnable);
+                                  mainHandler.removeCallbacks(nativeRetryRunnable);
+                                  mainHandler.removeCallbacks(networkRestoreRunnable);
                                   transitioningToNext = false;
+                                  transitioningActive = false;
+                                  nativeStreamRetryCount = 0;
+                                  networkLostDuringPlayback = false;
+                                  wantPlayback = autoPlay;
                                   pendingVolume = vol;
                                   pendingRate = rate;
                                   nativeStreamActive = true;
-                                  player.setVolume(vol);
+                                  currentStreamUserAgent = requestedUa;
+                                  applyExoPlayerVolume();
                                   player.setPlaybackParameters(new PlaybackParameters(rate));
                                   player.setPlayWhenReady(autoPlay);
                                   if (url.equals(currentStreamUrl) && player.getMediaItemCount() > 0) {
@@ -1363,7 +1816,7 @@ jobs:
                                       mainHandler.post(progressTicker);
                                   }
                               }
-                              return START_NOT_STICKY;
+                              return stickyReturnMode();
                           }
 
                           if (ACTION_QUEUE_NEXT.equals(action)) {
@@ -1390,13 +1843,39 @@ jobs:
                                       queuedNextAdded = true;
                                   }
                               }
-                              return START_NOT_STICKY;
+                              return stickyReturnMode();
+                          }
+
+                          if (ACTION_BEGIN_TRANSITION.equals(action)) {
+                              mainHandler.removeCallbacks(progressTicker);
+                              mainHandler.removeCallbacks(nativeRetryRunnable);
+                              mainHandler.removeCallbacks(networkRestoreRunnable);
+                              wantPlayback = true;
+                              networkLostDuringPlayback = false;
+                              transitioningToNext = true;
+                              transitioningActive = true;
+                              if (exoPlayer != null) {
+                                  try {
+                                      exoPlayer.pause();
+                                  } catch (Exception ignored) {
+                                  }
+                              }
+                              updateWakeLock(true);
+                              mainHandler.removeCallbacks(transitionReleaseRunnable);
+                              mainHandler.postDelayed(transitionReleaseRunnable, 25000L);
+                              refreshForegroundNotification();
+                              return START_STICKY;
                           }
 
                           if (ACTION_PAUSE_AUDIO.equals(action)) {
                               if (nativeStreamActive && exoPlayer != null) {
                                   mainHandler.removeCallbacks(transitionReleaseRunnable);
+                                  mainHandler.removeCallbacks(nativeRetryRunnable);
+                                  mainHandler.removeCallbacks(networkRestoreRunnable);
+                                  wantPlayback = false;
+                                  networkLostDuringPlayback = false;
                                   transitioningToNext = false;
+                                  transitioningActive = false;
                                   exoPlayer.pause();
                                   isPlaying = false;
                                   currentlyPlaying = false;
@@ -1409,6 +1888,7 @@ jobs:
 
                           if (ACTION_RESUME_AUDIO.equals(action)) {
                               if (nativeStreamActive && exoPlayer != null) {
+                                  wantPlayback = true;
                                   exoPlayer.play();
                                   isPlaying = true;
                                   currentlyPlaying = true;
@@ -1418,7 +1898,7 @@ jobs:
                                   mainHandler.removeCallbacks(progressTicker);
                                   mainHandler.post(progressTicker);
                               }
-                              return START_NOT_STICKY;
+                              return START_STICKY;
                           }
 
                           if (ACTION_SEEK_AUDIO.equals(action)) {
@@ -1428,15 +1908,13 @@ jobs:
                                   positionMs = pos;
                                   updateMediaSessionState();
                               }
-                              return START_NOT_STICKY;
+                              return stickyReturnMode();
                           }
 
                           if (ACTION_SET_VOLUME.equals(action)) {
                               pendingVolume = Math.max(0f, Math.min(1f, intent.getFloatExtra("volume", 1.0f)));
-                              if (exoPlayer != null) {
-                                  exoPlayer.setVolume(pendingVolume);
-                              }
-                              return START_NOT_STICKY;
+                              applyExoPlayerVolume();
+                              return stickyReturnMode();
                           }
 
                           if (ACTION_SET_RATE.equals(action)) {
@@ -1444,7 +1922,15 @@ jobs:
                               if (exoPlayer != null) {
                                   exoPlayer.setPlaybackParameters(new PlaybackParameters(pendingRate));
                               }
-                              return START_NOT_STICKY;
+                              return stickyReturnMode();
+                          }
+
+                          if (ACTION_SET_AUDIO_EFFECTS.equals(action)) {
+                              if (exoPlayer != null) {
+                                  attachAudioEffects(exoPlayer.getAudioSessionId());
+                              }
+                              applyNativeAudioEffects();
+                              return stickyReturnMode();
                           }
 
                           if (ACTION_UPDATE_STATE.equals(action)) {
@@ -1453,7 +1939,7 @@ jobs:
                                   parseAndApplyState(payload);
                               }
                           }
-                          return START_NOT_STICKY;
+                          return stickyReturnMode();
                       }
 
                       private void parseAndApplyState(String jsonStr) {
@@ -1559,6 +2045,7 @@ jobs:
 
                           long actions = PlaybackState.ACTION_PLAY
                               | PlaybackState.ACTION_PAUSE
+                              | PlaybackState.ACTION_STOP
                               | PlaybackState.ACTION_PLAY_PAUSE
                               | PlaybackState.ACTION_SKIP_TO_NEXT
                               | PlaybackState.ACTION_SKIP_TO_PREVIOUS
@@ -1713,28 +2200,208 @@ jobs:
 
                       @Override
                       public void onTaskRemoved(Intent rootIntent) {
-                          if (!isPlaying) {
+                          if (!isPlaying && !transitioningToNext && !nativeStreamActive) {
                               stopForegroundSafe();
                               stopSelf();
                           }
                           super.onTaskRemoved(rootIntent);
                       }
 
+                      private float interpolateEq10Db(float[] gains, float targetHz) {
+                          if (targetHz <= EQ10_HZ[0]) return gains[0];
+                          if (targetHz >= EQ10_HZ[EQ10_HZ.length - 1]) return gains[EQ10_HZ.length - 1];
+                          double logT = Math.log(targetHz);
+                          for (int i = 0; i < EQ10_HZ.length - 1; i++) {
+                              if (targetHz >= EQ10_HZ[i] && targetHz <= EQ10_HZ[i + 1]) {
+                                  double logA = Math.log(EQ10_HZ[i]);
+                                  double logB = Math.log(EQ10_HZ[i + 1]);
+                                  double frac = (logT - logA) / Math.max(0.0001, logB - logA);
+                                  return (float) (gains[i] + (gains[i + 1] - gains[i]) * frac);
+                              }
+                          }
+                          return 0f;
+                      }
+
+                      private void releaseAudioEffects() {
+                          attachedAudioSessionId = C.AUDIO_SESSION_ID_UNSET;
+                          if (nativeEqualizer != null) {
+                              try {
+                                  nativeEqualizer.release();
+                              } catch (Exception ignored) {
+                              }
+                              nativeEqualizer = null;
+                          }
+                          if (nativeBassBoost != null) {
+                              try {
+                                  nativeBassBoost.release();
+                              } catch (Exception ignored) {
+                              }
+                              nativeBassBoost = null;
+                          }
+                          if (nativeLoudnessEnhancer != null) {
+                              try {
+                                  nativeLoudnessEnhancer.release();
+                              } catch (Exception ignored) {
+                              }
+                              nativeLoudnessEnhancer = null;
+                          }
+                      }
+
+                      private void attachAudioEffects(int sessionId) {
+                          if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) {
+                              return;
+                          }
+                          if (sessionId != attachedAudioSessionId) {
+                              releaseAudioEffects();
+                              attachedAudioSessionId = sessionId;
+                              try {
+                                  nativeEqualizer = new Equalizer(0, sessionId);
+                              } catch (Exception ignored) {
+                                  nativeEqualizer = null;
+                              }
+                              try {
+                                  nativeBassBoost = new BassBoost(0, sessionId);
+                              } catch (Exception ignored) {
+                                  nativeBassBoost = null;
+                              }
+                              try {
+                                  nativeLoudnessEnhancer = new LoudnessEnhancer(sessionId);
+                              } catch (Exception ignored) {
+                                  nativeLoudnessEnhancer = null;
+                              }
+                          }
+                          applyNativeAudioEffects();
+                      }
+
+                      private void applyNativeAudioEffects() {
+                          float[] gains = new float[10];
+                          boolean normalize;
+                          String profile;
+                          boolean hasLoudness;
+                          float loudnessDb;
+                          float preampDb;
+                          synchronized (EFFECTS_LOCK) {
+                              System.arraycopy(pendingEqGains, 0, gains, 0, 10);
+                              normalize = pendingNormalize;
+                              profile = pendingDynamicProfile;
+                              hasLoudness = pendingHasLoudness;
+                              loudnessDb = pendingLoudnessDb;
+                              preampDb = pendingPreampDb;
+                          }
+
+                          boolean anyEqActive = false;
+                          for (int i = 0; i < 10; i++) {
+                              if (Math.abs(gains[i]) > 0.1f) {
+                                  anyEqActive = true;
+                                  break;
+                              }
+                          }
+
+                          if (nativeEqualizer != null) {
+                              try {
+                                  short bands = nativeEqualizer.getNumberOfBands();
+                                  short[] range = nativeEqualizer.getBandLevelRange();
+                                  int minMb = (range != null && range.length >= 2) ? range[0] : -1500;
+                                  int maxMb = (range != null && range.length >= 2) ? range[1] : 1500;
+                                  for (short b = 0; b < bands; b++) {
+                                      float centerHz = nativeEqualizer.getCenterFreq(b) / 1000.0f;
+                                      float db = interpolateEq10Db(gains, centerHz);
+                                      int targetMb = Math.max(minMb, Math.min(maxMb, Math.round(db * 100f)));
+                                      nativeEqualizer.setBandLevel(b, (short) targetMb);
+                                  }
+                                  nativeEqualizer.setEnabled(anyEqActive);
+                              } catch (Exception ignored) {
+                              }
+                          }
+
+                          if (nativeBassBoost != null) {
+                              try {
+                                  if (nativeBassBoost.getStrengthSupported()) {
+                                      float lowAvg = (gains[0] + gains[1] + gains[2]) / 3.0f;
+                                      short strength = lowAvg > 1.0f
+                                          ? (short) Math.max(0, Math.min(500, Math.round((lowAvg - 1.0f) * 65f)))
+                                          : 0;
+                                      nativeBassBoost.setStrength(strength);
+                                      nativeBassBoost.setEnabled(strength > 0);
+                                  }
+                              } catch (Exception ignored) {
+                              }
+                          }
+
+                          float normDb = 0f;
+                          if (normalize) {
+                              float realGain = hasLoudness ? Math.max(-10f, Math.min(5f, -loudnessDb)) : 0f;
+                              if ("soft".equals(profile)) {
+                                  normDb = hasLoudness ? Math.max(-10f, Math.min(4f, realGain - 1.0f)) : 0f;
+                              } else if ("loud".equals(profile)) {
+                                  normDb = hasLoudness ? Math.max(-8f, Math.min(5f, realGain + 2.5f)) : 2.5f;
+                              } else {
+                                  normDb = hasLoudness ? Math.max(-10f, Math.min(5f, realGain)) : 1.0f;
+                              }
+                          } else if ("loud".equals(profile)) {
+                              normDb = 1.5f;
+                          }
+                          // Combine normalization gain with automatic EQ anti-clipping headroom.
+                          // IMPORTANT: apply negative attenuation via ExoPlayer float volume (works on every Android/MIUI HAL)
+                          // and reserve LoudnessEnhancer strictly for positive boost (>= 0 mB) to prevent OEM HAL muting/distortion.
+                          float totalDb = Math.max(-12f, Math.min(5f, normDb + (anyEqActive ? preampDb : 0f)));
+                          if (totalDb < 0f) {
+                              effectAttenuationScale = (float) Math.pow(10.0, totalDb / 20.0);
+                              applyExoPlayerVolume();
+                              if (nativeLoudnessEnhancer != null) {
+                                  try {
+                                      nativeLoudnessEnhancer.setTargetGain(0);
+                                      nativeLoudnessEnhancer.setEnabled(false);
+                                  } catch (Exception ignored) {
+                                  }
+                              }
+                          } else {
+                              effectAttenuationScale = 1.0f;
+                              applyExoPlayerVolume();
+                              if (nativeLoudnessEnhancer != null) {
+                                  try {
+                                      int positiveMb = Math.max(0, Math.min(500, Math.round(totalDb * 100f)));
+                                      nativeLoudnessEnhancer.setTargetGain(positiveMb);
+                                      nativeLoudnessEnhancer.setEnabled(positiveMb >= 25);
+                                  } catch (Exception ignored) {
+                                  }
+                              }
+                          }
+                      }
+
                       @Override
                       public void onDestroy() {
                           mainHandler.removeCallbacks(progressTicker);
                           mainHandler.removeCallbacks(transitionReleaseRunnable);
+                          mainHandler.removeCallbacks(nativeRetryRunnable);
+                          mainHandler.removeCallbacks(networkRestoreRunnable);
+                          unregisterNetworkCallback();
+                          releaseAudioEffects();
+                          wantPlayback = false;
+                          networkLostDuringPlayback = false;
                           transitioningToNext = false;
+                          transitioningActive = false;
                           serviceRunning = false;
                           foregroundStarted = false;
                           currentlyPlaying = false;
                           nativeStreamActive = false;
+                          currentStreamUrl = null;
+                          currentStreamUserAgent = null;
+                          queuedNextUrl = null;
+                          queuedNextAdded = false;
+                          nativeStreamRetryCount = 0;
                           if (exoPlayer != null) {
                               exoPlayer.release();
                               exoPlayer = null;
                           }
                           if (wakeLock != null && wakeLock.isHeld()) {
                               wakeLock.release();
+                          }
+                          if (wifiLock != null && wifiLock.isHeld()) {
+                              try {
+                                  wifiLock.release();
+                              } catch (Exception ignored) {
+                              }
                           }
                           if (mediaSession != null) {
                               mediaSession.setActive(false);
@@ -1760,10 +2427,14 @@ jobs:
 
                   import android.Manifest;
                   import android.content.Intent;
+                  import android.content.SharedPreferences;
                   import android.content.pm.PackageManager;
                   import android.graphics.Color;
+                  import android.net.Uri;
                   import android.os.Build;
                   import android.os.Bundle;
+                  import android.os.PowerManager;
+                  import android.provider.Settings;
                   import android.view.View;
                   import android.view.ViewGroup;
                   import android.webkit.CookieManager;
@@ -1879,6 +2550,27 @@ jobs:
                                   );
                               }
                           }
+
+                          // Ask once per install for unrestricted background battery usage so MIUI/Samsung/Pixel don't kill music when locked.
+                          // Wait until notification permission is granted on Android 13+ so dialogs never stack on first launch.
+                          boolean notifReady = Build.VERSION.SDK_INT < 33
+                              || ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                                  == PackageManager.PERMISSION_GRANTED;
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && notifReady) {
+                              try {
+                                  PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                                  SharedPreferences prefs = getSharedPreferences("melodix_prefs", MODE_PRIVATE);
+                                  if (pm != null
+                                      && !pm.isIgnoringBatteryOptimizations(getPackageName())
+                                      && !prefs.getBoolean("battery_prompt_shown", false)) {
+                                      prefs.edit().putBoolean("battery_prompt_shown", true).apply();
+                                      Intent batteryIntent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                                      batteryIntent.setData(Uri.parse("package:" + getPackageName()));
+                                      startActivity(batteryIntent);
+                                  }
+                              } catch (Exception ignored) {
+                              }
+                          }
                       }
 
                       @Override
@@ -1911,7 +2603,11 @@ jobs:
 
                       @Override
                       public void onDestroy() {
-                          if (isFinishing() && MeloDixMediaService.isServiceRunning()) {
+                          // Never kill playback when the Activity is recreated or closed while music is active (Spotify/LastWave behavior)
+                          if (isFinishing()
+                              && MeloDixMediaService.isServiceRunning()
+                              && !MeloDixMediaService.isCurrentlyPlaying()
+                              && !MeloDixMediaService.isTransitioning()) {
                               try {
                                   Intent intent = new Intent(this, MeloDixMediaService.class);
                                   intent.setAction(MeloDixMediaService.ACTION_STOP_SERVICE);
@@ -1964,7 +2660,10 @@ jobs:
               perms = {elem.get(ns + 'name') for elem in root.findall('uses-permission')}
               needed_perms = [
                   'android.permission.INTERNET',
+                  'android.permission.ACCESS_NETWORK_STATE',
+                  'android.permission.ACCESS_WIFI_STATE',
                   'android.permission.WAKE_LOCK',
+                  'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
                   'android.permission.FOREGROUND_SERVICE',
                   'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
                   'android.permission.POST_NOTIFICATIONS',
@@ -1978,12 +2677,16 @@ jobs:
 
               app_el = root.find('application')
               if app_el is not None:
-                  existing_services = {svc.get(ns + 'name') for svc in app_el.findall('service')}
+                  existing_services = {svc.get(ns + 'name'): svc for svc in app_el.findall('service')}
                   if '.MeloDixMediaService' not in existing_services:
                       svc = ET.SubElement(app_el, 'service')
                       svc.set(ns + 'name', '.MeloDixMediaService')
                       svc.set(ns + 'exported', 'false')
+                      svc.set(ns + 'stopWithTask', 'false')
                       svc.set(ns + 'foregroundServiceType', 'mediaPlayback')
+                  else:
+                      existing_services['.MeloDixMediaService'].set(ns + 'stopWithTask', 'false')
+                      existing_services['.MeloDixMediaService'].set(ns + 'foregroundServiceType', 'mediaPlayback')
 
                   existing_auths = {prov.get(ns + 'authorities') for prov in app_el.findall('provider')}
                   if '${applicationId}.updateprovider' not in existing_auths:

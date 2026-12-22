@@ -283,6 +283,7 @@ interface StoredResolvedEntry {
   streamUrl?: string;
   streamUserAgent?: string;
   durationSec?: number;
+  loudnessDb?: number;
   formatLabel?: string;
   sampleRateLabel?: string;
   savedAtMs: number;
@@ -321,6 +322,9 @@ function loadInitialResolvedCache(): Map<string, Partial<Track>> {
         ...(streamUrl ? { streamUrl } : {}),
         ...(streamUrl && entry.streamUserAgent ? { streamUserAgent: entry.streamUserAgent } : {}),
         ...(entry.durationSec && entry.durationSec > 45 ? { durationSec: entry.durationSec } : {}),
+        ...(typeof entry.loudnessDb === 'number' && Number.isFinite(entry.loudnessDb)
+          ? { loudnessDb: entry.loudnessDb }
+          : {}),
         ...(entry.formatLabel ? { formatLabel: entry.formatLabel } : {}),
         ...(entry.sampleRateLabel ? { sampleRateLabel: entry.sampleRateLabel } : {}),
       });
@@ -734,6 +738,9 @@ export default function App() {
       if (patch.normalizeVolume !== undefined) {
         engineRef.current?.setNormalizeVolume(next.normalizeVolume);
       }
+      if (patch.dynamicProfile !== undefined) {
+        engineRef.current?.setDynamicProfile(next.dynamicProfile);
+      }
       if (patch.skipSilence !== undefined) {
         engineRef.current?.setSkipSilence(next.skipSilence);
       }
@@ -1067,7 +1074,7 @@ export default function App() {
   const resolveInFlightRef = useRef<Map<string, Promise<Track | null>>>(new Map());
   const preloadQueueRef = useRef<() => void>(() => {});
   const nextQueuedTrackIdRef = useRef<string | null>(null);
-  const nativeRetryTriedRef = useRef<Set<string>>(new Set());
+  const nativeRetryTriedRef = useRef<Map<string, number>>(new Map());
   const cloudHydratedUidRef = useRef<string | null>(null);
   const currentUserRef = useRef<User | null>(null);
   const playlistsRef = useRef<Playlist[]>(playlists);
@@ -2820,7 +2827,7 @@ export default function App() {
             const timeoutId = window.setTimeout(() => {
               controller.abort();
               failAndSkip(false);
-            }, 4200);
+            }, 6500);
 
             void fetch(`/api/music/resolve?${params.toString()}`, { signal: controller.signal })
               .then((res) => (res.ok ? res.json() : null))
@@ -3001,30 +3008,40 @@ export default function App() {
           }
           engineRef.current?.fallbackNativeToWeb(failedTrack);
         };
-        if (nativeRetryTriedRef.current.has(failedTrack.id)) {
+        const retryCount = nativeRetryTriedRef.current.get(failedTrack.id) ?? 0;
+        if (retryCount >= 2) {
           failOrFallback();
           return;
         }
-        nativeRetryTriedRef.current.add(failedTrack.id);
+        nativeRetryTriedRef.current.set(failedTrack.id, retryCount + 1);
         resolvedTrackCacheRef.current.delete(failedTrack.id);
 
         const failedUrl = failedTrack.streamUrl ?? '';
         const wasSaavn = failedUrl.includes('saavncdn');
-        const retryUrl = failedTrack.ytVideoId && !isHiddenNow
-          ? `/api/music/yt-stream?${new URLSearchParams({
-              videoId: failedTrack.ytVideoId,
-              title: failedTrack.title,
-              artist: failedTrack.artist,
-              force: '1',
-              prefer: wasSaavn ? 'yt' : 'saavn',
-            }).toString()}`
-          : `/api/music/resolve?${new URLSearchParams({
-              title: failedTrack.title,
-              artist: failedTrack.artist,
-              prefer: 'stream',
-              force: '1',
-              ...(failedTrack.durationSec > 45 ? { duration: String(Math.round(failedTrack.durationSec)) } : {}),
-            }).toString()}`;
+        const wasOpus = (failedTrack.formatLabel || '').toLowerCase().includes('opus') || failedUrl.includes('mime=audio%2Fwebm');
+        const net = getNetworkQualityInfo();
+        // Always keep the exact verified ytVideoId even when screen is off — never throw it away for a fuzzy search!
+        const retryUrl =
+          failedTrack.ytVideoId && (retryCount === 0 || !wasSaavn)
+            ? `/api/music/yt-stream?${new URLSearchParams({
+                videoId: failedTrack.ytVideoId,
+                title: failedTrack.title,
+                artist: failedTrack.artist,
+                force: '1',
+                bitrate: String(net.recommendedBitrateKbps),
+                prefer: retryCount === 0 && wasSaavn ? 'yt' : retryCount === 1 ? 'yt' : 'saavn',
+                ...(wasOpus || retryCount >= 1 ? { codec: 'aac' } : {}),
+              }).toString()}`
+            : `/api/music/resolve?${new URLSearchParams({
+                title: failedTrack.title,
+                artist: failedTrack.artist,
+                prefer: 'stream',
+                force: '1',
+                quality: net.effectiveQuality,
+                bitrate: String(net.recommendedBitrateKbps),
+                codec: 'aac',
+                ...(failedTrack.durationSec > 45 ? { duration: String(Math.round(failedTrack.durationSec)) } : {}),
+              }).toString()}`;
 
         void fetch(retryUrl)
           .then((res) => (res.ok ? res.json() : null))
@@ -3035,6 +3052,7 @@ export default function App() {
                 streamUserAgent?: string;
                 ytVideoId?: string;
                 durationSec?: number;
+                loudnessDb?: number;
                 formatLabel?: string;
                 sampleRateLabel?: string;
               } | null,
@@ -3050,6 +3068,9 @@ export default function App() {
                     alt.durationSec && alt.durationSec > 45
                       ? alt.durationSec
                       : failedTrack.durationSec,
+                  ...(typeof alt.loudnessDb === 'number' && Number.isFinite(alt.loudnessDb)
+                    ? { loudnessDb: alt.loudnessDb }
+                    : {}),
                   formatLabel: alt.formatLabel ?? failedTrack.formatLabel,
                   sampleRateLabel: alt.sampleRateLabel ?? failedTrack.sampleRateLabel,
                 };
@@ -3058,6 +3079,7 @@ export default function App() {
                   streamUserAgent: patched.streamUserAgent,
                   ytVideoId: patched.ytVideoId,
                   durationSec: patched.durationSec,
+                  ...(typeof patched.loudnessDb === 'number' ? { loudnessDb: patched.loudnessDb } : {}),
                   formatLabel: patched.formatLabel,
                   sampleRateLabel: patched.sampleRateLabel,
                 });
@@ -3077,6 +3099,7 @@ export default function App() {
       },
       onPlaybackStarted: (startedTrack) => {
         bgSkipStreakRef.current = 0;
+        nativeRetryTriedRef.current.delete(startedTrack.id);
         setIsAudioBuffering(false);
         setBlockedTrackNotice((prev) => (prev && prev.trackId === startedTrack.id ? null : prev));
         if (startedTrack.ytVideoId && !startedTrack.streamUrl) {
@@ -3140,7 +3163,7 @@ export default function App() {
           const timeoutId = window.setTimeout(() => {
             controller.abort();
             failAndSkip(false);
-          }, 4500);
+          }, 6500);
 
           void fetch(`/api/music/resolve?${directParams.toString()}`, { signal: controller.signal })
             .then((res) => (res.ok ? res.json() : null))
@@ -3439,6 +3462,7 @@ export default function App() {
     engine.setEq10Gains(audioProConfig.eq10Gains);
     engine.setCrossfadeSec(audioProConfig.crossfadeSec);
     engine.setNormalizeVolume(audioProConfig.normalizeVolume);
+    engine.setDynamicProfile(audioProConfig.dynamicProfile);
     engine.setSkipSilence(audioProConfig.skipSilence);
     engine.setPlaybackRate(playbackRate);
     engineRef.current = engine;
@@ -3532,6 +3556,9 @@ export default function App() {
             ...(data.streamUrl ? { streamUrl: data.streamUrl } : {}),
             ...(data.streamUserAgent ? { streamUserAgent: data.streamUserAgent } : {}),
             ...(data.durationSec ? { durationSec: data.durationSec } : {}),
+            ...(typeof data.loudnessDb === 'number' && Number.isFinite(data.loudnessDb)
+              ? { loudnessDb: data.loudnessDb }
+              : {}),
             ...(data.formatLabel ? { formatLabel: data.formatLabel } : {}),
             ...(data.sampleRateLabel ? { sampleRateLabel: data.sampleRateLabel } : {}),
             savedAtMs: now,
@@ -3567,10 +3594,12 @@ export default function App() {
 
       let requestPromise: Promise<Track | null>;
       if (track.ytVideoId && native) {
+        const net = getNetworkQualityInfo();
         const ytParams = new URLSearchParams({
           videoId: track.ytVideoId,
           title: track.title,
           artist: track.artist,
+          bitrate: String(net.recommendedBitrateKbps),
         });
         requestPromise = fetch(`/api/music/yt-stream?${ytParams.toString()}`)
           .then((res) => (res.ok ? res.json() : null))
@@ -3580,6 +3609,7 @@ export default function App() {
                 streamUrl?: string;
                 streamUserAgent?: string;
                 durationSec?: number;
+                loudnessDb?: number;
                 formatLabel?: string;
                 sampleRateLabel?: string;
               } | null,
@@ -3592,6 +3622,9 @@ export default function App() {
                   data.durationSec && data.durationSec > 45
                     ? data.durationSec
                     : track.durationSec,
+                ...(typeof data.loudnessDb === 'number' && Number.isFinite(data.loudnessDb)
+                  ? { loudnessDb: data.loudnessDb }
+                  : {}),
                 formatLabel: data.formatLabel ?? track.formatLabel,
                 sampleRateLabel: data.sampleRateLabel ?? track.sampleRateLabel,
               };
@@ -3604,10 +3637,12 @@ export default function App() {
           )
           .catch(() => null);
       } else {
+        const net = getNetworkQualityInfo();
         const params = new URLSearchParams({
           title: track.title,
           artist: track.artist,
-          quality: getNetworkQualityInfo().effectiveQuality,
+          quality: net.effectiveQuality,
+          bitrate: String(net.recommendedBitrateKbps),
         });
         if (track.collaborators && track.collaborators.length > 0) {
           params.set('collab', track.collaborators.join(','));
@@ -3622,6 +3657,7 @@ export default function App() {
                 streamUrl?: string;
                 streamUserAgent?: string;
                 durationSec?: number;
+                loudnessDb?: number;
                 formatLabel?: string;
                 sampleRateLabel?: string;
               } | null,
@@ -3636,6 +3672,9 @@ export default function App() {
                   resolved.durationSec && resolved.durationSec > 45
                     ? resolved.durationSec
                     : track.durationSec,
+                ...(typeof resolved.loudnessDb === 'number' && Number.isFinite(resolved.loudnessDb)
+                  ? { loudnessDb: resolved.loudnessDb }
+                  : {}),
                 formatLabel: resolved.formatLabel ?? track.formatLabel,
                 sampleRateLabel: resolved.sampleRateLabel ?? track.sampleRateLabel,
               };
@@ -3665,8 +3704,8 @@ export default function App() {
       engineRef.current?.preloadNextTrack({ ...candidate, streamUrl: syncTempUrl });
       return;
     }
-    const { effectiveQuality } = getNetworkQualityInfo();
-    const adaptedUrl = pickStreamUrlForQuality(candidate.streamUrl, effectiveQuality);
+    const { effectiveQuality, recommendedBitrateKbps } = getNetworkQualityInfo();
+    const adaptedUrl = pickStreamUrlForQuality(candidate.streamUrl, effectiveQuality, recommendedBitrateKbps);
     engineRef.current?.preloadNextTrack(
       adaptedUrl !== candidate.streamUrl ? { ...candidate, streamUrl: adaptedUrl } : candidate,
     );
@@ -3784,8 +3823,8 @@ export default function App() {
 
       if (effectiveTrack.sourceType !== 'stream' || effectiveTrack.streamUrl) {
         if (effectiveTrack.sourceType === 'stream' && effectiveTrack.streamUrl) {
-          const { effectiveQuality } = getNetworkQualityInfo();
-          const adaptedUrl = pickStreamUrlForQuality(effectiveTrack.streamUrl, effectiveQuality);
+          const { effectiveQuality, recommendedBitrateKbps } = getNetworkQualityInfo();
+          const adaptedUrl = pickStreamUrlForQuality(effectiveTrack.streamUrl, effectiveQuality, recommendedBitrateKbps);
           const adaptedTrack: Track =
             adaptedUrl !== effectiveTrack.streamUrl
               ? { ...effectiveTrack, streamUrl: adaptedUrl }
@@ -3829,11 +3868,13 @@ export default function App() {
           }
           // While backgrounded, never start a muted YouTube iframe — resolve direct audio quickly or skip.
           setIsAudioBuffering(true);
+          const bgNet = getNetworkQualityInfo();
           const params = new URLSearchParams({
             title: effectiveTrack.title,
             artist: effectiveTrack.artist,
             prefer: 'stream',
-            quality: getNetworkQualityInfo().effectiveQuality,
+            quality: bgNet.effectiveQuality,
+            bitrate: String(bgNet.recommendedBitrateKbps),
           });
           if (effectiveTrack.durationSec > 45) {
             params.set('duration', String(Math.round(effectiveTrack.durationSec)));
@@ -3859,7 +3900,7 @@ export default function App() {
           const timeoutId = window.setTimeout(() => {
             controller.abort();
             failAndSkip(false);
-          }, 4500);
+          }, 6500);
 
           void fetch(`/api/music/resolve?${params.toString()}`, { signal: controller.signal })
             .then((res) => (res.ok ? res.json() : null))
@@ -3868,6 +3909,7 @@ export default function App() {
                 resolved: {
                   streamUrl?: string;
                   durationSec?: number;
+                  loudnessDb?: number;
                   formatLabel?: string;
                   sampleRateLabel?: string;
                 } | null,
@@ -3889,6 +3931,9 @@ export default function App() {
                       resolved.durationSec && resolved.durationSec > 45
                         ? resolved.durationSec
                         : effectiveTrack.durationSec,
+                    ...(typeof resolved.loudnessDb === 'number' && Number.isFinite(resolved.loudnessDb)
+                      ? { loudnessDb: resolved.loudnessDb }
+                      : {}),
                     formatLabel: resolved.formatLabel ?? effectiveTrack.formatLabel,
                     sampleRateLabel: resolved.sampleRateLabel ?? effectiveTrack.sampleRateLabel,
                   };
@@ -3915,9 +3960,14 @@ export default function App() {
         return;
       }
 
-      // Pause stale audio from the previous track immediately while resolving the new stream
+      // Keep native foreground service, WakeLock, and WifiLock alive while resolving the next track
+      // so Android Doze mode cannot suspend the app before playback starts.
       if (native) {
-        engine.pause();
+        if (autoPlay) {
+          engine.beginNativeTransition();
+        } else {
+          engine.pause();
+        }
       }
       if (autoPlay) {
         setIsAudioBuffering(true);

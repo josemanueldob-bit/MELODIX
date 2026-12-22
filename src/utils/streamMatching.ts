@@ -87,8 +87,13 @@ export function isExactTrackMatch(params: {
     return false;
   }
 
-  const normTargetTitle = normalizeMatchText(targetTitle);
-  const normCandTitle = normalizeMatchText(candidateTitle);
+  const canonTitle = (s: string) =>
+    normalizeMatchText(s)
+      .replace(/\ben vivo\b/g, 'live')
+      .replace(/\bacustic[oa]\b/g, 'acoustic')
+      .replace(/\bspeed up\b/g, 'sped up');
+  const normTargetTitle = canonTitle(targetTitle);
+  const normCandTitle = canonTitle(candidateTitle);
   if (!normTargetTitle || !normCandTitle) return false;
 
   const normTargetArtist = normalizeMatchText(targetArtist);
@@ -102,6 +107,66 @@ export function isExactTrackMatch(params: {
     normTargetTitle !== normTargetArtist
   ) {
     return false;
+  }
+
+  // Never substitute slowed/reverb/nightcore/karaoke/cover/instrumental/live/remix versions for the original song
+  const rawLower = (input: string) =>
+    input
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+  const targetRaw = rawLower(targetTitle);
+  const candRaw = rawLower(candidateTitle);
+  const bannedVariantRegex =
+    /\b(?:slowed|reverb|nightcore|sped\s*up|speed\s*up|karaoke|instrumental|8d|16d|cover|tribute|tributo|parody|parodia|acustic[oa]|acoustic|en\s+vivo|live|remix|mashup|edit|flip|bootleg|lo[\s-]?fi|piano\s+version|guitar\s+version|version\s+lenta|sin\s+voz|pista|playback)\b/gi;
+  const extractVariantTokens = (text: string): Set<string> => {
+    const out = new Set<string>();
+    const matches = text.match(bannedVariantRegex);
+    if (!matches) return out;
+    for (const m of matches) {
+      const normalized = m.replace(/[\s-]+/g, ' ').trim();
+      out.add(normalized === 'speed up' ? 'sped up' : normalized === 'acustica' ? 'acustico' : normalized);
+    }
+    return out;
+  };
+  const targetVariants = extractVariantTokens(targetRaw);
+  const candVariants = extractVariantTokens(candRaw);
+  for (const variant of candVariants) {
+    // Treat "live" and "en vivo", "acoustic" and "acustico" as equivalent pairs when explicitly requested
+    const hasEquivalent =
+      targetVariants.has(variant) ||
+      (variant === 'live' && targetVariants.has('en vivo')) ||
+      (variant === 'en vivo' && targetVariants.has('live')) ||
+      (variant === 'acoustic' && targetVariants.has('acustico')) ||
+      (variant === 'acustico' && targetVariants.has('acoustic'));
+    if (!hasEquivalent) {
+      return false;
+    }
+  }
+  const requiredWhenRequested = new Set([
+    'live',
+    'en vivo',
+    'acoustic',
+    'acustico',
+    'karaoke',
+    'instrumental',
+    'slowed',
+    'nightcore',
+    'sped up',
+    'cover',
+    'sin voz',
+  ]);
+  for (const variant of targetVariants) {
+    if (!requiredWhenRequested.has(variant)) continue;
+    const hasEquivalent =
+      candVariants.has(variant) ||
+      (variant === 'live' && candVariants.has('en vivo')) ||
+      (variant === 'en vivo' && candVariants.has('live')) ||
+      (variant === 'acoustic' && candVariants.has('acustico')) ||
+      (variant === 'acustico' && candVariants.has('acoustic'));
+    if (!hasEquivalent) {
+      return false;
+    }
   }
 
   const videoBoilerplate = new Set([

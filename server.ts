@@ -3003,17 +3003,15 @@ export async function startServer() {
       try {
         const pickExactYt = (list: ApiTrack[]) => {
           const allowed = excludeIds.size > 0 ? list.filter((c) => !c.ytVideoId || !excludeIds.has(c.ytVideoId)) : list;
-          return (
-            allowed.find((c) =>
-              isExactTrackMatch({
-                targetTitle: title,
-                targetArtist: artist,
-                targetDurationSec,
-                candidateTitle: c.title,
-                candidateArtist: c.artist,
-                candidateDurationSec: c.durationSec,
-              }),
-            ) ?? allowed[0]
+          return allowed.find((c) =>
+            isExactTrackMatch({
+              targetTitle: title,
+              targetArtist: artist,
+              targetDurationSec,
+              candidateTitle: c.title,
+              candidateArtist: c.artist,
+              candidateDurationSec: c.durationSec,
+            }),
           );
         };
 
@@ -5247,7 +5245,7 @@ export async function startServer() {
             url.searchParams.set('artist_name', track.artist);
             const lrRes = await fetch(url.toString(), {
               signal: AbortSignal.timeout(1600),
-              headers: { 'User-Agent': 'MeloDix/2.2.2 (LyricsSearch)' },
+              headers: { 'User-Agent': 'MeloDix/2.3.0 (LyricsSearch)' },
             });
             if (lrRes.ok) {
               const lrData = (await lrRes.json()) as { plainLyrics?: string; syncedLyrics?: string };
@@ -6591,7 +6589,7 @@ export async function startServer() {
             checkedAt: Date.now(),
             available: Boolean(apkAsset?.browser_download_url),
             downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-            version: release.tag_name || 'v2.2.2',
+            version: release.tag_name || 'v2.3.0',
             sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
             releasesPageUrl: release.html_url || releasesPageUrl,
             actionsPageUrl,

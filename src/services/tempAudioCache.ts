@@ -233,8 +233,8 @@ export async function cacheTempAudioTrack(
 
   inFlightCache.add(track.id);
   try {
-    const { effectiveQuality } = getNetworkQualityInfo();
-    const targetUrl = pickStreamUrlForQuality(track.streamUrl, effectiveQuality);
+    const { effectiveQuality, recommendedBitrateKbps } = getNetworkQualityInfo();
+    const targetUrl = pickStreamUrlForQuality(track.streamUrl, effectiveQuality, recommendedBitrateKbps);
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 14000);
     let res: Response;
