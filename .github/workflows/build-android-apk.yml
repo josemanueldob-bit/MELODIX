@@ -994,6 +994,7 @@ jobs:
                       private static volatile boolean currentlyPlaying = false;
                       private static volatile boolean serviceRunning = false;
                       private static volatile boolean transitioningActive = false;
+                      private static volatile boolean nativeActiveFlag = false;
 
                       // Shared pending DSP state so EQ/normalization changes apply immediately even before ExoPlayer starts
                       private static final float[] EQ10_HZ = { 31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f };
@@ -1227,6 +1228,10 @@ jobs:
 
                       public static boolean isTransitioning() {
                           return transitioningActive;
+                      }
+
+                      public static boolean shouldKeepWebViewAlive() {
+                          return !nativeActiveFlag && (currentlyPlaying || transitioningActive);
                       }
 
                       private int stickyReturnMode() {
@@ -1487,6 +1492,7 @@ jobs:
                                       mainHandler.removeCallbacks(progressTicker);
                                       mainHandler.removeCallbacks(nativeRetryRunnable);
                                       nativeStreamActive = false;
+                                      nativeActiveFlag = false;
                                       currentStreamUrl = null;
                                       queuedNextUrl = null;
                                       queuedNextAdded = false;
@@ -1587,6 +1593,7 @@ jobs:
                                       return;
                                   }
                                   nativeStreamActive = false;
+                                  nativeActiveFlag = false;
                                   currentStreamUrl = null;
                                   queuedNextUrl = null;
                                   queuedNextAdded = false;
@@ -1705,6 +1712,7 @@ jobs:
                               transitioningToNext = false;
                               transitioningActive = false;
                               nativeStreamActive = false;
+                              nativeActiveFlag = false;
                               currentStreamUrl = null;
                               currentStreamUserAgent = null;
                               queuedNextUrl = null;
@@ -1777,6 +1785,7 @@ jobs:
                                   pendingVolume = vol;
                                   pendingRate = rate;
                                   nativeStreamActive = true;
+                                  nativeActiveFlag = true;
                                   currentStreamUserAgent = requestedUa;
                                   applyExoPlayerVolume();
                                   player.setPlaybackParameters(new PlaybackParameters(rate));
@@ -1952,11 +1961,15 @@ jobs:
                               String nextCover = obj.optString("coverUrl", "");
                               long incomingDurMs = Math.max(0, obj.optLong("durationSec", 0) * 1000L);
                               if (!nativeStreamActive) {
+                                  nativeActiveFlag = false;
                                   durationMs = incomingDurMs;
                                   positionMs = Math.max(0, obj.optLong("positionSec", 0) * 1000L);
                                   isPlaying = obj.optBoolean("isPlaying", false);
                                   currentlyPlaying = isPlaying;
                                   if (isPlaying) {
+                                      if (!foregroundStarted) {
+                                          promoteToForeground();
+                                      }
                                       mainHandler.removeCallbacks(transitionReleaseRunnable);
                                       transitioningToNext = false;
                                       updateWakeLock(true);
@@ -2386,6 +2399,7 @@ jobs:
                           foregroundStarted = false;
                           currentlyPlaying = false;
                           nativeStreamActive = false;
+                          nativeActiveFlag = false;
                           currentStreamUrl = null;
                           currentStreamUserAgent = null;
                           queuedNextUrl = null;
@@ -2624,6 +2638,73 @@ jobs:
                       }
                   }
               """))
+
+          # 6b. Create MeloDixWebView.java so YouTube iframe playback keeps running when minimized or screen-locked
+          webview_java_path = os.path.join(java_pkg_dir, "MeloDixWebView.java")
+          with open(webview_java_path, "w", encoding="utf-8") as f:
+              f.write(textwrap.dedent("""\
+                  package com.melodix.app;
+
+                  import android.content.Context;
+                  import android.util.AttributeSet;
+                  import android.view.View;
+                  import com.getcapacitor.CapacitorWebView;
+
+                  public class MeloDixWebView extends CapacitorWebView {
+                      public MeloDixWebView(Context context, AttributeSet attrs) {
+                          super(context, attrs);
+                      }
+
+                      @Override
+                      protected void onWindowVisibilityChanged(int visibility) {
+                          // When YouTube iframe is the active audio source in background/screen-off,
+                          // keep Chromium thinking the view is visible so it never pauses iframe audio.
+                          // When native ExoPlayer is active (or paused), let visibility behave normally to save battery.
+                          if (visibility != View.VISIBLE && MeloDixMediaService.shouldKeepWebViewAlive()) {
+                              super.onWindowVisibilityChanged(View.VISIBLE);
+                              return;
+                          }
+                          super.onWindowVisibilityChanged(visibility);
+                      }
+                  }
+              """))
+
+          # 6c. Override Capacitor's bridge layout XML so BridgeActivity inflates MeloDixWebView
+          cap_layout_dir = "node_modules/@capacitor/android/capacitor/src/main/res/layout"
+          app_layout_dir = os.path.join(res_dir, "layout")
+          os.makedirs(app_layout_dir, exist_ok=True)
+          layout_overridden = False
+          for layout_name in ("capacitor_bridge_layout_main.xml", "bridge_layout_main.xml"):
+              src_layout = os.path.join(cap_layout_dir, layout_name)
+              if os.path.exists(src_layout):
+                  with open(src_layout, "r", encoding="utf-8") as f:
+                      xml_content = f.read()
+                  if "com.getcapacitor.CapacitorWebView" in xml_content:
+                      xml_content = xml_content.replace("com.getcapacitor.CapacitorWebView", "com.melodix.app.MeloDixWebView")
+                      dst_layout = os.path.join(app_layout_dir, layout_name)
+                      with open(dst_layout, "w", encoding="utf-8") as f:
+                          f.write(xml_content)
+                      print(f"Overrode {layout_name} with MeloDixWebView")
+                      layout_overridden = True
+          if not layout_overridden:
+              dst_layout = os.path.join(app_layout_dir, "capacitor_bridge_layout_main.xml")
+              with open(dst_layout, "w", encoding="utf-8") as f:
+                  f.write(textwrap.dedent("""\
+                      <?xml version="1.0" encoding="utf-8"?>
+                      <androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
+                          xmlns:tools="http://schemas.android.com/tools"
+                          android:layout_width="match_parent"
+                          android:layout_height="match_parent"
+                          tools:context="com.getcapacitor.BridgeActivity">
+
+                          <com.melodix.app.MeloDixWebView
+                              android:id="@+id/webview"
+                              android:layout_width="match_parent"
+                              android:layout_height="match_parent" />
+
+                      </androidx.coordinatorlayout.widget.CoordinatorLayout>
+                  """))
+              print("Created fallback capacitor_bridge_layout_main.xml with MeloDixWebView")
 
           # 7. Copy MeloDix app icons
           icon_512 = "public/pwa-512x512.png"

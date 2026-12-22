@@ -2910,6 +2910,39 @@ export async function startServer() {
     });
   });
 
+  let cachedServerYtVisitorData: { value: string; expiresAt: number } | null = null;
+  let inFlightServerYtVisitorData = false;
+  const refreshServerYtVisitorData = () => {
+    if (inFlightServerYtVisitorData) return;
+    inFlightServerYtVisitorData = true;
+    void fetch('https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        context: { client: { clientName: 'ANDROID_VR', clientVersion: '1.61.48', hl: 'es', gl: 'ES' } },
+      }),
+      signal: AbortSignal.timeout(2500),
+    })
+      .then((vr) => (vr.ok ? vr.json() : null))
+      .then((vj) => {
+        const vid = (vj as { responseContext?: { visitorData?: string } } | null)?.responseContext?.visitorData?.trim();
+        if (vid && vid.length > 10) {
+          cachedServerYtVisitorData = { value: vid, expiresAt: Date.now() + 30 * 60 * 1000 };
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        inFlightServerYtVisitorData = false;
+      });
+  };
+  const getServerYtVisitorDataCached = (): string | null => {
+    if (cachedServerYtVisitorData && cachedServerYtVisitorData.expiresAt > Date.now()) {
+      return cachedServerYtVisitorData.value;
+    }
+    refreshServerYtVisitorData();
+    return null;
+  };
+
   app.get('/api/music/yt-stream', async (req: Request, res: Response) => {
     const videoId = typeof req.query.videoId === 'string' ? req.query.videoId.trim() : '';
     const altIds =
@@ -2961,45 +2994,105 @@ export async function startServer() {
       },
     ];
 
-    const resolveId = async (id: string) => {
-      for (const spec of clients) {
-        try {
-          const r = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'User-Agent': spec.userAgent,
-              'X-YouTube-Client-Name': spec.clientId,
-              'X-YouTube-Client-Version': spec.clientVersion,
-            },
-            body: JSON.stringify({
-              context: {
-                client: {
-                  clientName: spec.clientName,
-                  clientVersion: spec.clientVersion,
-                  hl: 'es',
-                  gl: 'ES',
-                  ...spec.extra,
-                },
-              },
-              videoId: id,
-              contentCheckOk: true,
-              racyCheckOk: true,
-            }),
-            signal: AbortSignal.timeout(3800),
+    const cachedVisitorData = getServerYtVisitorDataCached();
+
+    const firstNonNullResult = <T,>(promises: Array<Promise<T | null>>): Promise<T | null> =>
+      new Promise((resolve) => {
+        let remaining = promises.length;
+        if (remaining === 0) {
+          resolve(null);
+          return;
+        }
+        let done = false;
+        for (const p of promises) {
+          p.then((val) => {
+            if (done) return;
+            if (val !== null) {
+              done = true;
+              resolve(val);
+              return;
+            }
+            remaining -= 1;
+            if (remaining === 0) {
+              done = true;
+              resolve(null);
+            }
+          }).catch(() => {
+            if (done) return;
+            remaining -= 1;
+            if (remaining === 0) {
+              done = true;
+              resolve(null);
+            }
           });
-          if (!r.ok) continue;
+        }
+      });
+
+    const resolveWithClient = async (id: string, spec: (typeof clients)[number]) => {
+      try {
+        const r = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': spec.userAgent,
+            'X-YouTube-Client-Name': spec.clientId,
+            'X-YouTube-Client-Version': spec.clientVersion,
+            ...(cachedVisitorData ? { 'X-Goog-Visitor-Id': cachedVisitorData } : {}),
+          },
+          body: JSON.stringify({
+            context: {
+              client: {
+                clientName: spec.clientName,
+                clientVersion: spec.clientVersion,
+                hl: 'es',
+                gl: 'ES',
+                ...(cachedVisitorData ? { visitorData: cachedVisitorData } : {}),
+                ...spec.extra,
+              },
+            },
+            videoId: id,
+            contentCheckOk: true,
+            racyCheckOk: true,
+          }),
+          signal: AbortSignal.timeout(3000),
+        });
+        if (!r.ok) return null;
           const payload = (await r.json()) as {
             playabilityStatus?: { status?: string };
             videoDetails?: { lengthSeconds?: string };
             playerConfig?: { audioConfig?: { loudnessDb?: number; perceptualLoudnessDb?: number } };
-            streamingData?: { adaptiveFormats?: Array<{ url?: string; mimeType?: string; bitrate?: number }> };
+            streamingData?: {
+              hlsManifestUrl?: string;
+              adaptiveFormats?: Array<{ url?: string; mimeType?: string; bitrate?: number }>;
+            };
           };
-          if (payload.playabilityStatus?.status !== 'OK') continue;
+          if (payload.playabilityStatus?.status !== 'OK') return null;
           const formats = (payload.streamingData?.adaptiveFormats ?? []).filter(
             (f) => Boolean(f.url) && (f.mimeType ?? '').startsWith('audio/'),
           );
-          if (formats.length === 0) continue;
+          if (formats.length === 0) {
+            const hlsUrl = payload.streamingData?.hlsManifestUrl?.trim();
+            if (hlsUrl && /^https?:\/\//i.test(hlsUrl)) {
+              const lenSec = Number(payload.videoDetails?.lengthSeconds);
+              const rawLoudness =
+                payload.playerConfig?.audioConfig?.loudnessDb ??
+                payload.playerConfig?.audioConfig?.perceptualLoudnessDb;
+              const loudnessDb =
+                typeof rawLoudness === 'number' && Number.isFinite(rawLoudness) && rawLoudness >= -30 && rawLoudness <= 20
+                  ? Math.round(rawLoudness * 100) / 100
+                  : undefined;
+              return {
+                ytVideoId: id,
+                streamUrl: hlsUrl,
+                streamUserAgent: spec.userAgent,
+                durationSec: Number.isFinite(lenSec) && lenSec > 10 ? Math.round(lenSec) : undefined,
+                loudnessDb,
+                formatLabel: 'HLS · Completa',
+                sampleRateLabel: 'YouTube Music · Completa',
+              };
+            }
+            return null;
+          }
           const sorted = [...formats].sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
           const hqOpus = sorted.filter((f) => (f.mimeType ?? '').startsWith('audio/webm') && (f.bitrate ?? 0) >= 110000);
           const midOpus = sorted.filter(
@@ -3019,7 +3112,7 @@ export async function startServer() {
               : targetBitrate === 96
                 ? midOpus[0] ?? hqOpus[0] ?? hqMp4[0] ?? anyOpus[0] ?? sorted[0]
                 : hqOpus[0] ?? hqMp4[0] ?? anyOpus[0] ?? anyMp4[0] ?? sorted[0];
-          if (!best?.url) continue;
+          if (!best?.url) return null;
           const rawLoudness =
             payload.playerConfig?.audioConfig?.loudnessDb ??
             payload.playerConfig?.audioConfig?.perceptualLoudnessDb;
@@ -3039,11 +3132,19 @@ export async function startServer() {
             formatLabel: isOpus ? (kbps >= 110 ? 'Opus · 160 kbps' : 'Opus · Ligero') : kbps >= 110 ? 'AAC · 128 kbps' : 'AAC · Completa',
             sampleRateLabel: 'YouTube Music · Completa',
           };
-        } catch {
-          // Try next InnerTube client
-        }
+      } catch {
+        return null;
       }
-      return null;
+    };
+
+    const resolveId = async (id: string) => {
+      const primary = await firstNonNullResult(
+        clients.slice(0, 2).map((spec) => resolveWithClient(id, spec)),
+      );
+      if (primary) return primary;
+      return firstNonNullResult(
+        clients.slice(2).map((spec) => resolveWithClient(id, spec)),
+      );
     };
 
     for (const candidateId of [videoId, ...altIds]) {

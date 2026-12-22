@@ -2776,7 +2776,11 @@ export default function App() {
           (isCapacitorNative() || !isDesktopPointerDevice())
         ) {
           const targetId = activeTrack.id;
+          const isNativeApp = isCapacitorNative();
           const skipInBackground = () => {
+            // On native Android APK, MeloDixWebView + MeloDixMediaService keep YouTube iframe audio alive
+            // in the background and with the screen locked — never skip the user's song!
+            if (isNativeApp) return;
             if (
               document.visibilityState !== 'hidden' ||
               !isPlayingRef.current ||
@@ -2799,7 +2803,7 @@ export default function App() {
               skipInBackground();
             }
           } else if (isStreamLookupRecentlyFailed(targetId)) {
-            // Recently confirmed while foregrounded that this track has no direct audio backup
+            // On Android APK, keep playing in YouTube WebView; on mobile web, skip cleanly
             skipInBackground();
           } else {
             // Backup stream wasn't cached yet — resolve it quickly on the fly, or skip cleanly
@@ -2827,54 +2831,122 @@ export default function App() {
             const timeoutId = window.setTimeout(() => {
               controller.abort();
               failAndSkip(false);
-            }, 6500);
+            }, 9000);
 
-            void fetch(`/api/music/resolve?${params.toString()}`, { signal: controller.signal })
+            const resolveReq = fetch(`/api/music/resolve?${params.toString()}`, { signal: controller.signal })
               .then((res) => (res.ok ? res.json() : null))
-              .then(
-                (
-                  resolved: {
-                    streamUrl?: string;
-                    streamUserAgent?: string;
-                    durationSec?: number;
-                    formatLabel?: string;
-                    sampleRateLabel?: string;
-                  } | null,
-                ) => {
-                  if (settled) return;
-                  if (!resolved?.streamUrl) {
-                    failAndSkip(true);
-                    return;
+              .catch(() => null);
+            const ytAltIds = (activeTrack.altYtVideoIds ?? []).filter(
+              (id): id is string => typeof id === 'string' && id.length > 0 && id !== activeTrack.ytVideoId,
+            );
+            const ytStreamReq = activeTrack.ytVideoId
+              ? fetch(
+                  `/api/music/yt-stream?${new URLSearchParams({
+                    videoId: activeTrack.ytVideoId,
+                    ...(ytAltIds.length > 0 ? { altVideoIds: ytAltIds.join(',') } : {}),
+                    title: activeTrack.title,
+                    artist: activeTrack.artist,
+                    bitrate: String(getNetworkQualityInfo().recommendedBitrateKbps),
+                  }).toString()}`,
+                  { signal: controller.signal },
+                )
+                  .then((res) => (res.ok ? res.json() : null))
+                  .catch(() => null)
+              : Promise.resolve(null);
+
+            const pickFirstStream = (
+              requests: Array<
+                Promise<{
+                  streamUrl?: string;
+                  streamUserAgent?: string;
+                  streamProvider?: string;
+                  loudnessDb?: number;
+                  durationSec?: number;
+                  formatLabel?: string;
+                  sampleRateLabel?: string;
+                } | null>
+              >,
+            ) =>
+              new Promise<{
+                streamUrl?: string;
+                streamUserAgent?: string;
+                streamProvider?: string;
+                loudnessDb?: number;
+                durationSec?: number;
+                formatLabel?: string;
+                sampleRateLabel?: string;
+              } | null>((resolve) => {
+                let remaining = requests.length;
+                if (remaining === 0) {
+                  resolve(null);
+                  return;
+                }
+                let done = false;
+                for (const req of requests) {
+                  req
+                    .then((data) => {
+                      if (done) return;
+                      if (data?.streamUrl) {
+                        done = true;
+                        resolve(data);
+                        return;
+                      }
+                      remaining -= 1;
+                      if (remaining === 0) {
+                        done = true;
+                        resolve(null);
+                      }
+                    })
+                    .catch(() => {
+                      if (done) return;
+                      remaining -= 1;
+                      if (remaining === 0) {
+                        done = true;
+                        resolve(null);
+                      }
+                    });
+                }
+              });
+
+            void pickFirstStream([ytStreamReq, resolveReq])
+              .then((resolved) => {
+                if (settled) return;
+                if (!resolved?.streamUrl) {
+                  failAndSkip(true);
+                  return;
+                }
+                settled = true;
+                window.clearTimeout(timeoutId);
+                controller.abort();
+                streamLookupFailedRef.current.delete(targetId);
+                const patch: Partial<Track> = {
+                  ytVideoId: activeTrack.ytVideoId,
+                  streamUrl: resolved.streamUrl,
+                  streamUserAgent: resolved.streamUserAgent ?? activeTrack.streamUserAgent,
+                  durationSec:
+                    resolved.durationSec && resolved.durationSec > 45
+                      ? resolved.durationSec
+                      : activeTrack.durationSec,
+                  formatLabel: resolved.formatLabel ?? activeTrack.formatLabel,
+                  sampleRateLabel: resolved.sampleRateLabel ?? activeTrack.sampleRateLabel,
+                  ...(typeof resolved.loudnessDb === 'number' && Number.isFinite(resolved.loudnessDb)
+                    ? { loudnessDb: resolved.loudnessDb }
+                    : {}),
+                };
+                persistResolvedCacheEntryRef.current(targetId, patch);
+                const patched: Track = { ...activeTrack, ...patch };
+                patchTrackEverywhereRef.current(patched);
+                if (
+                  document.visibilityState === 'hidden' &&
+                  isPlayingRef.current &&
+                  currentTrackIdRef.current === targetId &&
+                  engineRef.current?.getActiveMode() === 'youtube'
+                ) {
+                  if (!engineRef.current.tryUpgradeToDirectStream(patched)) {
+                    skipInBackground();
                   }
-                  settled = true;
-                  window.clearTimeout(timeoutId);
-                  streamLookupFailedRef.current.delete(targetId);
-                  const patch: Partial<Track> = {
-                    ytVideoId: activeTrack.ytVideoId,
-                    streamUrl: resolved.streamUrl,
-                    streamUserAgent: resolved.streamUserAgent ?? activeTrack.streamUserAgent,
-                    durationSec:
-                      resolved.durationSec && resolved.durationSec > 45
-                        ? resolved.durationSec
-                        : activeTrack.durationSec,
-                    formatLabel: resolved.formatLabel ?? activeTrack.formatLabel,
-                    sampleRateLabel: resolved.sampleRateLabel ?? activeTrack.sampleRateLabel,
-                  };
-                  persistResolvedCacheEntryRef.current(targetId, patch);
-                  const patched: Track = { ...activeTrack, ...patch };
-                  patchTrackEverywhereRef.current(patched);
-                  if (
-                    document.visibilityState === 'hidden' &&
-                    isPlayingRef.current &&
-                    currentTrackIdRef.current === targetId &&
-                    engineRef.current?.getActiveMode() === 'youtube'
-                  ) {
-                    if (!engineRef.current.tryUpgradeToDirectStream(patched)) {
-                      skipInBackground();
-                    }
-                  }
-                },
-              )
+                }
+              })
               .catch(() => {
                 failAndSkip(false);
               });
@@ -2997,6 +3069,12 @@ export default function App() {
         }
         const failOrFallback = () => {
           if (currentTrackIdRef.current !== failedTrack.id) return;
+          // On native Android APK, fall back to keep-alive YouTube WebView at the exact same second
+          // instead of skipping the user's song when ExoPlayer fails.
+          if (isCapacitorNative() && failedTrack.ytVideoId) {
+            engineRef.current?.fallbackNativeToWeb(failedTrack);
+            return;
+          }
           if (isHiddenNow && isPlayingRef.current) {
             if (bgSkipStreakRef.current < MAX_BG_SKIPS) {
               bgSkipStreakRef.current += 1;
@@ -3164,6 +3242,10 @@ export default function App() {
             window.clearTimeout(timeoutId);
             if (markFailed) markStreamLookupFailed(stalledTrack.id);
             if (currentTrackIdRef.current !== stalledTrack.id) return;
+            if (isCapacitorNative() && stalledTrack.ytVideoId) {
+              engineRef.current?.fallbackNativeToWeb(stalledTrack);
+              return;
+            }
             if (isPlayingRef.current && bgSkipStreakRef.current < MAX_BG_SKIPS) {
               bgSkipStreakRef.current += 1;
               advanceRef.current('next', true);

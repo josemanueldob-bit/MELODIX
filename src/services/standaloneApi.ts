@@ -771,18 +771,26 @@ function isDisallowedScTitleLocal(candidateTitle: string, targetTitle: string): 
 }
 
 function pickBestScTranscodingLocal(track: ScTrackRaw): ScTranscodingRaw | null {
-  const list = track.media?.transcodings ?? [];
-  const prog = list.find((tr) => tr.url && !tr.snipped && tr.format?.protocol === 'progressive');
+  const list = (track.media?.transcodings ?? []).filter((tr) => Boolean(tr.url) && !tr.snipped);
+  const prog = list.find((tr) => tr.format?.protocol === 'progressive');
   if (prog) return prog;
   const hlsMp4Sq = list.find(
     (tr) =>
-      tr.url &&
-      !tr.snipped &&
       tr.format?.protocol === 'hls' &&
       (tr.format?.mime_type ?? '').includes('mp4') &&
       tr.quality === 'sq',
   );
-  return hlsMp4Sq ?? null;
+  if (hlsMp4Sq) return hlsMp4Sq;
+  const hlsMp4Any = list.find(
+    (tr) => tr.format?.protocol === 'hls' && (tr.format?.mime_type ?? '').includes('mp4'),
+  );
+  if (hlsMp4Any) return hlsMp4Any;
+  const hlsMpeg = list.find(
+    (tr) =>
+      tr.format?.protocol === 'hls' &&
+      /(?:mpeg|mpegurl|audio\/)/i.test(tr.format?.mime_type ?? ''),
+  );
+  return hlsMpeg ?? null;
 }
 
 async function getSoundCloudClientIdLocal(forceRefresh = false): Promise<string | null> {
@@ -1265,6 +1273,53 @@ const INNERTUBE_AUDIO_CLIENTS: InnerTubeClientSpec[] = [
   },
 ];
 
+let cachedYtVisitorData: { value: string; expiresAt: number } | null = null;
+let inFlightYtVisitorData: Promise<string | null> | null = null;
+
+function refreshYouTubeVisitorData(): void {
+  if (inFlightYtVisitorData) return;
+  inFlightYtVisitorData = (async () => {
+    try {
+      const res = await httpJson<{ responseContext?: { visitorData?: string } }>(
+        'https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: {
+            context: {
+              client: {
+                clientName: 'ANDROID_VR',
+                clientVersion: '1.61.48',
+                hl: 'es',
+                gl: 'ES',
+              },
+            },
+          },
+          timeoutMs: 2500,
+        },
+      );
+      const vid = res?.responseContext?.visitorData?.trim();
+      if (vid && vid.length > 10) {
+        cachedYtVisitorData = { value: vid, expiresAt: Date.now() + 30 * 60 * 1000 };
+        return vid;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      inFlightYtVisitorData = null;
+    }
+  })();
+}
+
+function getYouTubeVisitorDataCached(): string | null {
+  if (cachedYtVisitorData && cachedYtVisitorData.expiresAt > Date.now()) {
+    return cachedYtVisitorData.value;
+  }
+  refreshYouTubeVisitorData();
+  return null;
+}
+
 async function fetchInnerTubeAudioWithClient(
   videoId: string,
   spec: InnerTubeClientSpec,
@@ -1272,6 +1327,7 @@ async function fetchInnerTubeAudioWithClient(
   preferCodec: 'opus' | 'aac' = 'opus',
 ): Promise<ResolvedStreamResult | null> {
   try {
+    const visitorData = getYouTubeVisitorDataCached();
     const payload = await httpJson<{
       playabilityStatus?: { status?: string };
       videoDetails?: { lengthSeconds?: string };
@@ -1282,6 +1338,7 @@ async function fetchInnerTubeAudioWithClient(
         };
       };
       streamingData?: {
+        hlsManifestUrl?: string;
         adaptiveFormats?: Array<{
           url?: string;
           mimeType?: string;
@@ -1296,6 +1353,7 @@ async function fetchInnerTubeAudioWithClient(
         'User-Agent': spec.userAgent,
         'X-YouTube-Client-Name': spec.clientId,
         'X-YouTube-Client-Version': spec.clientVersion,
+        ...(visitorData ? { 'X-Goog-Visitor-Id': visitorData } : {}),
       },
       body: {
         context: {
@@ -1304,6 +1362,7 @@ async function fetchInnerTubeAudioWithClient(
             clientVersion: spec.clientVersion,
             hl: 'es',
             gl: 'ES',
+            ...(visitorData ? { visitorData } : {}),
             ...(spec.extraClientFields ?? {}),
           },
         },
@@ -1311,14 +1370,35 @@ async function fetchInnerTubeAudioWithClient(
         contentCheckOk: true,
         racyCheckOk: true,
       },
-      timeoutMs: 3600,
+      timeoutMs: 3200,
     });
 
     if (payload.playabilityStatus?.status !== 'OK') return null;
     const formats = (payload.streamingData?.adaptiveFormats ?? []).filter(
       (f) => Boolean(f.url) && (f.mimeType ?? '').startsWith('audio/'),
     );
-    if (formats.length === 0) return null;
+    if (formats.length === 0) {
+      const hlsUrl = payload.streamingData?.hlsManifestUrl?.trim();
+      if (hlsUrl && /^https?:\/\//i.test(hlsUrl)) {
+        const lenSec = Number(payload.videoDetails?.lengthSeconds);
+        const rawLoudness =
+          payload.playerConfig?.audioConfig?.loudnessDb ??
+          payload.playerConfig?.audioConfig?.perceptualLoudnessDb;
+        const loudnessDb =
+          typeof rawLoudness === 'number' && Number.isFinite(rawLoudness) && rawLoudness >= -30 && rawLoudness <= 20
+            ? Math.round(rawLoudness * 100) / 100
+            : undefined;
+        return {
+          url: hlsUrl,
+          userAgent: spec.userAgent,
+          durationSec: Number.isFinite(lenSec) && lenSec > 10 ? Math.round(lenSec) : undefined,
+          loudnessDb,
+          formatLabel: 'HLS · Completa',
+          sampleRateLabel: 'YouTube Music · Completa',
+        };
+      }
+      return null;
+    }
 
     const sortedByBitrate = [...formats].sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
     const hqOpus = sortedByBitrate.filter(
@@ -1710,7 +1790,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
       racers.push(resolveYtWithAlts());
     }
     if (title && artist && prefer !== 'yt') {
-      racers.push(findExactSaavnStream(title, artist, 2400, force));
+      racers.push(findExactSaavnStream(title, artist, 2600, force));
       racers.push(findExactSoundCloudDirectStream(title, artist, undefined, 3200));
     }
     if (racers.length === 0) {
@@ -1805,15 +1885,15 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
         // Race direct JioSaavn, SoundCloud CDN, Audius, and YouTube Innertube in parallel
         const saavnPromise = preferYt
           ? Promise.resolve(null)
-          : findExactSaavnStream(title, artist, 2200, force, targetDurationSec).then(toPayload);
+          : findExactSaavnStream(title, artist, 2600, force, targetDurationSec).then(toPayload);
 
         const scPromise = preferYt
           ? Promise.resolve(null)
-          : findExactSoundCloudDirectStream(title, artist, targetDurationSec, 3400).then(toPayload);
+          : findExactSoundCloudDirectStream(title, artist, targetDurationSec, 3200).then(toPayload);
 
         const audPromise = preferYt
           ? Promise.resolve(null)
-          : searchAudiusDirect(queryText, 2400, 15).then((list) => {
+          : searchAudiusDirect(queryText, 2600, 15).then((list) => {
               const valid = list.filter((cand) => {
                 if (!cand.streamUrl || isDisallowedScTitleLocal(cand.title, title)) return false;
                 if (targetDurationSec && targetDurationSec > 60) {
