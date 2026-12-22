@@ -3020,11 +3020,22 @@ export default function App() {
         const wasSaavn = failedUrl.includes('saavncdn');
         const wasOpus = (failedTrack.formatLabel || '').toLowerCase().includes('opus') || failedUrl.includes('mime=audio%2Fwebm');
         const net = getNetworkQualityInfo();
-        // Always keep the exact verified ytVideoId even when screen is off — never throw it away for a fuzzy search!
+        const altIds = (failedTrack.altYtVideoIds ?? []).filter(
+          (id): id is string => typeof id === 'string' && id.length > 0 && id !== failedTrack.ytVideoId,
+        );
+        const retryVideoId =
+          retryCount === 1 && altIds.length > 0 ? altIds[0] : failedTrack.ytVideoId;
+        const retryAlts = retryVideoId
+          ? [failedTrack.ytVideoId, ...altIds].filter(
+              (id): id is string => typeof id === 'string' && id.length > 0 && id !== retryVideoId,
+            )
+          : altIds;
+        // Always keep the exact verified ytVideoId (or verified alternate) even when screen is off
         const retryUrl =
-          failedTrack.ytVideoId && (retryCount === 0 || !wasSaavn)
+          retryVideoId && (retryCount === 0 || !wasSaavn)
             ? `/api/music/yt-stream?${new URLSearchParams({
-                videoId: failedTrack.ytVideoId,
+                videoId: retryVideoId,
+                ...(retryAlts.length > 0 ? { altVideoIds: retryAlts.join(',') } : {}),
                 title: failedTrack.title,
                 artist: failedTrack.artist,
                 force: '1',
@@ -3327,6 +3338,70 @@ export default function App() {
               ytVideoId: nextVid,
               altYtVideoIds: remainingAlts,
             };
+            if (isCapacitorNative()) {
+              const net = getNetworkQualityInfo();
+              const ytParams = new URLSearchParams({
+                videoId: nextVid,
+                ...(remainingAlts.length > 0 ? { altVideoIds: remainingAlts.join(',') } : {}),
+                title: failedYtTrack.title,
+                artist: failedYtTrack.artist,
+                bitrate: String(net.recommendedBitrateKbps),
+                codec: 'aac',
+              });
+              void fetch(`/api/music/yt-stream?${ytParams.toString()}`)
+                .then((res) => (res.ok ? res.json() : null))
+                .then(
+                  (
+                    data: {
+                      streamUrl?: string;
+                      streamUserAgent?: string;
+                      durationSec?: number;
+                      loudnessDb?: number;
+                      formatLabel?: string;
+                      sampleRateLabel?: string;
+                    } | null,
+                  ) => {
+                    if (currentTrackIdRef.current !== failedYtTrack.id) return;
+                    if (data?.streamUrl) {
+                      const directPatched: Track = {
+                        ...patched,
+                        streamUrl: data.streamUrl,
+                        streamUserAgent: data.streamUserAgent,
+                        durationSec:
+                          data.durationSec && data.durationSec > 45
+                            ? data.durationSec
+                            : patched.durationSec,
+                        ...(typeof data.loudnessDb === 'number' && Number.isFinite(data.loudnessDb)
+                          ? { loudnessDb: data.loudnessDb }
+                          : {}),
+                        formatLabel: data.formatLabel ?? patched.formatLabel,
+                        sampleRateLabel: data.sampleRateLabel ?? patched.sampleRateLabel,
+                      };
+                      resolvedTrackCacheRef.current.set(failedYtTrack.id, {
+                        streamUrl: directPatched.streamUrl,
+                        streamUserAgent: directPatched.streamUserAgent,
+                        ytVideoId: nextVid,
+                        altYtVideoIds: remainingAlts,
+                        durationSec: directPatched.durationSec,
+                        ...(typeof directPatched.loudnessDb === 'number'
+                          ? { loudnessDb: directPatched.loudnessDb }
+                          : {}),
+                        formatLabel: directPatched.formatLabel,
+                        sampleRateLabel: directPatched.sampleRateLabel,
+                      });
+                      patchTrackEverywhereRef.current(directPatched);
+                      engineRef.current?.loadTrack(directPatched, isPlayingRef.current);
+                    } else {
+                      engineRef.current?.loadTrack(patched, isPlayingRef.current);
+                    }
+                  },
+                )
+                .catch(() => {
+                  if (currentTrackIdRef.current !== failedYtTrack.id) return;
+                  engineRef.current?.loadTrack(patched, isPlayingRef.current);
+                });
+              return;
+            }
             engineRef.current?.loadTrack(patched, isPlayingRef.current);
             return;
           }
@@ -3595,46 +3670,64 @@ export default function App() {
       let requestPromise: Promise<Track | null>;
       if (track.ytVideoId && native) {
         const net = getNetworkQualityInfo();
+        const altIds = (track.altYtVideoIds ?? []).filter(
+          (id): id is string => typeof id === 'string' && id.length > 0 && id !== track.ytVideoId,
+        );
         const ytParams = new URLSearchParams({
           videoId: track.ytVideoId,
+          ...(altIds.length > 0 ? { altVideoIds: altIds.join(',') } : {}),
           title: track.title,
           artist: track.artist,
           bitrate: String(net.recommendedBitrateKbps),
         });
+        const applyDirectPatch = (data: {
+          streamUrl?: string;
+          streamUserAgent?: string;
+          ytVideoId?: string;
+          durationSec?: number;
+          loudnessDb?: number;
+          formatLabel?: string;
+          sampleRateLabel?: string;
+        } | null): Track | null => {
+          if (!data?.streamUrl) return null;
+          const patch: Partial<Track> = {
+            streamUrl: data.streamUrl,
+            streamUserAgent: data.streamUserAgent,
+            ytVideoId: data.ytVideoId ?? track.ytVideoId,
+            durationSec:
+              data.durationSec && data.durationSec > 45
+                ? data.durationSec
+                : track.durationSec,
+            ...(typeof data.loudnessDb === 'number' && Number.isFinite(data.loudnessDb)
+              ? { loudnessDb: data.loudnessDb }
+              : {}),
+            formatLabel: data.formatLabel ?? track.formatLabel,
+            sampleRateLabel: data.sampleRateLabel ?? track.sampleRateLabel,
+          };
+          const patched: Track = { ...track, ...patch };
+          resolvedTrackCacheRef.current.set(track.id, patch);
+          persistResolvedCacheEntry(track.id, patch);
+          patchTrackEverywhere(patched);
+          return patched;
+        };
         requestPromise = fetch(`/api/music/yt-stream?${ytParams.toString()}`)
           .then((res) => (res.ok ? res.json() : null))
-          .then(
-            (
-              data: {
-                streamUrl?: string;
-                streamUserAgent?: string;
-                durationSec?: number;
-                loudnessDb?: number;
-                formatLabel?: string;
-                sampleRateLabel?: string;
-              } | null,
-            ) => {
-              if (!data?.streamUrl) return null;
-              const patch: Partial<Track> = {
-                streamUrl: data.streamUrl,
-                streamUserAgent: data.streamUserAgent,
-                durationSec:
-                  data.durationSec && data.durationSec > 45
-                    ? data.durationSec
-                    : track.durationSec,
-                ...(typeof data.loudnessDb === 'number' && Number.isFinite(data.loudnessDb)
-                  ? { loudnessDb: data.loudnessDb }
-                  : {}),
-                formatLabel: data.formatLabel ?? track.formatLabel,
-                sampleRateLabel: data.sampleRateLabel ?? track.sampleRateLabel,
-              };
-              const patched: Track = { ...track, ...patch };
-              resolvedTrackCacheRef.current.set(track.id, patch);
-              persistResolvedCacheEntry(track.id, patch);
-              patchTrackEverywhere(patched);
-              return patched;
-            },
-          )
+          .then((data) => applyDirectPatch(data))
+          .then(async (patched) => {
+            if (patched) return patched;
+            // Fallback to full verified multi-provider search so native ExoPlayer still gets a stream if primary YT ID fails
+            const fallbackParams = new URLSearchParams({
+              title: track.title,
+              artist: track.artist,
+              prefer: 'stream',
+              quality: net.effectiveQuality,
+              bitrate: String(net.recommendedBitrateKbps),
+              ...(track.durationSec > 45 ? { duration: String(Math.round(track.durationSec)) } : {}),
+            });
+            const fbRes = await fetch(`/api/music/resolve?${fallbackParams.toString()}`).catch(() => null);
+            const fbData = fbRes && fbRes.ok ? await fbRes.json().catch(() => null) : null;
+            return applyDirectPatch(fbData);
+          })
           .catch(() => null);
       } else {
         const net = getNetworkQualityInfo();

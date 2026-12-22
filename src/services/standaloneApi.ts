@@ -1206,6 +1206,44 @@ interface InnerTubeClientSpec {
 const INNERTUBE_AUDIO_CLIENTS: InnerTubeClientSpec[] = [
   {
     clientName: 'ANDROID_VR',
+    clientVersion: '1.61.48',
+    clientId: '28',
+    userAgent:
+      'com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+    extraClientFields: {
+      deviceMake: 'Oculus',
+      deviceModel: 'Quest 3',
+      androidSdkVersion: 32,
+      osName: 'Android',
+      osVersion: '12L',
+    },
+  },
+  {
+    clientName: 'IOS',
+    clientVersion: '20.10.4',
+    clientId: '5',
+    userAgent:
+      'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+    extraClientFields: {
+      deviceMake: 'Apple',
+      deviceModel: 'iPhone16,2',
+      osName: 'iPhone',
+      osVersion: '18.3.2.22D82',
+    },
+  },
+  {
+    clientName: 'ANDROID',
+    clientVersion: '20.10.38',
+    clientId: '3',
+    userAgent: 'com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip',
+    extraClientFields: {
+      androidSdkVersion: 35,
+      osName: 'Android',
+      osVersion: '15',
+    },
+  },
+  {
+    clientName: 'ANDROID_VR',
     clientVersion: '1.60.19',
     clientId: '28',
     userAgent:
@@ -1219,36 +1257,11 @@ const INNERTUBE_AUDIO_CLIENTS: InnerTubeClientSpec[] = [
     },
   },
   {
-    clientName: 'ANDROID_VR',
-    clientVersion: '1.57.29',
-    clientId: '28',
+    clientName: 'MWEB',
+    clientVersion: '2.20250214.01.00',
+    clientId: '2',
     userAgent:
-      'com.google.android.apps.youtube.vr.oculus/1.57.29 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
-    extraClientFields: {
-      androidSdkVersion: 32,
-    },
-  },
-  {
-    clientName: 'IOS',
-    clientVersion: '19.45.4',
-    clientId: '5',
-    userAgent:
-      'com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)',
-    extraClientFields: {
-      deviceMake: 'Apple',
-      deviceModel: 'iPhone16,2',
-      osName: 'iPhone',
-      osVersion: '18.1.0.22B83',
-    },
-  },
-  {
-    clientName: 'ANDROID',
-    clientVersion: '19.29.37',
-    clientId: '3',
-    userAgent: 'com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip',
-    extraClientFields: {
-      androidSdkVersion: 34,
-    },
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1',
   },
 ];
 
@@ -1396,15 +1409,16 @@ async function resolveYouTubeAudioStream(
 
   const task = (async (): Promise<ResolvedStreamResult | null> => {
     try {
-      // Try primary VR client first alongside IOS client in parallel, then remaining fallbacks sequentially if needed
+      // Try primary VR + modern iOS clients in parallel, then Android 20.x / VR 1.60 / MWEB fallbacks
       let result = await firstNonNull([
         fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[0], targetBitrateKbps, preferCodec),
-        fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[2], targetBitrateKbps, preferCodec),
+        fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[1], targetBitrateKbps, preferCodec),
       ]);
       if (!result) {
         result = await firstNonNull([
-          fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[1], targetBitrateKbps, preferCodec),
+          fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[2], targetBitrateKbps, preferCodec),
           fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[3], targetBitrateKbps, preferCodec),
+          fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[4], targetBitrateKbps, preferCodec),
         ]);
       }
       if (!result?.url) return null;
@@ -1675,18 +1689,32 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     const rawBitrate = Number(url.searchParams.get('bitrate'));
     const targetBitrate: 96 | 160 | 320 = rawBitrate === 96 ? 96 : rawBitrate === 160 ? 160 : 320;
     const preferCodec: 'opus' | 'aac' = url.searchParams.get('codec') === 'aac' ? 'aac' : 'opus';
+    const altVideoIds = (url.searchParams.get('altVideoIds') ?? '')
+      .split(',')
+      .map((id) => id.trim())
+      .filter((id) => /^[a-zA-Z0-9_-]{6,20}$/.test(id) && id !== videoId)
+      .slice(0, 4);
     if (!videoId) return jsonResponse({ error: 'Falta videoId' }, 400);
+
+    const resolveYtWithAlts = async (): Promise<ResolvedStreamResult | null> => {
+      const primary = await resolveYouTubeAudioStream(videoId, force, targetBitrate, preferCodec);
+      if (primary?.url) return primary;
+      if (altVideoIds.length === 0) return null;
+      return firstNonNull(
+        altVideoIds.map((altId) => resolveYouTubeAudioStream(altId, force, targetBitrate, preferCodec)),
+      );
+    };
 
     const racers: Array<Promise<ResolvedStreamResult | null>> = [];
     if (prefer !== 'saavn') {
-      racers.push(resolveYouTubeAudioStream(videoId, force, targetBitrate, preferCodec));
+      racers.push(resolveYtWithAlts());
     }
     if (title && artist && prefer !== 'yt') {
       racers.push(findExactSaavnStream(title, artist, 2400, force));
       racers.push(findExactSoundCloudDirectStream(title, artist, undefined, 3200));
     }
     if (racers.length === 0) {
-      racers.push(resolveYouTubeAudioStream(videoId, force, targetBitrate, preferCodec));
+      racers.push(resolveYtWithAlts());
     }
 
     const winner = await firstNonNull(racers);
@@ -3250,7 +3278,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
         return jsonResponse({
           available: Boolean(apkAsset?.browser_download_url),
           downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-          version: release.tag_name || 'v2.3.0',
+          version: release.tag_name || 'v2.3.1',
           sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
           tvDownloadUrl: tvApkAsset?.browser_download_url || undefined,
           tvSizeBytes: typeof tvApkAsset?.size === 'number' ? tvApkAsset.size : null,

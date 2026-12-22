@@ -1,5 +1,14 @@
 # Historial de cambios de MeloDix
 
+## v2.3.1
+
+### Corrección crítica de audio en YouTube Music y segundo plano
+- **Eliminados los clientes de YouTube caducados (HTTP 400)**: actualizados `IOS 19.45.4` y `ANDROID 19.29.37` (que ya devolvían HTTP 400) a `ANDROID_VR 1.61.48`, `IOS 20.10.4`, `ANDROID 20.10.38` y respaldo `MWEB`.
+- **Respaldo automático con IDs alternativos**: si falla el vídeo principal (por ejemplo en pistas solo disponibles en YouTube como «Quiero más»), MeloDix prueba automáticamente las copias verificadas alternativas (`altYtVideoIds`) y la búsqueda multi-proveedor antes de caer al reproductor web.
+- **Ruta `/api/music/yt-stream` añadida en servidor**: garantiza respuestas JSON consistentes tanto en el modo empaquetado como en web/servidor.
+- **ExoPlayer actualizado y caché HLS segura**: `User-Agent` nativo alineado a `ANDROID_VR 1.61.48` y exclusión automática de listas `.m3u8` en `SimpleCache` para evitar manifiestos caducados en segundo plano.
+- **Validación simétrica de variantes**: si pides *remix*, *en vivo* o *acústico*, acepta equivalentes exactos (ES/EN) pero sigue rechazando versiones no pedidas (*slowed*, *reverb*, *karaoke*, *cover*, *instrumental*) o sustituciones por versión de estudio.
+
 ## v2.3.0
 
 ### Audio en segundo plano y datos móviles más sólidos

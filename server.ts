@@ -2910,6 +2910,152 @@ export async function startServer() {
     });
   });
 
+  app.get('/api/music/yt-stream', async (req: Request, res: Response) => {
+    const videoId = typeof req.query.videoId === 'string' ? req.query.videoId.trim() : '';
+    const altIds =
+      typeof req.query.altVideoIds === 'string'
+        ? req.query.altVideoIds
+            .split(',')
+            .map((id) => id.trim())
+            .filter((id) => /^[a-zA-Z0-9_-]{6,20}$/.test(id) && id !== videoId)
+            .slice(0, 4)
+        : [];
+    const preferCodec: 'opus' | 'aac' = req.query.codec === 'aac' ? 'aac' : 'opus';
+    const rawBitrate = Number(req.query.bitrate);
+    const targetBitrate: 96 | 160 | 320 = rawBitrate === 96 ? 96 : rawBitrate === 160 ? 160 : 320;
+    if (!/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
+      res.status(400).json({ error: 'Falta o es inválido videoId.' });
+      return;
+    }
+
+    const clients = [
+      {
+        clientName: 'ANDROID_VR',
+        clientVersion: '1.61.48',
+        clientId: '28',
+        userAgent:
+          'com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+        extra: { deviceMake: 'Oculus', deviceModel: 'Quest 3', androidSdkVersion: 32, osName: 'Android', osVersion: '12L' },
+      },
+      {
+        clientName: 'IOS',
+        clientVersion: '20.10.4',
+        clientId: '5',
+        userAgent: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+        extra: { deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.3.2.22D82' },
+      },
+      {
+        clientName: 'ANDROID',
+        clientVersion: '20.10.38',
+        clientId: '3',
+        userAgent: 'com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip',
+        extra: { androidSdkVersion: 35, osName: 'Android', osVersion: '15' },
+      },
+      {
+        clientName: 'MWEB',
+        clientVersion: '2.20250214.01.00',
+        clientId: '2',
+        userAgent:
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1',
+        extra: {},
+      },
+    ];
+
+    const resolveId = async (id: string) => {
+      for (const spec of clients) {
+        try {
+          const r = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'User-Agent': spec.userAgent,
+              'X-YouTube-Client-Name': spec.clientId,
+              'X-YouTube-Client-Version': spec.clientVersion,
+            },
+            body: JSON.stringify({
+              context: {
+                client: {
+                  clientName: spec.clientName,
+                  clientVersion: spec.clientVersion,
+                  hl: 'es',
+                  gl: 'ES',
+                  ...spec.extra,
+                },
+              },
+              videoId: id,
+              contentCheckOk: true,
+              racyCheckOk: true,
+            }),
+            signal: AbortSignal.timeout(3800),
+          });
+          if (!r.ok) continue;
+          const payload = (await r.json()) as {
+            playabilityStatus?: { status?: string };
+            videoDetails?: { lengthSeconds?: string };
+            playerConfig?: { audioConfig?: { loudnessDb?: number; perceptualLoudnessDb?: number } };
+            streamingData?: { adaptiveFormats?: Array<{ url?: string; mimeType?: string; bitrate?: number }> };
+          };
+          if (payload.playabilityStatus?.status !== 'OK') continue;
+          const formats = (payload.streamingData?.adaptiveFormats ?? []).filter(
+            (f) => Boolean(f.url) && (f.mimeType ?? '').startsWith('audio/'),
+          );
+          if (formats.length === 0) continue;
+          const sorted = [...formats].sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
+          const hqOpus = sorted.filter((f) => (f.mimeType ?? '').startsWith('audio/webm') && (f.bitrate ?? 0) >= 110000);
+          const midOpus = sorted.filter(
+            (f) => (f.mimeType ?? '').startsWith('audio/webm') && (f.bitrate ?? 0) >= 60000 && (f.bitrate ?? 0) < 115000,
+          );
+          const anyOpus = sorted.filter((f) => (f.mimeType ?? '').startsWith('audio/webm') && (f.bitrate ?? 0) >= 48000);
+          const hqMp4 = sorted.filter(
+            (f) =>
+              (f.mimeType ?? '').startsWith('audio/mp4') &&
+              !(f.mimeType ?? '').includes('mp4a.40.5') &&
+              (f.bitrate ?? 0) >= 96000,
+          );
+          const anyMp4 = sorted.filter((f) => (f.mimeType ?? '').startsWith('audio/mp4'));
+          const best =
+            preferCodec === 'aac'
+              ? hqMp4[0] ?? anyMp4[0] ?? hqOpus[0] ?? anyOpus[0] ?? sorted[0]
+              : targetBitrate === 96
+                ? midOpus[0] ?? hqOpus[0] ?? hqMp4[0] ?? anyOpus[0] ?? sorted[0]
+                : hqOpus[0] ?? hqMp4[0] ?? anyOpus[0] ?? anyMp4[0] ?? sorted[0];
+          if (!best?.url) continue;
+          const rawLoudness =
+            payload.playerConfig?.audioConfig?.loudnessDb ??
+            payload.playerConfig?.audioConfig?.perceptualLoudnessDb;
+          const loudnessDb =
+            typeof rawLoudness === 'number' && Number.isFinite(rawLoudness) && rawLoudness >= -30 && rawLoudness <= 20
+              ? Math.round(rawLoudness * 100) / 100
+              : undefined;
+          const lenSec = Number(payload.videoDetails?.lengthSeconds);
+          const isOpus = (best.mimeType ?? '').startsWith('audio/webm');
+          const kbps = Math.round((best.bitrate ?? 0) / 1000);
+          return {
+            ytVideoId: id,
+            streamUrl: best.url,
+            streamUserAgent: spec.userAgent,
+            durationSec: Number.isFinite(lenSec) && lenSec > 10 ? Math.round(lenSec) : undefined,
+            loudnessDb,
+            formatLabel: isOpus ? (kbps >= 110 ? 'Opus · 160 kbps' : 'Opus · Ligero') : kbps >= 110 ? 'AAC · 128 kbps' : 'AAC · Completa',
+            sampleRateLabel: 'YouTube Music · Completa',
+          };
+        } catch {
+          // Try next InnerTube client
+        }
+      }
+      return null;
+    };
+
+    for (const candidateId of [videoId, ...altIds]) {
+      const resolved = await resolveId(candidateId);
+      if (resolved) {
+        res.json(resolved);
+        return;
+      }
+    }
+    res.status(404).json({ error: 'Stream directo no disponible' });
+  });
+
   app.get('/api/music/resolve', async (req: Request, res: Response) => {
     const title = typeof req.query.title === 'string' ? req.query.title.trim().slice(0, 140) : '';
     const artist = typeof req.query.artist === 'string' ? req.query.artist.trim().slice(0, 120) : '';
@@ -5245,7 +5391,7 @@ export async function startServer() {
             url.searchParams.set('artist_name', track.artist);
             const lrRes = await fetch(url.toString(), {
               signal: AbortSignal.timeout(1600),
-              headers: { 'User-Agent': 'MeloDix/2.3.0 (LyricsSearch)' },
+              headers: { 'User-Agent': 'MeloDix/2.3.1 (LyricsSearch)' },
             });
             if (lrRes.ok) {
               const lrData = (await lrRes.json()) as { plainLyrics?: string; syncedLyrics?: string };
@@ -6589,7 +6735,7 @@ export async function startServer() {
             checkedAt: Date.now(),
             available: Boolean(apkAsset?.browser_download_url),
             downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-            version: release.tag_name || 'v2.3.0',
+            version: release.tag_name || 'v2.3.1',
             sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
             releasesPageUrl: release.html_url || releasesPageUrl,
             actionsPageUrl,

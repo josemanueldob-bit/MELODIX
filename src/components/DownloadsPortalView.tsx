@@ -42,7 +42,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v2.3.0',
+  version: 'v2.3.1',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -61,7 +61,19 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v2.3.0 · Versión actual',
+    version: 'v2.3.1 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Clientes de YouTube sin HTTP 400, copias alternativas y HLS seguro en Android',
+    bullets: [
+      'Eliminados los clientes de YouTube caducados (HTTP 400) y actualizados a ANDROID_VR 1.61.48, IOS 20.10.4, ANDROID 20.10.38 y respaldo MWEB.',
+      'Prueba automática de IDs alternativos verificados (altYtVideoIds) y búsqueda multi-proveedor en pistas que solo están en YouTube, como «Quiero más».',
+      'Ruta /api/music/yt-stream añadida en el servidor web y User-Agent nativo de ExoPlayer alineado a 1.61.48.',
+      'Exclusión automática de listas dinámicas .m3u8 en SimpleCache para evitar cortes por manifiestos caducados en segundo plano.',
+      'Validación simétrica de variantes (en vivo/live, acústico/acoustic, remix) para no mezclar ni degradar versiones.',
+    ],
+  },
+  {
+    version: 'v2.3.0',
     date: 'Diciembre 2026',
     title: 'Audio blindado en segundo plano, calidad Pro y coincidencia exacta de canciones',
     bullets: [
