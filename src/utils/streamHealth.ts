@@ -8,6 +8,22 @@ export type StreamProviderKey = 'saavn' | 'ytmusic' | 'sc' | 'audius';
 
 const QUALITY_PREF_KEY = 'melodix_audio_quality_pref_v1';
 const DEGRADED_COOLDOWN_MS = 90 * 1000;
+const BUFFER_PRESSURE_WINDOW_MS = 45 * 1000;
+let recentBufferingTimestamps: number[] = [];
+
+export function recordStreamBuffering(): void {
+  const now = Date.now();
+  recentBufferingTimestamps = recentBufferingTimestamps.filter((ts) => now - ts < BUFFER_PRESSURE_WINDOW_MS);
+  recentBufferingTimestamps.push(now);
+}
+
+export function getBufferPressureLevel(): 0 | 1 | 2 {
+  const now = Date.now();
+  recentBufferingTimestamps = recentBufferingTimestamps.filter((ts) => now - ts < BUFFER_PRESSURE_WINDOW_MS);
+  if (recentBufferingTimestamps.length >= 3) return 2;
+  if (recentBufferingTimestamps.length >= 2) return 1;
+  return 0;
+}
 
 interface ProviderHealth {
   failures: number;
@@ -157,9 +173,11 @@ export function getNetworkQualityInfo(pref: AudioQualityPref = loadAudioQualityP
   const downlink = typeof conn?.downlink === 'number' && Number.isFinite(conn.downlink) ? conn.downlink : 0;
   const rtt = typeof conn?.rtt === 'number' && Number.isFinite(conn.rtt) ? conn.rtt : 0;
   const highLatency = hasRecentHighLatency();
+  const bufferPressure = getBufferPressureLevel();
   const isVeryWeakSignal =
-    eff === 'slow-2g' || eff === '2g' || (downlink > 0 && downlink < 1.2) || rtt >= 450;
-  const isWeakSignal = isVeryWeakSignal || eff === '3g' || (downlink > 0 && downlink < 2.2) || rtt >= 280;
+    eff === 'slow-2g' || eff === '2g' || (downlink > 0 && downlink < 1.2) || rtt >= 450 || bufferPressure >= 2;
+  const isWeakSignal =
+    isVeryWeakSignal || eff === '3g' || (downlink > 0 && downlink < 2.2) || rtt >= 280 || bufferPressure >= 1;
   const isSlow = isWeakSignal || highLatency;
   const isSlowOrMetered = saveData || isSlow || isCellular;
 
@@ -185,8 +203,8 @@ export function getNetworkQualityInfo(pref: AudioQualityPref = loadAudioQualityP
     };
   }
 
-  // 'auto': 320 kbps on Wi-Fi / good signal, 160 kbps on cellular / weak signal / high latency / Data Saver,
-  // 96 kbps on very weak signal (2G / slow-2G / very high RTT / low downlink) so audio never stalls.
+  // 'auto': 320 kbps on Wi-Fi / good signal, 160 kbps on cellular / weak signal / buffer pressure / Data Saver,
+  // 96 kbps on very weak signal or repeated stalls so audio keeps playing smoothly.
   const effectiveQuality: 'high' | 'data' = isSlowOrMetered ? 'data' : 'high';
   const recommendedBitrateKbps: 96 | 160 | 320 =
     effectiveQuality === 'high' ? 320 : isVeryWeakSignal ? 96 : 160;
@@ -202,13 +220,15 @@ export function getNetworkQualityInfo(pref: AudioQualityPref = loadAudioQualityP
         ? 'Automática · Alta (Wi-Fi)'
         : recommendedBitrateKbps === 96
           ? 'Automática · Señal muy débil (96 kbps)'
-          : saveData
-            ? 'Automática · Ahorro de datos (160 kbps)'
-            : isWeakSignal
-              ? 'Automática · Poca señal (160 kbps)'
-              : highLatency
-                ? 'Automática · Latencia alta (160 kbps)'
-                : 'Automática · Datos móviles (160 kbps)',
+          : bufferPressure >= 1
+            ? 'Automática · Evitando cortes (160 kbps)'
+            : saveData
+              ? 'Automática · Ahorro de datos (160 kbps)'
+              : isWeakSignal
+                ? 'Automática · Poca señal (160 kbps)'
+                : highLatency
+                  ? 'Automática · Latencia alta (160 kbps)'
+                  : 'Automática · Datos móviles (160 kbps)',
   };
 }
 

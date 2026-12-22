@@ -33,6 +33,12 @@ export interface AndroidUpdateProgress {
   message?: string;
 }
 
+export interface ConnectedAudioOutput {
+  id: string;
+  name: string;
+  kind: 'bluetooth' | 'usb' | 'wired';
+}
+
 type ListenerHandle = { remove?: () => Promise<void> | void };
 
 interface CapacitorMediaPlugin {
@@ -63,11 +69,19 @@ interface CapacitorMediaPlugin {
     dynamicProfile: 'soft' | 'normal' | 'loud';
     loudnessDb?: number | null;
     preampDb: number;
+    bassBoostDb?: number;
+    vocalClarityDb?: number;
+    balance?: number;
+    monoMode?: boolean;
+    crossfeed?: boolean;
   }) => Promise<void> | void;
   stop?: () => Promise<void> | void;
   signInWithGoogle?: (opts: { webClientId: string }) => Promise<{ idToken?: string }> | { idToken?: string };
   signOutGoogle?: () => Promise<void> | void;
   readClipboardText?: () => Promise<{ text?: string }> | { text?: string };
+  getConnectedAudioOutputs?: () =>
+    | Promise<{ devices?: ConnectedAudioOutput[] }>
+    | { devices?: ConnectedAudioOutput[] };
   installApkUpdate?: (opts: {
     url: string;
     filename?: string;
@@ -205,6 +219,106 @@ export async function nativeReadClipboardText(): Promise<string | null> {
     return typeof res?.text === 'string' ? res.text : '';
   } catch {
     return null;
+  }
+}
+
+function sanitizeConnectedOutputs(raw: unknown): ConnectedAudioOutput[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ConnectedAudioOutput[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+    if (!name) continue;
+    const rawKind = obj.kind;
+    const kind: ConnectedAudioOutput['kind'] =
+      rawKind === 'usb' || rawKind === 'wired' ? rawKind : 'bluetooth';
+    const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : `${kind}:${name}`;
+    out.push({ id, name, kind });
+  }
+  return out;
+}
+
+export function hasNativeAudioOutputDetection(): boolean {
+  const plugin = getNativeMediaPlugin();
+  return typeof plugin?.getConnectedAudioOutputs === 'function';
+}
+
+export async function getNativeConnectedAudioOutputs(): Promise<ConnectedAudioOutput[]> {
+  const plugin = getNativeMediaPlugin();
+  if (typeof plugin?.getConnectedAudioOutputs !== 'function') return [];
+  try {
+    const res = await plugin.getConnectedAudioOutputs();
+    return sanitizeConnectedOutputs(res?.devices);
+  } catch {
+    return [];
+  }
+}
+
+export function subscribeNativeAudioOutputs(
+  listener: (devices: ConnectedAudioOutput[]) => void,
+): () => void {
+  const plugin = getNativeMediaPlugin();
+  if (!plugin?.addListener) return () => {};
+  let removed = false;
+  let handleRef: ListenerHandle | null = null;
+  safeAddPluginListener(
+    plugin,
+    'audioOutputsChanged',
+    (data) => {
+      if (removed) return;
+      listener(sanitizeConnectedOutputs(data?.devices));
+    },
+    (handle) => {
+      if (removed) safeRemoveHandle(handle);
+      else handleRef = handle;
+    },
+  );
+  return () => {
+    removed = true;
+    safeRemoveHandle(handleRef);
+    handleRef = null;
+  };
+}
+
+export async function detectBrowserAudioOutputs(): Promise<ConnectedAudioOutput[]> {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
+    return [];
+  }
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const seen = new Set<string>();
+    const results: ConnectedAudioOutput[] = [];
+    for (const d of devices) {
+      if (d.kind !== 'audiooutput') continue;
+      const label = (d.label || '').trim();
+      if (!label) continue;
+      const lower = label.toLowerCase();
+      // Skip generic/virtual OS outputs that do not identify specific headphones
+      if (
+        lower === 'default' ||
+        lower === 'communications' ||
+        lower.startsWith('default - ') ||
+        lower.startsWith('predeterminado') ||
+        lower.startsWith('communications - ')
+      ) {
+        continue;
+      }
+      const cleanName = label
+        .replace(/^(?:default|communications|predeterminado)\s*-\s*/i, '')
+        .trim();
+      if (!cleanName || seen.has(cleanName.toLowerCase())) continue;
+      seen.add(cleanName.toLowerCase());
+      const kind: ConnectedAudioOutput['kind'] = /usb|dac|dongle/i.test(cleanName)
+        ? 'usb'
+        : /bluetooth|airpods|buds|wh-|wf-|freebuds|enco|headset|headphones|ear/i.test(cleanName)
+          ? 'bluetooth'
+          : 'wired';
+      results.push({ id: d.deviceId || cleanName, name: cleanName, kind });
+    }
+    return results;
+  } catch {
+    return [];
   }
 }
 
@@ -369,6 +483,11 @@ export function nativeAudioSetEffects(opts: {
   dynamicProfile: 'soft' | 'normal' | 'loud';
   loudnessDb?: number | null;
   preampDb: number;
+  bassBoostDb?: number;
+  vocalClarityDb?: number;
+  balance?: number;
+  monoMode?: boolean;
+  crossfeed?: boolean;
 }): void {
   const plugin = getNativeMediaPlugin();
   if (typeof plugin?.setAudioEffects !== 'function') return;

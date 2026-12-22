@@ -1219,22 +1219,30 @@ def write_drawable_assets(drawable_nodpi_dir: str) -> None:
     for stale_i in range(wave_frame_count, 24):
         remove_if_exists(os.path.join(drawable_nodpi_dir, f"mx_wave_bubbles_{stale_i}.png"))
 
-    # Clean up obsolete 4th widget assets (MeloDix Retro removed)
-    for stale_png in (
-        "mx_widget_preview_retro.png",
-        "mx_widget_retro_chassis.png",
-        "mx_retro_cover_placeholder.png",
-        "mx_retro_dpad.png",
-        "mx_retro_btn_play.png",
-        "mx_retro_btn_pause.png",
-        "mx_retro_btn_next.png",
-    ):
-        remove_if_exists(os.path.join(drawable_nodpi_dir, stale_png))
+    # MeloDix Retro (4x2) pixel-art handheld console assets (la máquina)
+    retro_chassis = render_retro_chassis(4)
+    retro_dpad = render_retro_dpad(4)
+    retro_play = render_retro_play_btn(False, 4)
+    retro_pause = render_retro_play_btn(True, 4)
+    retro_next = render_retro_next_btn(4)
+    retro_cover = render_retro_cover_placeholder(128)
+    save_png(os.path.join(drawable_nodpi_dir, "mx_widget_retro_chassis.png"), 480, 360, retro_chassis)
+    save_png(os.path.join(drawable_nodpi_dir, "mx_retro_dpad.png"), 96, 96, retro_dpad)
+    save_png(os.path.join(drawable_nodpi_dir, "mx_retro_btn_play.png"), 112, 96, retro_play)
+    save_png(os.path.join(drawable_nodpi_dir, "mx_retro_btn_pause.png"), 112, 96, retro_pause)
+    save_png(os.path.join(drawable_nodpi_dir, "mx_retro_btn_next.png"), 88, 88, retro_next)
+    save_png(os.path.join(drawable_nodpi_dir, "mx_retro_cover_placeholder.png"), 128, 128, retro_cover)
 
     # Realistic widget picker previews (unmistakable in MIUI/HyperOS, Samsung, Pixel, etc.)
     save_png(os.path.join(drawable_nodpi_dir, "mx_widget_preview_studio.png"), 520, 260, render_preview_studio())
     save_png(os.path.join(drawable_nodpi_dir, "mx_widget_preview_vinyl.png"), 520, 260, render_preview_vinyl())
     save_png(os.path.join(drawable_nodpi_dir, "mx_widget_preview_wave.png"), 560, 210, render_preview_wave(wave_glass, bubbles_0))
+    save_png(
+        os.path.join(drawable_nodpi_dir, "mx_widget_preview_retro.png"),
+        480,
+        360,
+        render_preview_retro(retro_chassis, retro_dpad, retro_pause, retro_next, retro_cover),
+    )
 
 
 def write_drawables(drawable_dir: str) -> None:
@@ -1493,6 +1501,8 @@ def write_strings(values_dir: str) -> None:
             <string name="mx_widget_vinyl_desc">Disco de vinilo con aro de progreso neón y controles compactos.</string>
             <string name="mx_widget_wave_label">MeloDix Onda</string>
             <string name="mx_widget_wave_desc">Cápsula líquida neón con burbujas animadas, portada y reproducir/pausa.</string>
+            <string name="mx_widget_retro_label">MeloDix Retro</string>
+            <string name="mx_widget_retro_desc">Consola retro pixel-art con pantalla CRT, ecualizador segmentado y botones físicos.</string>
         </resources>
         """,
     )
@@ -1500,7 +1510,6 @@ def write_strings(values_dir: str) -> None:
 
 def write_widget_info_xml(xml_dir: str) -> None:
     remove_if_exists(os.path.join(xml_dir, "melodix_widget_pulse_info.xml"))
-    remove_if_exists(os.path.join(xml_dir, "melodix_widget_retro_info.xml"))
 
     specs = [
         (
@@ -1536,6 +1545,17 @@ def write_widget_info_xml(xml_dir: str) -> None:
             "1",
             "mx_widget_wave_desc",
         ),
+        (
+            "melodix_widget_retro_info.xml",
+            "widget_melodix_retro",
+            "widget_preview_retro",
+            "mx_widget_preview_retro",
+            "250dp",
+            "148dp",
+            "4",
+            "2",
+            "mx_widget_retro_desc",
+        ),
     ]
     for fname, layout, preview_layout, preview_img, min_w, min_h, cell_w, cell_h, desc in specs:
         write_file(
@@ -1562,14 +1582,13 @@ def write_widget_info_xml(xml_dir: str) -> None:
 
 def write_layouts(layout_dir: str) -> None:
     remove_if_exists(os.path.join(layout_dir, "widget_melodix_pulse.xml"))
-    remove_if_exists(os.path.join(layout_dir, "widget_melodix_retro.xml"))
-    remove_if_exists(os.path.join(layout_dir, "widget_preview_retro.xml"))
 
     # Dedicated launcher picker preview layouts (guarantees crisp full visuals on Android 12+ & HyperOS)
     for key, drawable_name, desc in [
         ("studio", "mx_widget_preview_studio", "Vista previa MeloDix Studio"),
         ("vinyl", "mx_widget_preview_vinyl", "Vista previa MeloDix Vinilo"),
         ("wave", "mx_widget_preview_wave", "Vista previa MeloDix Onda"),
+        ("retro", "mx_widget_preview_retro", "Vista previa MeloDix Retro"),
     ]:
         write_file(
             os.path.join(layout_dir, f"widget_preview_{key}.xml"),
@@ -2035,10 +2054,202 @@ def write_layouts(layout_dir: str) -> None:
         """,
     )
 
+    # 4. MeloDix Retro (4x2) - Pixel-art lime handheld console ("la máquina") with CRT screen & hardware controls
+    write_file(
+        os.path.join(layout_dir, "widget_melodix_retro.xml"),
+        """
+        <?xml version="1.0" encoding="utf-8"?>
+        <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+            android:id="@+id/mx_retro_root"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:padding="2dp">
+
+            <ImageView
+                android:id="@+id/mx_retro_bg"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scaleType="fitXY"
+                android:src="@drawable/mx_widget_retro_chassis"
+                android:importantForAccessibility="no" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical"
+                android:weightSum="100">
+
+                <!-- Top lime bezel with notch & MeloDix M logo -->
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="21" />
+
+                <!-- Dark CRT screen interior -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="41"
+                    android:orientation="vertical"
+                    android:paddingStart="30dp"
+                    android:paddingEnd="30dp"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="4dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <ImageView
+                            android:id="@+id/mx_retro_cover"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/mx_retro_cover_placeholder"
+                            android:contentDescription="Portada" />
+
+                        <LinearLayout
+                            android:id="@+id/mx_retro_info_tap"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:layout_marginStart="9dp"
+                            android:gravity="center_vertical"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:id="@+id/mx_retro_title"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:text="MeloDix"
+                                android:textColor="#FFFFFF"
+                                android:textSize="13sp"
+                                android:textStyle="bold"
+                                android:typeface="monospace" />
+
+                            <TextView
+                                android:id="@+id/mx_retro_artist"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:text="MeloDix Retro"
+                                android:textColor="#FDE047"
+                                android:textSize="10sp"
+                                android:typeface="monospace" />
+
+                            <ImageView
+                                android:id="@+id/mx_retro_eq"
+                                android:layout_width="match_parent"
+                                android:layout_height="18dp"
+                                android:layout_marginTop="2dp"
+                                android:scaleType="fitXY"
+                                android:importantForAccessibility="no" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <ImageView
+                        android:id="@+id/mx_retro_progress"
+                        android:layout_width="match_parent"
+                        android:layout_height="10dp"
+                        android:layout_marginTop="2dp"
+                        android:scaleType="fitXY"
+                        android:importantForAccessibility="no" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/mx_retro_time_cur"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="0:00"
+                            android:textColor="#FFFFFF"
+                            android:textSize="8.5sp"
+                            android:typeface="monospace" />
+
+                        <TextView
+                            android:id="@+id/mx_retro_time_dur"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="0:00"
+                            android:textColor="#FFFFFF"
+                            android:textSize="8.5sp"
+                            android:typeface="monospace" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Small green trim spacer below CRT -->
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="4" />
+
+                <!-- Bottom physical hardware controls (D-pad prev, golden play/pause, navy next) -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="27"
+                    android:gravity="center"
+                    android:orientation="horizontal"
+                    android:paddingStart="36dp"
+                    android:paddingEnd="36dp">
+
+                    <ImageButton
+                        android:id="@+id/mx_retro_btn_prev"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:background="@android:color/transparent"
+                        android:contentDescription="Anterior"
+                        android:padding="2dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/mx_retro_dpad" />
+
+                    <ImageButton
+                        android:id="@+id/mx_retro_btn_play"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1.15"
+                        android:background="@android:color/transparent"
+                        android:contentDescription="Reproducir o pausar"
+                        android:padding="2dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/mx_retro_btn_play" />
+
+                    <ImageButton
+                        android:id="@+id/mx_retro_btn_next"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="0.95"
+                        android:background="@android:color/transparent"
+                        android:contentDescription="Siguiente"
+                        android:padding="4dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/mx_retro_btn_next" />
+                </LinearLayout>
+
+                <!-- Lower lime bezel -->
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="7" />
+            </LinearLayout>
+        </FrameLayout>
+        """,
+    )
+
 
 def write_java_classes(java_pkg_dir: str) -> None:
     remove_if_exists(os.path.join(java_pkg_dir, "MeloDixWidgetPulseProvider.java"))
-    remove_if_exists(os.path.join(java_pkg_dir, "MeloDixWidgetRetroProvider.java"))
 
     write_file(
         os.path.join(java_pkg_dir, "MeloDixWidgetState.java"),
@@ -2885,6 +3096,7 @@ def write_java_classes(java_pkg_dir: str) -> None:
                 updateProvider(appCtx, mgr, MeloDixWidgetStudioProvider.class, 1, state, art);
                 updateProvider(appCtx, mgr, MeloDixWidgetVinylProvider.class, 2, state, art);
                 updateProvider(appCtx, mgr, MeloDixWidgetWaveProvider.class, 3, state, art);
+                updateProvider(appCtx, mgr, MeloDixWidgetRetroProvider.class, 4, state, art);
             }
 
             public static void updateProvider(
@@ -2903,6 +3115,7 @@ def write_java_classes(java_pkg_dir: str) -> None:
                         if (style == 1) views = buildStudioViews(ctx, state, art);
                         else if (style == 2) views = buildVinylViews(ctx, state, art);
                         else if (style == 3) views = buildWaveViews(ctx, state, art);
+                        else if (style == 4) views = buildRetroViews(ctx, state, art);
                         else return;
                         mgr.updateAppWidget(id, views);
                     }
@@ -3019,6 +3232,36 @@ def write_java_classes(java_pkg_dir: str) -> None:
                 v.setOnClickPendingIntent(R.id.mx_wave_btn_play, cmdIntent(ctx, "toggle", 311));
                 return v;
             }
+
+            public static RemoteViews buildRetroViews(Context ctx, MeloDixWidgetState s, Bitmap art) {
+                RemoteViews v = new RemoteViews(ctx.getPackageName(), R.layout.widget_melodix_retro);
+                float p = s.progressFraction();
+                int seed = waveSeed(s);
+
+                v.setImageViewResource(R.id.mx_retro_bg, R.drawable.mx_widget_retro_chassis);
+                Bitmap retroCover = MeloDixWidgetRenderer.renderRetroCover(art, 128);
+                if (retroCover != null) {
+                    v.setImageViewBitmap(R.id.mx_retro_cover, retroCover);
+                } else {
+                    v.setImageViewResource(R.id.mx_retro_cover, R.drawable.mx_retro_cover_placeholder);
+                }
+                v.setImageViewBitmap(R.id.mx_retro_eq, MeloDixWidgetRenderer.renderRetroEqualizer(240, 44, s.isPlaying, seed));
+                v.setImageViewBitmap(R.id.mx_retro_progress, MeloDixWidgetRenderer.renderRetroProgressBar(356, 20, p));
+
+                v.setTextViewText(R.id.mx_retro_title, s.title);
+                v.setTextViewText(R.id.mx_retro_artist, s.artist);
+                v.setTextViewText(R.id.mx_retro_time_cur, MeloDixWidgetState.formatTime(s.positionSec));
+                v.setTextViewText(R.id.mx_retro_time_dur, MeloDixWidgetState.formatTime(s.durationSec));
+                v.setImageViewResource(R.id.mx_retro_btn_play, s.isPlaying ? R.drawable.mx_retro_btn_pause : R.drawable.mx_retro_btn_play);
+
+                PendingIntent openApp = openAppIntent(ctx, 410);
+                v.setOnClickPendingIntent(R.id.mx_retro_cover, openApp);
+                v.setOnClickPendingIntent(R.id.mx_retro_info_tap, openApp);
+                v.setOnClickPendingIntent(R.id.mx_retro_btn_prev, cmdIntent(ctx, "prev", 411));
+                v.setOnClickPendingIntent(R.id.mx_retro_btn_play, cmdIntent(ctx, "toggle", 412));
+                v.setOnClickPendingIntent(R.id.mx_retro_btn_next, cmdIntent(ctx, "next", 413));
+                return v;
+            }
         }
         """,
     )
@@ -3083,6 +3326,7 @@ def write_java_classes(java_pkg_dir: str) -> None:
         ("MeloDixWidgetStudioProvider", 1),
         ("MeloDixWidgetVinylProvider", 2),
         ("MeloDixWidgetWaveProvider", 3),
+        ("MeloDixWidgetRetroProvider", 4),
     ]
     for cls_name, style_id in providers:
         write_file(
@@ -3119,9 +3363,9 @@ def patch_manifest(manifest_path: str) -> None:
     if app_el is None:
         raise RuntimeError("<application> element missing in AndroidManifest.xml")
 
-    # Remove old Pulso and 4th Retro widget receivers from picker preview if present from previous builds
+    # Remove old Pulso receiver if present from previous builds
     for rec in list(app_el.findall("receiver")):
-        if rec.get(ns + "name") in (".MeloDixWidgetPulseProvider", ".MeloDixWidgetRetroProvider"):
+        if rec.get(ns + "name") == ".MeloDixWidgetPulseProvider":
             app_el.remove(rec)
 
     existing_receivers = {r.get(ns + "name") for r in app_el.findall("receiver")}
@@ -3130,6 +3374,7 @@ def patch_manifest(manifest_path: str) -> None:
         (".MeloDixWidgetStudioProvider", "@string/mx_widget_studio_label", "@xml/melodix_widget_studio_info"),
         (".MeloDixWidgetVinylProvider", "@string/mx_widget_vinyl_label", "@xml/melodix_widget_vinyl_info"),
         (".MeloDixWidgetWaveProvider", "@string/mx_widget_wave_label", "@xml/melodix_widget_wave_info"),
+        (".MeloDixWidgetRetroProvider", "@string/mx_widget_retro_label", "@xml/melodix_widget_retro_info"),
     ]
 
     for name, label, info_xml in widget_receivers:
@@ -3173,7 +3418,7 @@ def main() -> None:
     write_java_classes(java_pkg_dir)
     patch_manifest(manifest_path)
 
-    print("Generated 3 MeloDix Android home-screen widgets (Studio, Vinilo, Onda) with smooth animations and real picker previews.")
+    print("Generated 4 MeloDix Android home-screen widgets (Studio, Vinilo, Onda, Retro) with smooth animations and real picker previews.")
 
 
 if __name__ == "__main__":

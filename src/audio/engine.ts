@@ -23,6 +23,7 @@ import {
   getNetworkConnection,
   recordProviderSlowOrFail,
   recordProviderSuccess,
+  recordStreamBuffering,
   stepDownStreamBitrate,
 } from '../utils/streamHealth';
 
@@ -120,9 +121,17 @@ export class SonataAudioEngine {
   private ctx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private preampGain: GainNode | null = null;
+  private bassBoostFilter: BiquadFilterNode | null = null;
+  private vocalClarityFilter: BiquadFilterNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private compMakeupGain: GainNode | null = null;
   private limiter: DynamicsCompressorNode | null = null;
+  private stageInput: GainNode | null = null;
+  private stageBypassGain: GainNode | null = null;
+  private stageMonoGain: GainNode | null = null;
+  private stageCrossfeedGain: GainNode | null = null;
+  private stageOutput: GainNode | null = null;
+  private stereoPanner: StereoPannerNode | null = null;
   private masterGain: GainNode | null = null;
   private eqFilters: BiquadFilterNode[] = [];
   private synthBus: GainNode | null = null;
@@ -134,6 +143,7 @@ export class SonataAudioEngine {
   private standbyRemoteTrackId: string | null = null;
   private warmedUrls = new Set<string>();
   private mediaSource: MediaElementAudioSourceNode | null = null;
+  private remoteSourceNodes = new WeakMap<HTMLAudioElement, MediaElementAudioSourceNode>();
 
   private ytPlayer: YtPlayerInstance | null = null;
   private ytHostEl: HTMLDivElement | null = null;
@@ -158,10 +168,15 @@ export class SonataAudioEngine {
   private volume = 0.8;
   private muted = false;
   private eq10Gains: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  private bassBoostDb = 0;
+  private vocalClarityDb = 0;
+  private balance = 0;
+  private monoMode = false;
+  private crossfeed = false;
   private normalizeVolume = false;
   private dynamicProfile: DynamicProfile = 'normal';
   private crossfadeSec = 0;
-  private skipSilence = false;
+  private skipSilence = true;
   private crossfadeGainScale = 1;
   private sleepFadeScale = 1;
   private pendingCrossfadeIn = false;
@@ -450,7 +465,19 @@ export class SonataAudioEngine {
 
       // Auto-preamp headroom BEFORE the EQ stops positive band boosts from clipping internally
       this.preampGain = this.ctx.createGain();
-      this.preampGain.gain.value = Math.pow(10, computeEqPreampDb(this.eq10Gains) / 20);
+      this.preampGain.gain.value = Math.pow(10, this.computeEffectivePreampDb() / 20);
+
+      // Dedicated quick tonal controls placed ahead of the 10-band EQ
+      this.bassBoostFilter = this.ctx.createBiquadFilter();
+      this.bassBoostFilter.type = 'lowshelf';
+      this.bassBoostFilter.frequency.value = 95;
+      this.bassBoostFilter.gain.value = this.bassBoostDb;
+
+      this.vocalClarityFilter = this.ctx.createBiquadFilter();
+      this.vocalClarityFilter.type = 'peaking';
+      this.vocalClarityFilter.frequency.value = 2400;
+      this.vocalClarityFilter.Q.value = 1.0;
+      this.vocalClarityFilter.gain.value = this.vocalClarityDb;
 
       this.eqFilters = EQ10_FREQUENCIES.map((band, index) => {
         const filter = this.ctx!.createBiquadFilter();
@@ -478,13 +505,73 @@ export class SonataAudioEngine {
       this.limiter.attack.value = 0.002;
       this.limiter.release.value = 0.08;
 
+      // Stereo stage: seamless crossfade between normal stereo, mono downmix, and gentle headphone crossfeed
+      this.stageInput = this.ctx.createGain();
+      this.stageOutput = this.ctx.createGain();
+
+      this.stageBypassGain = this.ctx.createGain();
+      this.stageInput.connect(this.stageBypassGain);
+      this.stageBypassGain.connect(this.stageOutput);
+
+      const monoSplitter = this.ctx.createChannelSplitter(2);
+      const monoSum = this.ctx.createGain();
+      monoSum.gain.value = 0.5;
+      const monoMerger = this.ctx.createChannelMerger(2);
+      this.stageMonoGain = this.ctx.createGain();
+      this.stageInput.connect(monoSplitter);
+      monoSplitter.connect(monoSum, 0);
+      monoSplitter.connect(monoSum, 1);
+      monoSum.connect(monoMerger, 0, 0);
+      monoSum.connect(monoMerger, 0, 1);
+      monoMerger.connect(this.stageMonoGain);
+      this.stageMonoGain.connect(this.stageOutput);
+
+      const cfSplitter = this.ctx.createChannelSplitter(2);
+      const cfMerger = this.ctx.createChannelMerger(2);
+      const cfDirectL = this.ctx.createGain();
+      const cfDirectR = this.ctx.createGain();
+      cfDirectL.gain.value = 0.84;
+      cfDirectR.gain.value = 0.84;
+      const cfLowL = this.ctx.createBiquadFilter();
+      const cfLowR = this.ctx.createBiquadFilter();
+      cfLowL.type = 'lowpass';
+      cfLowR.type = 'lowpass';
+      cfLowL.frequency.value = 700;
+      cfLowR.frequency.value = 700;
+      const cfCrossL = this.ctx.createGain();
+      const cfCrossR = this.ctx.createGain();
+      cfCrossL.gain.value = 0.2;
+      cfCrossR.gain.value = 0.2;
+      this.stageCrossfeedGain = this.ctx.createGain();
+      this.stageInput.connect(cfSplitter);
+      cfSplitter.connect(cfDirectL, 0);
+      cfDirectL.connect(cfMerger, 0, 0);
+      cfSplitter.connect(cfDirectR, 1);
+      cfDirectR.connect(cfMerger, 0, 1);
+      cfSplitter.connect(cfLowL, 0);
+      cfLowL.connect(cfCrossL);
+      cfCrossL.connect(cfMerger, 0, 1);
+      cfSplitter.connect(cfLowR, 1);
+      cfLowR.connect(cfCrossR);
+      cfCrossR.connect(cfMerger, 0, 0);
+      cfMerger.connect(this.stageCrossfeedGain);
+      this.stageCrossfeedGain.connect(this.stageOutput);
+
+      if (typeof this.ctx.createStereoPanner === 'function') {
+        this.stereoPanner = this.ctx.createStereoPanner();
+        this.stereoPanner.pan.value = this.balance;
+      }
+
+      this.applyStereoStageNode();
       this.applyNormalizationNode();
 
       this.synthBus = this.ctx.createGain();
       this.synthBus.gain.value = 0.72;
 
       this.synthBus.connect(this.preampGain);
-      let prevNode: AudioNode = this.preampGain;
+      this.preampGain.connect(this.bassBoostFilter);
+      this.bassBoostFilter.connect(this.vocalClarityFilter);
+      let prevNode: AudioNode = this.vocalClarityFilter;
       for (const filter of this.eqFilters) {
         prevNode.connect(filter);
         prevNode = filter;
@@ -492,7 +579,13 @@ export class SonataAudioEngine {
       prevNode.connect(this.compressor);
       this.compressor.connect(this.compMakeupGain);
       this.compMakeupGain.connect(this.limiter);
-      this.limiter.connect(this.analyser);
+      this.limiter.connect(this.stageInput);
+      if (this.stereoPanner) {
+        this.stageOutput.connect(this.stereoPanner);
+        this.stereoPanner.connect(this.analyser);
+      } else {
+        this.stageOutput.connect(this.analyser);
+      }
       this.analyser.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
     }
@@ -501,6 +594,71 @@ export class SonataAudioEngine {
       void this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  private computeEffectivePreampDb(): number {
+    const baseEqPreamp = computeEqPreampDb(this.eq10Gains);
+    const quickPeak = Math.max(this.bassBoostDb * 0.75, this.vocalClarityDb * 0.75);
+    const combined =
+      baseEqPreamp < 0 && quickPeak > 0
+        ? baseEqPreamp - Math.min(3.5, quickPeak * 0.4)
+        : Math.min(baseEqPreamp, -quickPeak * 0.8);
+    return Math.max(-14, Math.min(0, Math.round(combined * 10) / 10));
+  }
+
+  private applyPreampNode(): void {
+    if (!this.preampGain || !this.ctx) return;
+    const preampLinear = Math.pow(10, this.computeEffectivePreampDb() / 20);
+    this.preampGain.gain.setTargetAtTime(preampLinear, this.ctx.currentTime, 0.025);
+  }
+
+  private applyStereoStageNode(): void {
+    if (!this.ctx || !this.stageBypassGain || !this.stageMonoGain || !this.stageCrossfeedGain) return;
+    const now = this.ctx.currentTime;
+    const monoTarget = this.monoMode ? 1 : 0;
+    const crossfeedTarget = !this.monoMode && this.crossfeed ? 1 : 0;
+    const bypassTarget = !this.monoMode && !this.crossfeed ? 1 : 0;
+    this.stageMonoGain.gain.setTargetAtTime(monoTarget, now, 0.025);
+    this.stageCrossfeedGain.gain.setTargetAtTime(crossfeedTarget, now, 0.025);
+    this.stageBypassGain.gain.setTargetAtTime(bypassTarget, now, 0.025);
+  }
+
+  private isSameOriginAudioUrl(url: string): boolean {
+    if (!url) return false;
+    if (url.startsWith('/api/music/sc-stream') || url.startsWith('/api/music/stream')) {
+      return true;
+    }
+    if (typeof window === 'undefined') return false;
+    try {
+      const parsed = new URL(url, window.location.origin);
+      return parsed.origin === window.location.origin;
+    } catch {
+      return false;
+    }
+  }
+
+  private tryConnectRemoteElementToWebAudio(el: HTMLAudioElement, playbackUrl: string): boolean {
+    if (this.isMobileWeb() || !this.isSameOriginAudioUrl(playbackUrl)) {
+      return false;
+    }
+    const existing = this.remoteSourceNodes.get(el);
+    if (existing) {
+      el.volume = 1;
+      return true;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx || !this.preampGain) {
+      return false;
+    }
+    try {
+      const node = ctx.createMediaElementSource(el);
+      node.connect(this.preampGain);
+      this.remoteSourceNodes.set(el, node);
+      el.volume = 1;
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private isRemoteAudioTrack(track: Track | null): boolean {
@@ -616,11 +774,13 @@ export class SonataAudioEngine {
     });
     el.addEventListener('waiting', () => {
       if (el !== this.remoteAudioEl || this.activeMode !== 'remote' || !this.isPlaying) return;
+      if (this.currentTimeSec > 1) recordStreamBuffering();
       this.setBuffering(true);
       this.armRemoteStallTimer();
     });
     el.addEventListener('stalled', () => {
       if (el !== this.remoteAudioEl || this.activeMode !== 'remote' || !this.isPlaying) return;
+      if (this.currentTimeSec > 1) recordStreamBuffering();
       this.setBuffering(true);
       this.armRemoteStallTimer();
     });
@@ -1240,7 +1400,12 @@ export class SonataAudioEngine {
       } else {
         this.activeMode = isRemote ? 'remote' : 'local';
         const playbackUrl = isRemote ? this.toPlaybackStreamUrl(mediaUrl) : mediaUrl;
-        if (canSwapStandby && this.standbyRemoteAudioEl) {
+        const shouldUseRemoteDsp = isRemote && !this.isMobileWeb() && this.isSameOriginAudioUrl(playbackUrl);
+        const standbyCompatible =
+          canSwapStandby &&
+          this.standbyRemoteAudioEl &&
+          (shouldUseRemoteDsp || !this.remoteSourceNodes.has(this.standbyRemoteAudioEl));
+        if (standbyCompatible && this.standbyRemoteAudioEl) {
           const prevActive = this.remoteAudioEl;
           const promoted = this.standbyRemoteAudioEl;
           this.remoteAudioEl = promoted;
@@ -1257,9 +1422,14 @@ export class SonataAudioEngine {
               // Ignore cleanup errors on retired deck
             }
           }
-          promoted.volume = this.muted
-            ? 0
-            : this.volume * this.crossfadeGainScale * this.sleepFadeScale;
+          const connected = shouldUseRemoteDsp
+            ? this.tryConnectRemoteElementToWebAudio(promoted, playbackUrl)
+            : this.remoteSourceNodes.has(promoted);
+          promoted.volume = connected
+            ? 1
+            : this.muted
+              ? 0
+              : this.volume * this.crossfadeGainScale * this.sleepFadeScale;
           promoted.playbackRate = this.playbackRate;
           if (preservedPos > 0.5) {
             if (!Number.isFinite(promoted.duration) || promoted.duration <= 0 || preservedPos < promoted.duration - 1) {
@@ -1277,12 +1447,33 @@ export class SonataAudioEngine {
             }
           }
         } else {
+          // If an already Web-Audio-bound remote element must play a cross-origin URL,
+          // swap to a fresh unbound element so CORS never silences playback.
+          if (
+            isRemote &&
+            !shouldUseRemoteDsp &&
+            this.remoteAudioEl &&
+            this.remoteSourceNodes.has(this.remoteAudioEl)
+          ) {
+            try {
+              this.remoteAudioEl.pause();
+              this.remoteAudioEl.removeAttribute('data-mx-src');
+              this.remoteAudioEl.removeAttribute('src');
+              this.remoteAudioEl.load();
+            } catch {
+              // Ignore cleanup errors
+            }
+            this.remoteAudioEl = null;
+          }
           const el = this.ensureAudioElement(isRemote);
           if (el) {
             const urlChanged = el.getAttribute('data-mx-src') !== playbackUrl;
             if (urlChanged) {
               el.setAttribute('data-mx-src', playbackUrl);
               el.src = playbackUrl;
+            }
+            if (isRemote && shouldUseRemoteDsp) {
+              this.tryConnectRemoteElementToWebAudio(el, playbackUrl);
             }
             if (preservedPos > 0.5) {
               const seekBack = () => {
@@ -1344,7 +1535,11 @@ export class SonataAudioEngine {
 
   public play(): void {
     if (!this.currentTrack) return;
-    if (this.activeMode === 'synth' || this.activeMode === 'local') {
+    if (
+      this.activeMode === 'synth' ||
+      this.activeMode === 'local' ||
+      (this.activeMode === 'remote' && this.remoteAudioEl && this.remoteSourceNodes.has(this.remoteAudioEl))
+    ) {
       this.ensureContext();
     }
     this.isPlaying = true;
@@ -1502,7 +1697,17 @@ export class SonataAudioEngine {
     if (!this.normalizeVolume) return 1;
     const raw = this.currentTrack?.loudnessDb;
     if (typeof raw !== 'number' || !Number.isFinite(raw)) {
-      return this.dynamicProfile === 'loud' ? 1 : 0.92;
+      const provider = detectStreamProviderKey(
+        this.currentTrack?.streamUrl,
+        this.currentTrack?.streamProvider,
+      );
+      if (this.dynamicProfile === 'loud') {
+        return provider === 'sc' ? 0.96 : provider === 'audius' ? 0.98 : 1;
+      }
+      if (this.dynamicProfile === 'soft') {
+        return provider === 'sc' ? 0.80 : provider === 'audius' ? 0.84 : 0.88;
+      }
+      return provider === 'sc' ? 0.86 : provider === 'audius' ? 0.90 : 0.93;
     }
     // YouTube Music loudnessDb is relative to -14 LUFS (+ = louder track, - = quieter track).
     // On HTMLAudioElement (max gain 1.0), attenuate loud tracks cleanly without distorting quiet ones.
@@ -1527,10 +1732,10 @@ export class SonataAudioEngine {
       this.audioEl.volume = remoteEffective;
     }
     if (this.remoteAudioEl) {
-      this.remoteAudioEl.volume = remoteEffective;
+      this.remoteAudioEl.volume = this.remoteSourceNodes.has(this.remoteAudioEl) ? 1 : remoteEffective;
     }
     if (this.standbyRemoteAudioEl) {
-      this.standbyRemoteAudioEl.volume = baseEffective;
+      this.standbyRemoteAudioEl.volume = this.remoteSourceNodes.has(this.standbyRemoteAudioEl) ? 1 : baseEffective;
     }
     if (this.ytPlayer && this.ytReady) {
       this.syncYtPlayerSettings();
@@ -1673,7 +1878,12 @@ export class SonataAudioEngine {
       normalize: this.normalizeVolume,
       dynamicProfile: this.dynamicProfile,
       loudnessDb: typeof rawLoudness === 'number' && Number.isFinite(rawLoudness) ? rawLoudness : null,
-      preampDb: computeEqPreampDb(this.eq10Gains),
+      preampDb: this.computeEffectivePreampDb(),
+      bassBoostDb: this.bassBoostDb,
+      vocalClarityDb: this.vocalClarityDb,
+      balance: this.balance,
+      monoMode: this.monoMode,
+      crossfeed: this.crossfeed,
     });
   }
 
@@ -1775,14 +1985,52 @@ export class SonataAudioEngine {
     this.eq10Gains = next;
     if (this.ctx) {
       const now = this.ctx.currentTime;
-      if (this.preampGain) {
-        const preampLinear = Math.pow(10, computeEqPreampDb(next) / 20);
-        this.preampGain.gain.setTargetAtTime(preampLinear, now, 0.025);
-      }
+      this.applyPreampNode();
       this.eqFilters.forEach((filter, idx) => {
         filter.gain.setTargetAtTime(next[idx] ?? 0, now, 0.03);
       });
     }
+    this.syncNativeEffects();
+  }
+
+  public setBassBoostDb(db: number): void {
+    const next = Number.isFinite(db) ? Math.max(0, Math.min(10, db)) : 0;
+    this.bassBoostDb = next;
+    if (this.ctx && this.bassBoostFilter) {
+      this.bassBoostFilter.gain.setTargetAtTime(next, this.ctx.currentTime, 0.03);
+      this.applyPreampNode();
+    }
+    this.syncNativeEffects();
+  }
+
+  public setVocalClarityDb(db: number): void {
+    const next = Number.isFinite(db) ? Math.max(0, Math.min(8, db)) : 0;
+    this.vocalClarityDb = next;
+    if (this.ctx && this.vocalClarityFilter) {
+      this.vocalClarityFilter.gain.setTargetAtTime(next, this.ctx.currentTime, 0.03);
+      this.applyPreampNode();
+    }
+    this.syncNativeEffects();
+  }
+
+  public setBalance(value: number): void {
+    const next = Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
+    this.balance = next;
+    if (this.ctx && this.stereoPanner) {
+      this.stereoPanner.pan.setTargetAtTime(next, this.ctx.currentTime, 0.025);
+    }
+    this.syncNativeEffects();
+  }
+
+  public setMonoMode(enabled: boolean): void {
+    this.monoMode = Boolean(enabled);
+    this.applyStereoStageNode();
+    this.syncNativeEffects();
+  }
+
+  public setCrossfeed(enabled: boolean): void {
+    this.crossfeed = Boolean(enabled);
+    this.applyStereoStageNode();
     this.syncNativeEffects();
   }
 
@@ -1928,11 +2176,14 @@ export class SonataAudioEngine {
         this.applyEffectiveOutputVolume(1);
       }
 
-      // Trailing silence detection & skip (for Web Audio analysed sources: local & synth)
+      // Leading & trailing silence skip + gentle RMS auto-leveling (for Web Audio analysed sources: local, synth, and same-origin remote)
+      const isRemoteWebAudio =
+        this.activeMode === 'remote' &&
+        Boolean(this.remoteAudioEl && this.remoteSourceNodes.has(this.remoteAudioEl));
       if (
-        this.skipSilence &&
+        (this.skipSilence || this.normalizeVolume) &&
         this.analyser &&
-        (this.activeMode === 'local' || this.activeMode === 'synth')
+        (this.activeMode === 'local' || this.activeMode === 'synth' || isRemoteWebAudio)
       ) {
         if (!this.timeDomainBuf || this.timeDomainBuf.length !== this.analyser.fftSize) {
           this.timeDomainBuf = new Uint8Array(new ArrayBuffer(this.analyser.fftSize));
@@ -1947,25 +2198,56 @@ export class SonataAudioEngine {
         if (rms > 0.03) {
           this.analyserHadSignal = true;
         }
+
+        // Smooth RMS auto-leveling when track lacks explicit loudnessDb metadata
         if (
-          this.analyserHadSignal &&
-          activeDuration > 20 &&
-          this.currentTimeSec > 15 &&
-          this.currentTimeSec >= activeDuration - 12
+          this.normalizeVolume &&
+          this.compMakeupGain &&
+          this.ctx &&
+          (typeof this.currentTrack?.loudnessDb !== 'number' || !Number.isFinite(this.currentTrack.loudnessDb)) &&
+          rms > 0.025
         ) {
-          if (rms < 0.012) {
-            this.silenceAccumulatorMs += deltaMs;
-            if (this.silenceAccumulatorMs >= 1600) {
+          const targetRms = this.dynamicProfile === 'loud' ? 0.22 : this.dynamicProfile === 'soft' ? 0.14 : 0.17;
+          const desired = Math.max(0.65, Math.min(1.35, targetRms / rms));
+          this.compMakeupGain.gain.setTargetAtTime(desired, this.ctx.currentTime, 0.8);
+        }
+
+        if (this.skipSilence) {
+          const activeMediaEl = isRemoteWebAudio ? this.remoteAudioEl : this.audioEl;
+          // Leading silence skip (first 8 seconds before any real audio arrives)
+          if (
+            !this.analyserHadSignal &&
+            (this.activeMode === 'local' || isRemoteWebAudio) &&
+            activeMediaEl &&
+            this.currentTimeSec >= 0.25 &&
+            this.currentTimeSec < 8 &&
+            activeDuration > 25 &&
+            rms < 0.012
+          ) {
+            const nextPos = Math.min(8, activeMediaEl.currentTime + 0.45);
+            activeMediaEl.currentTime = nextPos;
+            this.currentTimeSec = nextPos;
+          } else if (
+            // Trailing silence skip (last 12 seconds)
+            this.analyserHadSignal &&
+            activeDuration > 20 &&
+            this.currentTimeSec > 15 &&
+            this.currentTimeSec >= activeDuration - 12
+          ) {
+            if (rms < 0.012) {
+              this.silenceAccumulatorMs += deltaMs;
+              if (this.silenceAccumulatorMs >= 1400) {
+                this.silenceAccumulatorMs = 0;
+                this.pendingCrossfadeIn = this.crossfadeSec > 0;
+                this.isPlaying = false;
+                this.stopLoop();
+                if (activeMediaEl) activeMediaEl.pause();
+                this.callbacks.onTrackEnded();
+                return;
+              }
+            } else {
               this.silenceAccumulatorMs = 0;
-              this.pendingCrossfadeIn = this.crossfadeSec > 0;
-              this.isPlaying = false;
-              this.stopLoop();
-              if (this.audioEl) this.audioEl.pause();
-              this.callbacks.onTrackEnded();
-              return;
             }
-          } else {
-            this.silenceAccumulatorMs = 0;
           }
         }
       }

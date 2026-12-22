@@ -15,9 +15,11 @@ import {
 } from 'react';
 import {
   Heart,
+  Layers,
   ListPlus,
   MicVocal,
   Moon,
+  MoreHorizontal,
   Pause,
   Play,
   Radio,
@@ -79,6 +81,9 @@ interface TransportBarProps {
   onSheetDragEnd?: (clientY: number | null, cancelled: boolean) => void;
   onOpenSleepTimer?: () => void;
   sleepTimerLabel?: string | null;
+  onOpenSourceSwitcher?: () => void;
+  qualityBadgeLabel?: string | null;
+  qualityDowngraded?: boolean;
 }
 
 export const TransportBar = memo(function TransportBar({
@@ -120,13 +125,50 @@ export const TransportBar = memo(function TransportBar({
   onSheetDragEnd,
   onOpenSleepTimer,
   sleepTimerLabel = null,
+  onOpenSourceSwitcher,
+  qualityBadgeLabel = null,
+  qualityDowngraded = false,
 }: TransportBarProps) {
   const liveClockSec = usePlaybackTimeSec('whole', currentTimeSecProp === undefined);
   const currentTimeSec = currentTimeSecProp ?? liveClockSec;
   const [scrubTimeSec, setScrubTimeSec] = useState<number | null>(null);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const scrubTimeRef = useRef<number | null>(null);
   const isPointerScrubbingRef = useRef(false);
   const scrubClearFrameRef = useRef<number | null>(null);
+
+  const canStartRadio = Boolean(currentTrack && onStartRadio);
+  const canSwitchSource = Boolean(currentTrack?.sourceType === 'stream' && onOpenSourceSwitcher);
+  const canDislike = Boolean(currentTrack && onDislikeCurrent);
+  const canSleepTimer = Boolean(onOpenSleepTimer);
+  const hasMoreActions = canStartRadio || canSwitchSource || canSleepTimer || canDislike;
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const handlePointerDown = (e: globalThis.MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [moreMenuOpen]);
+
+  useEffect(() => {
+    if (!hasMoreActions && moreMenuOpen) {
+      setMoreMenuOpen(false);
+    }
+  }, [hasMoreActions, moreMenuOpen]);
 
   useEffect(() => {
     scrubTimeRef.current = null;
@@ -503,25 +545,44 @@ export const TransportBar = memo(function TransportBar({
             >
               {currentTrack ? currentTrack.title : t.noTrack}
             </button>
-            {currentTrack && onOpenArtist ? (
-              <button
-                type="button"
-                onClick={() => {
-                  if (window.innerWidth < 640) {
-                    onOpenNowPlaying?.();
-                  } else {
-                    onOpenArtist(currentTrack.artist, currentTrack.artistBrowseId);
+            <div className="flex items-center gap-1.5 min-w-0">
+              {currentTrack && onOpenArtist ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.innerWidth < 640) {
+                      onOpenNowPlaying?.();
+                    } else {
+                      onOpenArtist(currentTrack.artist, currentTrack.artistBrowseId);
+                    }
+                  }}
+                  className="block max-w-full text-left text-xs lg:text-[13px] text-[#B6A9D6] hover:text-white hover:underline truncate transition-colors"
+                >
+                  {currentTrack.artist}
+                </button>
+              ) : (
+                <p className="text-xs lg:text-[13px] text-[#B6A9D6] truncate">
+                  {currentTrack ? currentTrack.artist : t.pickSong}
+                </p>
+              )}
+              {currentTrack && qualityBadgeLabel && (
+                <span
+                  title={
+                    qualityDowngraded
+                      ? 'Calidad ajustada temporalmente por cobertura o cortes de red'
+                      : `Calidad activa: ${qualityBadgeLabel}`
                   }
-                }}
-                className="block max-w-full text-left text-xs lg:text-[13px] text-[#B6A9D6] hover:text-white hover:underline truncate transition-colors"
-              >
-                {currentTrack.artist}
-              </button>
-            ) : (
-              <p className="text-xs lg:text-[13px] text-[#B6A9D6] truncate">
-                {currentTrack ? currentTrack.artist : t.pickSong}
-              </p>
-            )}
+                  className={`hidden sm:inline-flex items-center shrink-0 rounded border px-1.5 py-[1px] font-mono text-[9px] leading-tight uppercase tracking-wide whitespace-nowrap ${
+                    qualityDowngraded
+                      ? 'border-amber-400/35 bg-amber-500/15 text-amber-300'
+                      : 'border-[#382B5C] bg-[#1E1636] text-[#C4B5FD]'
+                  }`}
+                >
+                  {qualityBadgeLabel}
+                  {qualityDowngraded ? ' ↓' : ''}
+                </span>
+              )}
+            </div>
           </div>
           {currentTrack && (
             <div className="hidden sm:flex items-center gap-1 shrink-0 pl-1">
@@ -727,35 +788,12 @@ export const TransportBar = memo(function TransportBar({
           </div>
         </div>
 
-        {/* Right: Radio, Dislike, Lyrics, EQ & Volume (anchored to right edge on desktop) */}
-        <div className="hidden md:flex items-center justify-end gap-1 lg:gap-2 min-w-0">
-          {currentTrack && onStartRadio && (
-            <button
-              type="button"
-              onClick={onStartRadio}
-              title="Iniciar radio similar"
-              aria-label={`Radio similar a "${currentTrack.title}"`}
-              className="hidden lg:inline-flex p-2 rounded-full text-[#B6A9D6] hover:text-[#C084FC] transition-colors"
-            >
-              <Radio className="h-4 w-4 lg:h-[18px] lg:w-[18px]" />
-            </button>
-          )}
-
-          {currentTrack && onDislikeCurrent && (
-            <button
-              type="button"
-              onClick={onDislikeCurrent}
-              title="No me interesa esta canción"
-              aria-label={`No me interesa "${currentTrack.title}"`}
-              className="hidden lg:inline-flex p-2 rounded-full text-[#B6A9D6] hover:text-[#F87171] transition-colors"
-            >
-              <ThumbsDown className="h-4 w-4 lg:h-[18px] lg:w-[18px]" />
-            </button>
-          )}
-
+        {/* Right: Essential controls (Lyrics, EQ, More menu & Volume) */}
+        <div className="hidden md:flex items-center justify-end gap-1 lg:gap-1.5 min-w-0">
           <button
             type="button"
             onClick={onToggleLyrics}
+            title={t.openLyricsBtn}
             aria-label={t.openLyricsBtn}
             aria-pressed={isLyricsOpen}
             className={`p-2 lg:p-2.5 rounded-full transition-colors ${
@@ -770,6 +808,7 @@ export const TransportBar = memo(function TransportBar({
           <button
             type="button"
             onClick={onToggleEqualizer}
+            title={t.openEqBtn}
             aria-label={t.openEqBtn}
             aria-pressed={isEqualizerOpen}
             className={`p-2 lg:p-2.5 rounded-full transition-colors ${
@@ -781,22 +820,120 @@ export const TransportBar = memo(function TransportBar({
             <SlidersHorizontal className="h-4 w-4 lg:h-[19px] lg:w-[19px]" />
           </button>
 
-          {onOpenSleepTimer && (
-            <button
-              type="button"
-              onClick={onOpenSleepTimer}
-              title={sleepTimerLabel ? `Temporizador: ${sleepTimerLabel}` : 'Temporizador de apagado'}
-              aria-label="Temporizador de apagado"
-              aria-pressed={Boolean(sleepTimerLabel)}
-              className={`hidden lg:inline-flex items-center gap-1 rounded-full transition-colors ${
-                sleepTimerLabel
-                  ? 'px-2.5 py-1.5 text-[11px] font-mono font-semibold text-[#E9D5FF] bg-[#4C1D95]/70 border border-[#9333EA]/60'
-                  : 'p-2 lg:p-2.5 text-[#B6A9D6] hover:text-[#F5F3FF]'
-              }`}
-            >
-              <Moon className="h-4 w-4 lg:h-[18px] lg:w-[18px]" aria-hidden="true" />
-              {sleepTimerLabel && <span className="tabular-nums">{sleepTimerLabel}</span>}
-            </button>
+          {hasMoreActions && (
+            <div ref={moreMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen((open) => !open)}
+                title={sleepTimerLabel ? `Más opciones · Temporizador ${sleepTimerLabel}` : 'Más opciones'}
+                aria-label="Más opciones del reproductor"
+                aria-haspopup="menu"
+                aria-expanded={moreMenuOpen}
+                className={`relative inline-flex items-center justify-center p-2 lg:p-2.5 rounded-full transition-colors ${
+                  moreMenuOpen || sleepTimerLabel
+                    ? 'text-[#C084FC] bg-[#241842]'
+                    : 'text-[#B6A9D6] hover:text-[#F5F3FF]'
+                }`}
+              >
+                <MoreHorizontal className="h-4 w-4 lg:h-[19px] lg:w-[19px]" />
+                {sleepTimerLabel && !moreMenuOpen && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-[#C084FC]"
+                  />
+                )}
+              </button>
+
+              {moreMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Más opciones del reproductor"
+                  className="absolute bottom-full right-0 mb-2.5 w-72 rounded-xl border border-[#352759] bg-[#161026]/95 p-1.5 shadow-2xl shadow-black/60 backdrop-blur-xl z-[90]"
+                >
+                  {canSwitchSource && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onOpenSourceSwitcher?.();
+                      }}
+                      className="flex w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-[#E9D5FF] hover:bg-[#241842] transition-colors"
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Layers className="h-4 w-4 shrink-0 text-[#C084FC]" aria-hidden="true" />
+                        <span className="truncate">Cambiar versión o fuente</span>
+                      </span>
+                      {qualityBadgeLabel && (
+                        <span
+                          className={`shrink-0 font-mono text-[10px] ${
+                            qualityDowngraded ? 'text-amber-300' : 'text-[#9F92C2]'
+                          }`}
+                        >
+                          {qualityBadgeLabel}
+                        </span>
+                      )}
+                    </button>
+                  )}
+
+                  {canStartRadio && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onStartRadio?.();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-[#E9D5FF] hover:bg-[#241842] transition-colors"
+                    >
+                      <Radio className="h-4 w-4 shrink-0 text-[#A79EC4]" aria-hidden="true" />
+                      <span className="truncate">Iniciar radio similar</span>
+                    </button>
+                  )}
+
+                  {canSleepTimer && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onOpenSleepTimer?.();
+                      }}
+                      className="flex w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-[#E9D5FF] hover:bg-[#241842] transition-colors"
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Moon className="h-4 w-4 shrink-0 text-[#A79EC4]" aria-hidden="true" />
+                        <span className="truncate">Temporizador de apagado</span>
+                      </span>
+                      {sleepTimerLabel && (
+                        <span className="shrink-0 font-mono text-[10px] tabular-nums text-[#C084FC]">
+                          {sleepTimerLabel}
+                        </span>
+                      )}
+                    </button>
+                  )}
+
+                  {canDislike && (canSwitchSource || canStartRadio || canSleepTimer) && (
+                    <div role="separator" className="my-1 border-t border-[#2D204D]" />
+                  )}
+
+                  {canDislike && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onDislikeCurrent?.();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-[#E9D5FF] hover:bg-[#3A1926] hover:text-[#FCA5A5] transition-colors"
+                    >
+                      <ThumbsDown className="h-4 w-4 shrink-0 text-[#A79EC4]" aria-hidden="true" />
+                      <span className="truncate">No me interesa</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           )}
 
           <div className="flex items-center gap-2 lg:gap-2.5 pl-1">

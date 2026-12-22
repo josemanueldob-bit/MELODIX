@@ -4,11 +4,30 @@
  */
 
 import { useMemo, useState, type CSSProperties } from 'react';
-import { Headphones, RotateCcw, Search, X } from 'lucide-react';
 import {
+  Bluetooth,
+  BookmarkPlus,
+  Car,
+  Check,
+  Headphones,
+  Moon,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Speaker,
+  Trash2,
+  Usb,
+  X,
+} from 'lucide-react';
+import type { ConnectedAudioOutput } from '../services/nativeMedia';
+import {
+  AUDIO_DEVICE_PROFILES,
   AUTOEQ_PROFILES,
   EQ10_FREQUENCIES,
   EQ10_PRESETS,
+  loadCustomDeviceProfiles,
+  saveCustomDeviceProfiles,
+  type AudioDeviceProfile,
   type AutoEqProfile,
   type Eq10Gains,
 } from '../services/audioProPrefs';
@@ -18,27 +37,118 @@ interface EqualizerPanelProps {
   eq10PresetId: string;
   autoEqId: string | null;
   playbackRate: number;
+  bassBoostDb: number;
+  vocalClarityDb: number;
+  balance: number;
+  monoMode: boolean;
+  crossfeed: boolean;
+  deviceProfileId: string | null;
   onSelectPreset: (presetId: string, gains: Eq10Gains) => void;
   onChangeBand: (index: number, valueDb: number) => void;
   onSelectAutoEq: (profile: AutoEqProfile | null) => void;
   onReset: () => void;
   onChangePlaybackRate: (rate: number) => void;
+  onChangeBassBoost: (db: number) => void;
+  onChangeVocalClarity: (db: number) => void;
+  onChangeBalance: (balance: number) => void;
+  onToggleMono: (enabled: boolean) => void;
+  onToggleCrossfeed: (enabled: boolean) => void;
+  onApplyDeviceProfile: (profile: AudioDeviceProfile) => void;
+  autoEqAutoApply: boolean;
+  onToggleAutoEqAutoApply: (enabled: boolean) => void;
+  connectedAudioOutputs: ReadonlyArray<ConnectedAudioOutput>;
+  detectedAutoEqMatch: { device: ConnectedAudioOutput; profile: AutoEqProfile } | null;
+  onRefreshAudioOutputs: () => void;
 }
 
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5];
+
+function getDeviceProfileIcon(id: string) {
+  if (id === 'car') return Car;
+  if (id === 'speaker') return Speaker;
+  if (id === 'night') return Moon;
+  return Headphones;
+}
+
+function formatBalanceLabel(val: number): string {
+  if (Math.abs(val) < 0.03) return 'Centro';
+  const pct = Math.round(Math.abs(val) * 100);
+  return val < 0 ? `I ${pct}%` : `D ${pct}%`;
+}
 
 export function EqualizerPanel({
   eq10Gains,
   eq10PresetId,
   autoEqId,
   playbackRate,
+  bassBoostDb,
+  vocalClarityDb,
+  balance,
+  monoMode,
+  crossfeed,
+  deviceProfileId,
   onSelectPreset,
   onChangeBand,
   onSelectAutoEq,
   onReset,
   onChangePlaybackRate,
+  onChangeBassBoost,
+  onChangeVocalClarity,
+  onChangeBalance,
+  onToggleMono,
+  onToggleCrossfeed,
+  onApplyDeviceProfile,
+  autoEqAutoApply,
+  onToggleAutoEqAutoApply,
+  connectedAudioOutputs,
+  detectedAutoEqMatch,
+  onRefreshAudioOutputs,
 }: EqualizerPanelProps) {
   const [autoEqQuery, setAutoEqQuery] = useState('');
+  const primaryOutput = connectedAudioOutputs[0] ?? null;
+  const [customProfiles, setCustomProfiles] = useState<AudioDeviceProfile[]>(() =>
+    loadCustomDeviceProfiles(),
+  );
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [newProfileName, setNewProfileName] = useState('');
+
+  const allProfiles = useMemo(
+    () => [...AUDIO_DEVICE_PROFILES, ...customProfiles],
+    [customProfiles],
+  );
+
+  const handleSaveCustomProfile = () => {
+    const cleanName = newProfileName.trim().slice(0, 28);
+    if (!cleanName) return;
+    const profile: AudioDeviceProfile = {
+      id: `custom-${Date.now()}`,
+      name: cleanName,
+      description: 'Perfil guardado con tu ajuste actual',
+      isCustom: true,
+      config: {
+        eq10PresetId,
+        eq10Gains: [...eq10Gains] as Eq10Gains,
+        autoEqId,
+        bassBoostDb,
+        vocalClarityDb,
+        balance,
+        monoMode,
+        crossfeed,
+      },
+    };
+    const next = [profile, ...customProfiles].slice(0, 8);
+    setCustomProfiles(next);
+    saveCustomDeviceProfiles(next);
+    onApplyDeviceProfile(profile);
+    setNewProfileName('');
+    setSavingProfile(false);
+  };
+
+  const handleDeleteCustomProfile = (id: string) => {
+    const next = customProfiles.filter((p) => p.id !== id);
+    setCustomProfiles(next);
+    saveCustomDeviceProfiles(next);
+  };
 
   const activeAutoEq = useMemo(
     () => (autoEqId ? AUTOEQ_PROFILES.find((p) => p.id === autoEqId) ?? null : null),
@@ -89,6 +199,276 @@ export function EqualizerPanel({
 
   return (
     <section aria-label="Ecualizador paramétrico de diez bandas con AutoEQ" className="flex flex-col gap-6">
+      <div className="rounded-xl border border-[#282142] bg-[#130F21] p-4 sm:p-6 flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-lg font-semibold text-[#F5F3FF]">
+              Perfiles de audio por dispositivo
+            </h2>
+            <p className="text-xs text-[#A79EC4] mt-0.5">
+              Cambia EQ, graves, voz, dinámica y crossfeed en un toque según dónde escuches.
+            </p>
+          </div>
+          {!savingProfile ? (
+            <button
+              type="button"
+              onClick={() => setSavingProfile(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#322952] bg-[#1B1530] hover:bg-[#241C3F] text-xs font-medium text-[#DDD6FE] transition-colors whitespace-nowrap"
+            >
+              <BookmarkPlus className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />
+              <span>Guardar actual</span>
+            </button>
+          ) : (
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSaveCustomProfile();
+              }}
+            >
+              <input
+                type="text"
+                value={newProfileName}
+                onChange={(e) => setNewProfileName(e.target.value)}
+                placeholder="Ej. Mis cascos"
+                maxLength={28}
+                autoFocus
+                className="w-36 rounded-lg border border-[#3E276B] bg-[#0A0812] px-2.5 py-1.5 text-xs text-[#F5F3FF] placeholder:text-[#716496] focus:border-[#9333EA] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!newProfileName.trim()}
+                className="px-2.5 py-1.5 rounded-lg bg-[#9333EA] hover:bg-[#A855F7] disabled:opacity-40 text-xs font-semibold text-white transition-colors"
+              >
+                Guardar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSavingProfile(false);
+                  setNewProfileName('');
+                }}
+                aria-label="Cancelar"
+                className="p-1.5 rounded-lg border border-[#322952] bg-[#1B1530] text-[#A79EC4] hover:text-white transition-colors"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </form>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {allProfiles.map((profile) => {
+            const Icon = getDeviceProfileIcon(profile.id);
+            const active = deviceProfileId === profile.id;
+            return (
+              <div
+                key={profile.id}
+                className={`group relative rounded-lg border transition-colors flex items-start gap-2.5 p-3 ${
+                  active
+                    ? 'bg-[#2A194A] border-[#9333EA] text-white'
+                    : 'bg-[#0F0C1B] border-[#282142] text-[#DDD6FE] hover:bg-[#1B1530] hover:border-[#3A2F63]'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => onApplyDeviceProfile(profile)}
+                  aria-pressed={active}
+                  className="flex items-start gap-2.5 text-left flex-1 min-w-0"
+                >
+                  <div
+                    className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 border ${
+                      active
+                        ? 'bg-[#9333EA]/25 border-[#C084FC]/40 text-[#E9D5FF]'
+                        : 'bg-[#1B1530] border-[#322952] text-[#C084FC]'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="block text-xs font-semibold text-[#F5F3FF] truncate">
+                      {profile.name}
+                    </span>
+                    <span className="block text-[11px] leading-snug text-[#A79EC4] line-clamp-2 mt-0.5">
+                      {profile.description}
+                    </span>
+                  </div>
+                </button>
+                {profile.isCustom && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteCustomProfile(profile.id)}
+                    aria-label={`Eliminar perfil ${profile.name}`}
+                    className="p-1 rounded-md text-[#8B7FA8] hover:text-rose-300 hover:bg-rose-500/10 transition-colors shrink-0"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-[#282142] bg-[#130F21] p-4 sm:p-6 flex flex-col gap-5">
+        <div>
+          <h2 className="font-display text-lg font-semibold text-[#F5F3FF]">
+            Controles rápidos de sonido
+          </h2>
+          <p className="text-xs text-[#A79EC4] mt-0.5">
+            Ajusta graves, voz, balance y escena estéreo en tiempo real en web, PC y Android APK (sobre audio nativo, local y streams compatibles).
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="rounded-lg border border-[#282142] bg-[#0F0C1B] p-3.5 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="quick-bass-boost" className="text-xs font-semibold text-[#F5F3FF]">
+                Bass Boost
+              </label>
+              <span className="font-mono text-xs tabular-nums text-[#C084FC]">
+                +{bassBoostDb.toFixed(1)} dB
+              </span>
+            </div>
+            <input
+              id="quick-bass-boost"
+              type="range"
+              min={0}
+              max={10}
+              step={0.5}
+              value={bassBoostDb}
+              onChange={(e) => onChangeBassBoost(Number(e.target.value))}
+              style={{ '--slider-progress': `${(bassBoostDb / 10) * 100}%` } as CSSProperties}
+              className="studio-slider w-full"
+            />
+            <span className="text-[11px] text-[#8B7FA8]">
+              Refuerzo limpio en 95 Hz con limitador anti-distorsión.
+            </span>
+          </div>
+
+          <div className="rounded-lg border border-[#282142] bg-[#0F0C1B] p-3.5 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="quick-vocal-clarity" className="text-xs font-semibold text-[#F5F3FF]">
+                Claridad vocal
+              </label>
+              <span className="font-mono text-xs tabular-nums text-[#C084FC]">
+                +{vocalClarityDb.toFixed(1)} dB
+              </span>
+            </div>
+            <input
+              id="quick-vocal-clarity"
+              type="range"
+              min={0}
+              max={8}
+              step={0.5}
+              value={vocalClarityDb}
+              onChange={(e) => onChangeVocalClarity(Number(e.target.value))}
+              style={{ '--slider-progress': `${(vocalClarityDb / 8) * 100}%` } as CSSProperties}
+              className="studio-slider w-full"
+            />
+            <span className="text-[11px] text-[#8B7FA8]">
+              Realza presencia de voz e instrumentos medios (2,4 kHz).
+            </span>
+          </div>
+
+          <div className="rounded-lg border border-[#282142] bg-[#0F0C1B] p-3.5 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="quick-balance-lr" className="text-xs font-semibold text-[#F5F3FF]">
+                Balance L / R
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs tabular-nums text-[#C084FC]">
+                  {formatBalanceLabel(balance)}
+                </span>
+                {Math.abs(balance) >= 0.03 && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeBalance(0)}
+                    className="text-[10px] font-medium text-[#A79EC4] hover:text-white underline"
+                  >
+                    Centrar
+                  </button>
+                )}
+              </div>
+            </div>
+            <input
+              id="quick-balance-lr"
+              type="range"
+              min={-1}
+              max={1}
+              step={0.05}
+              value={balance}
+              onChange={(e) => onChangeBalance(Number(e.target.value))}
+              style={{ '--slider-progress': `${((balance + 1) / 2) * 100}%` } as CSSProperties}
+              className="studio-slider w-full"
+            />
+            <div className="flex justify-between font-mono text-[10px] text-[#8B7FA8]">
+              <span>I</span>
+              <span>Centro</span>
+              <span>D</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => onToggleMono(!monoMode)}
+            aria-pressed={monoMode}
+            className={`text-left rounded-lg border p-3.5 flex items-center justify-between gap-3 transition-colors ${
+              monoMode
+                ? 'bg-[#2A194A] border-[#9333EA]'
+                : 'bg-[#0F0C1B] border-[#282142] hover:bg-[#1B1530]'
+            }`}
+          >
+            <div className="min-w-0">
+              <span className="block text-xs font-semibold text-[#F5F3FF]">Modo Mono</span>
+              <span className="block text-[11px] text-[#A79EC4] mt-0.5">
+                Une ambos canales para no perder instrumentos al escuchar con un solo auricular.
+              </span>
+            </div>
+            <span
+              aria-hidden="true"
+              className={`h-5 w-9 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
+                monoMode ? 'bg-[#9333EA] justify-end' : 'bg-[#282142] justify-start'
+              }`}
+            >
+              <span className="h-4 w-4 rounded-full bg-white shadow-sm" />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onToggleCrossfeed(!crossfeed)}
+            aria-pressed={crossfeed}
+            className={`text-left rounded-lg border p-3.5 flex items-center justify-between gap-3 transition-colors ${
+              crossfeed && !monoMode
+                ? 'bg-[#2A194A] border-[#9333EA]'
+                : 'bg-[#0F0C1B] border-[#282142] hover:bg-[#1B1530]'
+            }`}
+          >
+            <div className="min-w-0">
+              <span className="block text-xs font-semibold text-[#F5F3FF]">
+                Crossfeed suave (auriculares)
+              </span>
+              <span className="block text-[11px] text-[#A79EC4] mt-0.5">
+                {monoMode
+                  ? 'En pausa mientras el modo Mono está activo.'
+                  : 'Mezcla sutilmente izquierda y derecha para un sonido más natural y menos fatiga.'}
+              </span>
+            </div>
+            <span
+              aria-hidden="true"
+              className={`h-5 w-9 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
+                crossfeed && !monoMode ? 'bg-[#9333EA] justify-end' : 'bg-[#282142] justify-start'
+              }`}
+            >
+              <span className="h-4 w-4 rounded-full bg-white shadow-sm" />
+            </span>
+          </button>
+        </div>
+      </div>
+
       <div className="rounded-xl border border-[#282142] bg-[#130F21] p-4 sm:p-6 flex flex-col gap-5 sm:gap-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -209,20 +589,99 @@ export function EqualizerPanel({
                 Perfiles AutoEQ por auriculares
               </h3>
               <p className="text-xs text-[#A79EC4] mt-0.5">
-                Curvas inspiradas en Harman para equilibrar tus cascos o earbuds.
+                Curvas inspiradas en Harman con detección automática en Android APK y equipos compatibles.
               </p>
             </div>
           </div>
-          {activeAutoEq && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => onSelectAutoEq(null)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#322952] bg-[#1B1530] hover:bg-[#241C3F] text-xs font-medium text-[#DDD6FE] transition-colors whitespace-nowrap"
+              onClick={() => onToggleAutoEqAutoApply(!autoEqAutoApply)}
+              aria-pressed={autoEqAutoApply}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap ${
+                autoEqAutoApply
+                  ? 'border-[#9333EA] bg-[#2A194A] text-[#F5F3FF]'
+                  : 'border-[#322952] bg-[#1B1530] text-[#A79EC4] hover:text-white'
+              }`}
             >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Quitar AutoEQ</span>
+              {autoEqAutoApply && <Check className="h-3.5 w-3.5 text-[#C084FC]" aria-hidden="true" />}
+              <span>Auto-aplicar</span>
             </button>
-          )}
+            {activeAutoEq && (
+              <button
+                type="button"
+                onClick={() => onSelectAutoEq(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#322952] bg-[#1B1530] hover:bg-[#241C3F] text-xs font-medium text-[#DDD6FE] transition-colors whitespace-nowrap"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Quitar AutoEQ</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-[#282142] bg-[#0F0C1B] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {(() => {
+              const targetDevice = detectedAutoEqMatch?.device ?? primaryOutput;
+              const DevIcon =
+                targetDevice?.kind === 'bluetooth'
+                  ? Bluetooth
+                  : targetDevice?.kind === 'usb'
+                    ? Usb
+                    : Headphones;
+              return <DevIcon className="h-4 w-4 text-[#C084FC] shrink-0" aria-hidden="true" />;
+            })()}
+            <div className="min-w-0">
+              {detectedAutoEqMatch ? (
+                <p className="text-xs text-[#F5F3FF] truncate">
+                  <span className="font-semibold">{detectedAutoEqMatch.device.name}</span>
+                  <span className="text-[#A79EC4]">
+                    {' '}
+                    · Perfil compatible: {detectedAutoEqMatch.profile.brand}{' '}
+                    {detectedAutoEqMatch.profile.model}
+                  </span>
+                </p>
+              ) : primaryOutput ? (
+                <p className="text-xs text-[#DDD6FE] truncate">
+                  Conectado: <span className="font-semibold">{primaryOutput.name}</span>
+                  <span className="text-[#8B7FA8]"> · Sin perfil específico (elige uno abajo)</span>
+                </p>
+              ) : (
+                <p className="text-xs text-[#8B7FA8]">
+                  Ningún auricular externo detectado. Conecta tus cascos Bluetooth/USB o elige un modelo manualmente.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {detectedAutoEqMatch && activeAutoEq?.id !== detectedAutoEqMatch.profile.id && (
+              <button
+                type="button"
+                onClick={() => onSelectAutoEq(detectedAutoEqMatch.profile)}
+                className="px-2.5 py-1 rounded-md bg-[#9333EA] hover:bg-[#A855F7] text-[11px] font-semibold text-white transition-colors whitespace-nowrap"
+              >
+                Aplicar ahora
+              </button>
+            )}
+            {detectedAutoEqMatch && activeAutoEq?.id === detectedAutoEqMatch.profile.id && (
+              <span className="inline-flex items-center gap-1 rounded-md bg-[#2A194A] border border-[#7E22CE]/60 px-2 py-0.5 text-[11px] font-medium text-[#E9D5FF] whitespace-nowrap">
+                <Check className="h-3 w-3 text-[#C084FC]" aria-hidden="true" />
+                Aplicado
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={onRefreshAudioOutputs}
+              aria-label="Detectar auriculares conectados"
+              title="Detectar auriculares conectados"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#322952] bg-[#1B1530] hover:bg-[#241C3F] text-[11px] font-medium text-[#DDD6FE] transition-colors whitespace-nowrap"
+            >
+              <RefreshCw className="h-3 w-3" aria-hidden="true" />
+              <span>Detectar</span>
+            </button>
+          </div>
         </div>
 
         <div className="relative">
@@ -234,7 +693,7 @@ export function EqualizerPanel({
             type="search"
             value={autoEqQuery}
             onChange={(e) => setAutoEqQuery(e.target.value)}
-            placeholder="Buscar modelo (ej. AirPods, Sony XM5, Sennheiser, JBL...)"
+            placeholder="Buscar modelo (ej. AirPods, Sony XM5, OPPO, JBL...)"
             className="w-full rounded-lg border border-[#322952] bg-[#0A0812] pl-9 pr-3 py-2 text-xs text-[#F5F3FF] placeholder:text-[#716496] focus:border-[#9333EA] focus:outline-none"
           />
         </div>
@@ -242,6 +701,7 @@ export function EqualizerPanel({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 max-h-56 overflow-y-auto pr-1">
           {filteredAutoEq.map((profile) => {
             const isSelected = activeAutoEq?.id === profile.id;
+            const isDetected = detectedAutoEqMatch?.profile.id === profile.id;
             return (
               <button
                 key={profile.id}
@@ -251,12 +711,21 @@ export function EqualizerPanel({
                 className={`text-left px-3 py-2.5 rounded-lg border transition-colors flex flex-col gap-0.5 ${
                   isSelected
                     ? 'bg-[#2A194A] border-[#9333EA] text-white'
-                    : 'bg-[#0F0C1B] border-[#282142] text-[#DDD6FE] hover:bg-[#1B1530] hover:border-[#3A2F63]'
+                    : isDetected
+                      ? 'bg-[#1D1333] border-[#7E22CE]/70 text-[#F5F3FF] hover:bg-[#241842]'
+                      : 'bg-[#0F0C1B] border-[#282142] text-[#DDD6FE] hover:bg-[#1B1530] hover:border-[#3A2F63]'
                 }`}
               >
-                <span className="text-[10px] font-mono uppercase tracking-wider text-[#A79EC4]">
-                  {profile.brand} · {profile.target}
-                </span>
+                <div className="flex items-center justify-between gap-1.5 min-w-0">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-[#A79EC4] truncate">
+                    {profile.brand} · {profile.target}
+                  </span>
+                  {isDetected && (
+                    <span className="shrink-0 rounded bg-[#9333EA]/25 px-1.5 py-[1px] text-[9px] font-semibold text-[#D8B4FE]">
+                      Detectado
+                    </span>
+                  )}
+                </div>
                 <span className="text-xs font-medium text-[#F5F3FF] truncate">
                   {profile.model}
                 </span>

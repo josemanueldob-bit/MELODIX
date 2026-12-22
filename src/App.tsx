@@ -82,6 +82,8 @@ const SettingsView = lazy(() => import('./components/SettingsView').then((m) => 
 const ShareCardModal = lazy(() => import('./components/ShareCardModal').then((m) => ({ default: m.ShareCardModal })));
 const SharedLinkBanner = lazy(() => import('./components/SharedLinkBanner').then((m) => ({ default: m.SharedLinkBanner })));
 const SleepTimerModal = lazy(() => import('./components/SleepTimerModal').then((m) => ({ default: m.SleepTimerModal })));
+const SourceSwitcherModal = lazy(() => import('./components/SourceSwitcherModal').then((m) => ({ default: m.SourceSwitcherModal })));
+import type { MusicSourceOption } from './components/SourceSwitcherModal';
 const loadStatsView = () => import('./components/StatsView');
 const StatsView = lazy(() => loadStatsView().then((m) => ({ default: m.StatsView })));
 const TogetherView = lazy(() => import('./components/TogetherView').then((m) => ({ default: m.TogetherView })));
@@ -129,8 +131,13 @@ import {
   updateRoomPlaybackState,
 } from './services/lazyCloud';
 import {
+  detectBrowserAudioOutputs,
+  getNativeConnectedAudioOutputs,
+  hasNativeAudioOutputDetection,
   registerNativeMediaHandler,
+  subscribeNativeAudioOutputs,
   syncNativeMediaSession,
+  type ConnectedAudioOutput,
 } from './services/nativeMedia';
 import {
   applyDiscordRpcConfig,
@@ -143,7 +150,9 @@ import {
 import {
   DEFAULT_AUDIO_PRO_CONFIG,
   loadAudioProConfig,
+  matchAutoEqProfileByDeviceName,
   saveAudioProConfig,
+  type AudioDeviceProfile,
   type AudioProConfig,
   type AutoEqProfile,
   type Eq10Gains,
@@ -169,6 +178,7 @@ import {
   warmTempCacheBlobsFromDisk,
 } from './services/tempAudioCache';
 import {
+  getBufferPressureLevel,
   getNetworkConnection,
   getNetworkQualityInfo,
   isWifiForAutoCache,
@@ -673,6 +683,8 @@ export default function App() {
   const [audioProConfig, setAudioProConfig] = useState<AudioProConfig>(() =>
     loadAudioProConfig(),
   );
+  const [connectedAudioOutputs, setConnectedAudioOutputs] = useState<ConnectedAudioOutput[]>([]);
+  const lastAutoAppliedOutputKeyRef = useRef<string>('');
   const [offlineSummary, setOfflineSummary] = useState<{ count: number; totalBytes: number }>(() =>
     getOfflineStorageSummary(),
   );
@@ -743,6 +755,21 @@ export default function App() {
       }
       if (patch.skipSilence !== undefined) {
         engineRef.current?.setSkipSilence(next.skipSilence);
+      }
+      if (patch.bassBoostDb !== undefined) {
+        engineRef.current?.setBassBoostDb(next.bassBoostDb);
+      }
+      if (patch.vocalClarityDb !== undefined) {
+        engineRef.current?.setVocalClarityDb(next.vocalClarityDb);
+      }
+      if (patch.balance !== undefined) {
+        engineRef.current?.setBalance(next.balance);
+      }
+      if (patch.monoMode !== undefined) {
+        engineRef.current?.setMonoMode(next.monoMode);
+      }
+      if (patch.crossfeed !== undefined) {
+        engineRef.current?.setCrossfeed(next.crossfeed);
       }
       return next;
     });
@@ -1148,6 +1175,7 @@ export default function App() {
   const [sleepTimerMode, setSleepTimerMode] = useState<GlobalSleepTimerMode>({ kind: 'off' });
   const [sleepRemainingMs, setSleepRemainingMs] = useState(0);
   const [sleepTimerModalOpen, setSleepTimerModalOpen] = useState(false);
+  const [sourceSwitcherOpen, setSourceSwitcherOpen] = useState(false);
   const [shareCardTrack, setShareCardTrack] = useState<Track | null>(null);
   const sleepTimerModeRef = useRef<GlobalSleepTimerMode>(sleepTimerMode);
   sleepTimerModeRef.current = sleepTimerMode;
@@ -3554,8 +3582,8 @@ export default function App() {
           return;
         }
 
-        // Tier 2: Try resolving direct 320kbps MP4/AAC stream once; if unavailable, jump straight to alternate YT upload
-        if (!ytFallbackTriedRef.current.has(failedYtTrack.id)) {
+        // Tier 2: Try resolving direct MP4/AAC/SoundCloud/Audius stream once; if unavailable or already tried, jump straight to alternate YT upload
+        if (!ytFallbackTriedRef.current.has(failedYtTrack.id) && !remoteFallbackTriedRef.current.has(failedYtTrack.id)) {
           ytFallbackTriedRef.current.add(failedYtTrack.id);
           const params = new URLSearchParams({
             title: failedYtTrack.title,
@@ -3581,7 +3609,11 @@ export default function App() {
                 } | null,
               ) => {
                 if (currentTrackIdRef.current !== failedYtTrack.id) return;
-                if (resolved?.streamUrl && !remoteFallbackTriedRef.current.has(failedYtTrack.id)) {
+                const durationMatches =
+                  !(failedYtTrack.durationSec > 45) ||
+                  !(resolved?.durationSec && resolved.durationSec > 45) ||
+                  Math.abs(resolved.durationSec - failedYtTrack.durationSec) <= 28;
+                if (resolved?.streamUrl && durationMatches && !remoteFallbackTriedRef.current.has(failedYtTrack.id)) {
                   const patch: Partial<Track> = {
                     streamUrl: resolved.streamUrl,
                     streamUserAgent: resolved.streamUserAgent,
@@ -3601,7 +3633,7 @@ export default function App() {
                   engineRef.current?.loadTrack(patched, isPlayingRef.current);
                   return;
                 }
-                // Not on JioSaavn (e.g. Quiero más - La Pantera) — try official video / lyrics upload
+                // Not available on direct providers with matching length — try alternate official video / lyrics upload
                 tryAlternateYouTube();
               },
             )
@@ -3621,6 +3653,11 @@ export default function App() {
     engine.setNormalizeVolume(audioProConfig.normalizeVolume);
     engine.setDynamicProfile(audioProConfig.dynamicProfile);
     engine.setSkipSilence(audioProConfig.skipSilence);
+    engine.setBassBoostDb(audioProConfig.bassBoostDb);
+    engine.setVocalClarityDb(audioProConfig.vocalClarityDb);
+    engine.setBalance(audioProConfig.balance);
+    engine.setMonoMode(audioProConfig.monoMode);
+    engine.setCrossfeed(audioProConfig.crossfeed);
     engine.setPlaybackRate(playbackRate);
     engineRef.current = engine;
 
@@ -3819,6 +3856,9 @@ export default function App() {
           quality: net.effectiveQuality,
           bitrate: String(net.recommendedBitrateKbps),
         });
+        if (track.durationSec > 45) {
+          params.set('duration', String(Math.round(track.durationSec)));
+        }
         if (track.collaborators && track.collaborators.length > 0) {
           params.set('collab', track.collaborators.join(','));
         }
@@ -5283,12 +5323,23 @@ export default function App() {
     handleUpdateAudioProConfig({ eq10Gains: nextGains, eq10PresetId: 'custom', autoEqId: null });
   };
 
+  const handleApplyDeviceProfile = useCallback(
+    (profile: AudioDeviceProfile) => {
+      handleUpdateAudioProConfig({
+        ...profile.config,
+        deviceProfileId: profile.id,
+      });
+    },
+    [handleUpdateAudioProConfig],
+  );
+
   const handleSelectAutoEq = (profile: AutoEqProfile | null) => {
     if (!profile) {
       handleUpdateAudioProConfig({
         autoEqId: null,
         eq10PresetId: 'flat',
         eq10Gains: [...DEFAULT_AUDIO_PRO_CONFIG.eq10Gains] as Eq10Gains,
+        deviceProfileId: null,
       });
       return;
     }
@@ -5296,8 +5347,121 @@ export default function App() {
       autoEqId: profile.id,
       eq10PresetId: 'custom',
       eq10Gains: [...profile.gains] as Eq10Gains,
+      deviceProfileId: null,
     });
   };
+
+  const refreshConnectedAudioOutputs = useCallback(async () => {
+    if (hasNativeAudioOutputDetection()) {
+      const devices = await getNativeConnectedAudioOutputs();
+      setConnectedAudioOutputs(devices);
+      return;
+    }
+    const browserDevices = await detectBrowserAudioOutputs();
+    setConnectedAudioOutputs(browserDevices);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const applyList = (devices: ConnectedAudioOutput[]) => {
+      if (!cancelled) setConnectedAudioOutputs(devices);
+    };
+
+    if (hasNativeAudioOutputDetection()) {
+      void getNativeConnectedAudioOutputs().then(applyList);
+      const unsub = subscribeNativeAudioOutputs(applyList);
+      return () => {
+        cancelled = true;
+        unsub();
+      };
+    }
+
+    void detectBrowserAudioOutputs().then(applyList);
+    const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+    if (!md?.addEventListener) {
+      return () => {
+        cancelled = true;
+      };
+    }
+    const onDeviceChange = () => {
+      void detectBrowserAudioOutputs().then(applyList);
+    };
+    md.addEventListener('devicechange', onDeviceChange);
+    return () => {
+      cancelled = true;
+      md.removeEventListener('devicechange', onDeviceChange);
+    };
+  }, []);
+
+  const detectedAutoEqMatch = useMemo(() => {
+    if (connectedAudioOutputs.length === 0) return null;
+    const priority = { bluetooth: 0, usb: 1, wired: 2 } as const;
+    const ordered = [...connectedAudioOutputs].sort(
+      (a, b) => priority[a.kind] - priority[b.kind],
+    );
+    for (const device of ordered) {
+      const profile = matchAutoEqProfileByDeviceName(device.name);
+      if (profile) return { device, profile };
+    }
+    return null;
+  }, [connectedAudioOutputs]);
+
+  useEffect(() => {
+    if (!detectedAutoEqMatch) {
+      lastAutoAppliedOutputKeyRef.current = '';
+      return;
+    }
+    if (!audioProConfig.autoEqAutoApply) return;
+    const key = `${detectedAutoEqMatch.device.id}|${detectedAutoEqMatch.device.name}`;
+    if (lastAutoAppliedOutputKeyRef.current === key) return;
+    lastAutoAppliedOutputKeyRef.current = key;
+    if (audioProConfig.autoEqId !== detectedAutoEqMatch.profile.id) {
+      handleUpdateAudioProConfig({
+        autoEqId: detectedAutoEqMatch.profile.id,
+        eq10PresetId: 'custom',
+        eq10Gains: [...detectedAutoEqMatch.profile.gains] as Eq10Gains,
+        deviceProfileId: null,
+      });
+    }
+  }, [
+    detectedAutoEqMatch,
+    audioProConfig.autoEqAutoApply,
+    audioProConfig.autoEqId,
+    handleUpdateAudioProConfig,
+  ]);
+
+  const activeQualityBadge = useMemo(() => {
+    if (!currentTrack) return { label: null as string | null, downgraded: false };
+    const bufferLevel = getBufferPressureLevel();
+    const fmt = (currentTrack.formatLabel || '').trim();
+    const sample = (currentTrack.sampleRateLabel || '').trim();
+    const url = (currentTrack.streamUrl || '').toLowerCase();
+    const isSc = url.includes('/api/music/sc-stream') || /soundcloud/i.test(sample);
+    const isSaavn = url.includes('saavncdn') || url.includes('jiosaavn') || /jiosaavn/i.test(sample);
+    const isAudius = url.includes('audius') || /audius/i.test(sample);
+    let label = fmt;
+    if (isSc) {
+      if (/aac|m4a/i.test(fmt)) label = /160/.test(fmt) ? 'AAC 160 · SC' : 'AAC · SC';
+      else if (/opus/i.test(fmt)) label = 'Opus · SC';
+      else label = 'MP3 · SC';
+    } else if (isSaavn) {
+      if (/_96\b/.test(url)) label = 'AAC 96';
+      else if (/_160\b/.test(url)) label = 'AAC 160';
+      else if (/_320\b/.test(url)) label = 'AAC 320';
+      else label = fmt || 'AAC';
+    } else if (isAudius) {
+      label = fmt && !/youtube/i.test(fmt) ? `${fmt} · Audius` : 'MP3 · Audius';
+    } else if (currentTrack.sourceType === 'stream' && !currentTrack.streamUrl && currentTrack.ytVideoId) {
+      label = 'YT Audio';
+    } else if (currentTrack.sourceType === 'local') {
+      label = fmt || 'Local';
+    }
+    const downgraded =
+      currentTrack.sourceType === 'stream' &&
+      Boolean(currentTrack.streamUrl) &&
+      (bufferLevel >= 1 || /_96\b/.test(url));
+    return { label: label ? label.slice(0, 18) : null, downgraded };
+  }, [currentTrack, isAudioBuffering]);
 
   const handleGetAudioEnergy = useCallback(() => engineRef.current?.getEnergyLevel() ?? 0, []);
 
@@ -6526,13 +6690,52 @@ export default function App() {
                 eq10PresetId={audioProConfig.eq10PresetId}
                 autoEqId={audioProConfig.autoEqId}
                 playbackRate={playbackRate}
+                bassBoostDb={audioProConfig.bassBoostDb}
+                vocalClarityDb={audioProConfig.vocalClarityDb}
+                balance={audioProConfig.balance}
+                monoMode={audioProConfig.monoMode}
+                crossfeed={audioProConfig.crossfeed}
+                deviceProfileId={audioProConfig.deviceProfileId}
                 onSelectPreset={handleSelectEq10Preset}
                 onChangeBand={handleChangeEq10Band}
                 onSelectAutoEq={handleSelectAutoEq}
                 onReset={() =>
-                  handleSelectEq10Preset('flat', [...DEFAULT_AUDIO_PRO_CONFIG.eq10Gains] as Eq10Gains)
+                  handleUpdateAudioProConfig({
+                    eq10PresetId: 'flat',
+                    eq10Gains: [...DEFAULT_AUDIO_PRO_CONFIG.eq10Gains] as Eq10Gains,
+                    autoEqId: null,
+                    bassBoostDb: 0,
+                    vocalClarityDb: 0,
+                    balance: 0,
+                    monoMode: false,
+                    crossfeed: false,
+                    deviceProfileId: null,
+                  })
                 }
                 onChangePlaybackRate={handleChangePlaybackRate}
+                onChangeBassBoost={(bassBoostDb) =>
+                  handleUpdateAudioProConfig({ bassBoostDb, deviceProfileId: null })
+                }
+                onChangeVocalClarity={(vocalClarityDb) =>
+                  handleUpdateAudioProConfig({ vocalClarityDb, deviceProfileId: null })
+                }
+                onChangeBalance={(balance) =>
+                  handleUpdateAudioProConfig({ balance, deviceProfileId: null })
+                }
+                onToggleMono={(monoMode) =>
+                  handleUpdateAudioProConfig({ monoMode, deviceProfileId: null })
+                }
+                onToggleCrossfeed={(crossfeed) =>
+                  handleUpdateAudioProConfig({ crossfeed, deviceProfileId: null })
+                }
+                onApplyDeviceProfile={handleApplyDeviceProfile}
+                autoEqAutoApply={audioProConfig.autoEqAutoApply}
+                onToggleAutoEqAutoApply={(autoEqAutoApply) =>
+                  handleUpdateAudioProConfig({ autoEqAutoApply })
+                }
+                connectedAudioOutputs={connectedAudioOutputs}
+                detectedAutoEqMatch={detectedAutoEqMatch}
+                onRefreshAudioOutputs={refreshConnectedAudioOutputs}
               />
               </Suspense>
             ) : renderedMainView.type === 'settings' ? (
@@ -7529,6 +7732,9 @@ export default function App() {
         onSheetDragEnd={handleMobileSheetDragEnd}
         onOpenSleepTimer={() => setSleepTimerModalOpen(true)}
         sleepTimerLabel={sleepTimerLabel}
+        onOpenSourceSwitcher={() => setSourceSwitcherOpen(true)}
+        qualityBadgeLabel={activeQualityBadge.label}
+        qualityDowngraded={activeQualityBadge.downgraded}
       />
       </div>
 
@@ -7705,6 +7911,50 @@ export default function App() {
             onSelectEndOfTrack={handleSetSleepEndOfTrack}
             onClear={clearSleepTimer}
             onClose={() => setSleepTimerModalOpen(false)}
+          />
+        </Suspense>
+      )}
+      {sourceSwitcherOpen && currentTrack && (
+        <Suspense fallback={null}>
+          <SourceSwitcherModal
+            track={currentTrack}
+            onClose={() => setSourceSwitcherOpen(false)}
+            onSelectSource={(option: MusicSourceOption) => {
+              const resumeSec = Math.max(0, engineRef.current?.getCurrentTimeSec() ?? 0);
+              const patch: Partial<Track> = option.streamUrl
+                ? {
+                    streamUrl: option.streamUrl,
+                    ytVideoId: currentTrack.ytVideoId,
+                    durationSec:
+                      option.durationSec && option.durationSec > 45
+                        ? option.durationSec
+                        : currentTrack.durationSec,
+                    formatLabel: option.formatLabel || currentTrack.formatLabel,
+                    sampleRateLabel: `${option.provider} · Completa`,
+                  }
+                : {
+                    streamUrl: undefined,
+                    ytVideoId: option.ytVideoId ?? currentTrack.ytVideoId,
+                    durationSec:
+                      option.durationSec && option.durationSec > 45
+                        ? option.durationSec
+                        : currentTrack.durationSec,
+                    formatLabel: option.formatLabel || currentTrack.formatLabel,
+                    sampleRateLabel: `${option.provider} · ${option.badge}`,
+                  };
+              const patched: Track = { ...currentTrack, ...patch };
+              setBlockedTrackNotice(null);
+              persistResolvedCacheEntry(currentTrack.id, patch);
+              patchTrackEverywhere(patched);
+              engineRef.current?.loadTrack(patched, true);
+              if (resumeSec > 2) {
+                window.setTimeout(() => {
+                  if (currentTrackIdRef.current === patched.id) {
+                    engineRef.current?.seek(resumeSec);
+                  }
+                }, 450);
+              }
+            }}
           />
         </Suspense>
       )}

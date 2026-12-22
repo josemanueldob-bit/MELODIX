@@ -314,12 +314,18 @@ jobs:
                   import android.content.ClipboardManager;
                   import android.content.Context;
                   import android.content.Intent;
+                  import android.media.AudioDeviceCallback;
+                  import android.media.AudioDeviceInfo;
+                  import android.media.AudioManager;
                   import android.net.Uri;
                   import android.os.Build;
+                  import android.os.Handler;
+                  import android.os.Looper;
                   import android.provider.Settings;
                   import androidx.activity.result.ActivityResult;
                   import androidx.core.content.ContextCompat;
                   import androidx.core.content.FileProvider;
+                  import com.getcapacitor.JSArray;
                   import com.getcapacitor.JSObject;
                   import com.getcapacitor.Plugin;
                   import com.getcapacitor.PluginCall;
@@ -338,6 +344,8 @@ jobs:
                   import java.lang.ref.WeakReference;
                   import java.net.HttpURLConnection;
                   import java.net.URL;
+                  import java.util.HashSet;
+                  import java.util.Set;
                   import java.util.concurrent.atomic.AtomicBoolean;
                   import org.json.JSONArray;
 
@@ -347,11 +355,135 @@ jobs:
                       private static final AtomicBoolean updateDownloading = new AtomicBoolean(false);
                       private static volatile String lastDownloadedApkUrl = "";
                       private static volatile String lastDownloadedApkPath = "";
+                      private AudioDeviceCallback audioDeviceCallback = null;
 
                       @Override
                       public void load() {
                           super.load();
                           activePlugin = new WeakReference<>(this);
+                          registerAudioDeviceCallback();
+                      }
+
+                      @Override
+                      protected void handleOnDestroy() {
+                          unregisterAudioDeviceCallback();
+                          super.handleOnDestroy();
+                      }
+
+                      private void registerAudioDeviceCallback() {
+                          if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || audioDeviceCallback != null) return;
+                          Context ctx = getContext();
+                          if (ctx == null) return;
+                          try {
+                              AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                              if (am == null) return;
+                              audioDeviceCallback = new AudioDeviceCallback() {
+                                  @Override
+                                  public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
+                                      emitAudioOutputsSnapshot();
+                                  }
+
+                                  @Override
+                                  public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+                                      emitAudioOutputsSnapshot();
+                                  }
+                              };
+                              am.registerAudioDeviceCallback(audioDeviceCallback, new Handler(Looper.getMainLooper()));
+                          } catch (Exception ignored) {
+                              audioDeviceCallback = null;
+                          }
+                      }
+
+                      private void unregisterAudioDeviceCallback() {
+                          if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || audioDeviceCallback == null) return;
+                          Context ctx = getContext();
+                          if (ctx != null) {
+                              try {
+                                  AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                                  if (am != null) {
+                                      am.unregisterAudioDeviceCallback(audioDeviceCallback);
+                                  }
+                              } catch (Exception ignored) {
+                              }
+                          }
+                          audioDeviceCallback = null;
+                      }
+
+                      private String classifyExternalOutputKind(int type) {
+                          if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                              || type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+                              return "bluetooth";
+                          }
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                              && (type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                                  || type == AudioDeviceInfo.TYPE_BLE_SPEAKER)) {
+                              return "bluetooth";
+                          }
+                          if (type == AudioDeviceInfo.TYPE_USB_HEADSET
+                              || type == AudioDeviceInfo.TYPE_USB_DEVICE
+                              || type == AudioDeviceInfo.TYPE_USB_ACCESSORY) {
+                              return "usb";
+                          }
+                          if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                              || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES) {
+                              return "wired";
+                          }
+                          return null;
+                      }
+
+                      private JSObject buildConnectedAudioOutputsPayload(Context ctx) {
+                          JSObject payload = new JSObject();
+                          JSArray devicesArr = new JSArray();
+                          if (ctx != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                              try {
+                                  AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                                  if (am != null) {
+                                      AudioDeviceInfo[] infos = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+                                      Set<String> seen = new HashSet<>();
+                                      for (AudioDeviceInfo info : infos) {
+                                          if (info == null) continue;
+                                          String kind = classifyExternalOutputKind(info.getType());
+                                          if (kind == null) continue;
+                                          CharSequence rawName = info.getProductName();
+                                          String name = rawName != null ? rawName.toString().trim() : "";
+                                          if (name.isEmpty()) {
+                                              if ("wired".equals(kind)) {
+                                                  name = "Auriculares con cable";
+                                              } else if ("usb".equals(kind)) {
+                                                  name = "Audio USB";
+                                              } else {
+                                                  name = "Dispositivo Bluetooth";
+                                              }
+                                          }
+                                          String dedupeKey = kind + ":" + name.toLowerCase();
+                                          if (seen.contains(dedupeKey)) continue;
+                                          seen.add(dedupeKey);
+
+                                          JSObject item = new JSObject();
+                                          item.put("id", String.valueOf(info.getId()));
+                                          item.put("name", name);
+                                          item.put("kind", kind);
+                                          devicesArr.put(item);
+                                      }
+                                  }
+                              } catch (Exception ignored) {
+                              }
+                          }
+                          payload.put("devices", devicesArr);
+                          return payload;
+                      }
+
+                      private void emitAudioOutputsSnapshot() {
+                          if (!hasListeners("audioOutputsChanged")) return;
+                          Context ctx = getContext();
+                          if (ctx == null) return;
+                          notifyListeners("audioOutputsChanged", buildConnectedAudioOutputsPayload(ctx));
+                      }
+
+                      @PluginMethod
+                      public void getConnectedAudioOutputs(PluginCall call) {
+                          Context ctx = getContext();
+                          call.resolve(buildConnectedAudioOutputsPayload(ctx));
                       }
 
                       public static boolean hasActiveListener() {
@@ -566,8 +698,34 @@ jobs:
                           float preampDb = (preampObj != null && !Double.isNaN(preampObj) && !Double.isInfinite(preampObj))
                               ? preampObj.floatValue()
                               : 0f;
+                          Double bassBoostObj = call.getDouble("bassBoostDb", 0.0);
+                          float bassBoostDb = (bassBoostObj != null && !Double.isNaN(bassBoostObj) && !Double.isInfinite(bassBoostObj))
+                              ? bassBoostObj.floatValue()
+                              : 0f;
+                          Double vocalClarityObj = call.getDouble("vocalClarityDb", 0.0);
+                          float vocalClarityDb = (vocalClarityObj != null && !Double.isNaN(vocalClarityObj) && !Double.isInfinite(vocalClarityObj))
+                              ? vocalClarityObj.floatValue()
+                              : 0f;
+                          Double balanceObj = call.getDouble("balance", 0.0);
+                          float balance = (balanceObj != null && !Double.isNaN(balanceObj) && !Double.isInfinite(balanceObj))
+                              ? balanceObj.floatValue()
+                              : 0f;
+                          boolean monoMode = Boolean.TRUE.equals(call.getBoolean("monoMode", false));
+                          boolean crossfeed = Boolean.TRUE.equals(call.getBoolean("crossfeed", false));
 
-                          MeloDixMediaService.setPendingAudioEffects(gains, normalize, profile, hasLoudness, loudnessDb, preampDb);
+                          MeloDixMediaService.setPendingAudioEffects(
+                              gains,
+                              normalize,
+                              profile,
+                              hasLoudness,
+                              loudnessDb,
+                              preampDb,
+                              bassBoostDb,
+                              vocalClarityDb,
+                              balance,
+                              monoMode,
+                              crossfeed
+                          );
                           if (MeloDixMediaService.isServiceRunning()) {
                               Intent intent = new Intent(getContext(), MeloDixMediaService.class);
                               intent.setAction(MeloDixMediaService.ACTION_SET_AUDIO_EFFECTS);
@@ -953,6 +1111,8 @@ jobs:
                   import androidx.media3.common.PlaybackException;
                   import androidx.media3.common.PlaybackParameters;
                   import androidx.media3.common.Player;
+                  import androidx.media3.common.audio.AudioProcessor;
+                  import androidx.media3.common.audio.BaseAudioProcessor;
                   import androidx.media3.database.StandaloneDatabaseProvider;
                   import androidx.media3.datasource.DataSource;
                   import androidx.media3.datasource.DefaultHttpDataSource;
@@ -960,12 +1120,16 @@ jobs:
                   import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
                   import androidx.media3.datasource.cache.SimpleCache;
                   import androidx.media3.exoplayer.DefaultLoadControl;
+                  import androidx.media3.exoplayer.DefaultRenderersFactory;
                   import androidx.media3.exoplayer.ExoPlayer;
+                  import androidx.media3.exoplayer.audio.AudioSink;
+                  import androidx.media3.exoplayer.audio.DefaultAudioSink;
                   import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
                   import java.io.File;
                   import java.io.InputStream;
                   import java.net.HttpURLConnection;
                   import java.net.URL;
+                  import java.nio.ByteBuffer;
                   import java.util.concurrent.ExecutorService;
                   import java.util.concurrent.Executors;
                   import org.json.JSONObject;
@@ -1005,6 +1169,11 @@ jobs:
                       private static volatile boolean pendingHasLoudness = false;
                       private static volatile float pendingLoudnessDb = 0f;
                       private static volatile float pendingPreampDb = 0f;
+                      private static volatile float pendingBassBoostDb = 0f;
+                      private static volatile float pendingVocalClarityDb = 0f;
+                      private static volatile float pendingBalance = 0f;
+                      private static volatile boolean pendingMonoMode = false;
+                      private static volatile boolean pendingCrossfeed = false;
 
                       public static void setPendingAudioEffects(
                           float[] gains,
@@ -1012,7 +1181,12 @@ jobs:
                           String dynamicProfile,
                           boolean hasLoudness,
                           float loudnessDb,
-                          float preampDb
+                          float preampDb,
+                          float bassBoostDb,
+                          float vocalClarityDb,
+                          float balance,
+                          boolean monoMode,
+                          boolean crossfeed
                       ) {
                           synchronized (EFFECTS_LOCK) {
                               if (gains != null) {
@@ -1024,10 +1198,145 @@ jobs:
                               pendingDynamicProfile = (dynamicProfile != null && !dynamicProfile.isEmpty()) ? dynamicProfile : "normal";
                               pendingHasLoudness = hasLoudness;
                               pendingLoudnessDb = Math.max(-30f, Math.min(20f, loudnessDb));
-                              pendingPreampDb = Math.max(-12f, Math.min(0f, preampDb));
+                              pendingPreampDb = Math.max(-14f, Math.min(0f, preampDb));
+                              pendingBassBoostDb = Math.max(0f, Math.min(10f, bassBoostDb));
+                              pendingVocalClarityDb = Math.max(0f, Math.min(8f, vocalClarityDb));
+                              pendingBalance = Math.max(-1f, Math.min(1f, balance));
+                              pendingMonoMode = monoMode;
+                              pendingCrossfeed = crossfeed;
                           }
                       }
 
+                      /**
+                       * Zero-allocation real-time PCM stereo AudioProcessor for ExoPlayer.
+                       * Implements Balance L/R, Mono downmix, and gentle 700 Hz low-pass headphone Crossfeed
+                       * without flushing or glitching playback when toggled live.
+                       */
+                      private static final class MeloDixStereoAudioProcessor extends BaseAudioProcessor {
+                          private volatile float balance = 0f;
+                          private volatile boolean monoMode = false;
+                          private volatile boolean crossfeed = false;
+                          private float lpStateL = 0f;
+                          private float lpStateR = 0f;
+                          private float lpAlpha = 0.09f;
+
+                          void updateParams(float balance, boolean monoMode, boolean crossfeed) {
+                              this.balance = Math.max(-1f, Math.min(1f, balance));
+                              this.monoMode = monoMode;
+                              this.crossfeed = crossfeed;
+                          }
+
+                          @Override
+                          protected AudioFormat onConfigure(AudioFormat inputAudioFormat)
+                              throws UnhandledAudioFormatException {
+                              if (inputAudioFormat.channelCount != 2) {
+                                  return AudioFormat.NOT_SET;
+                              }
+                              if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT
+                                  && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) {
+                                  return AudioFormat.NOT_SET;
+                              }
+                              float sr = Math.max(8000f, inputAudioFormat.sampleRate);
+                              float dt = 1.0f / sr;
+                              float rc = 1.0f / (2.0f * (float) Math.PI * 700.0f);
+                              lpAlpha = Math.max(0.01f, Math.min(0.95f, dt / (rc + dt)));
+                              return inputAudioFormat;
+                          }
+
+                          @Override
+                          protected void onFlush() {
+                              lpStateL = 0f;
+                              lpStateR = 0f;
+                          }
+
+                          @Override
+                          protected void onReset() {
+                              lpStateL = 0f;
+                              lpStateR = 0f;
+                          }
+
+                          @Override
+                          public void queueInput(ByteBuffer inputBuffer) {
+                              int pos = inputBuffer.position();
+                              int limit = inputBuffer.limit();
+                              int size = limit - pos;
+                              if (size <= 0) {
+                                  return;
+                              }
+
+                              float bal = this.balance;
+                              boolean mono = this.monoMode;
+                              boolean cf = this.crossfeed;
+                              ByteBuffer out = replaceOutputBuffer(size);
+
+                              if (!mono && !cf && Math.abs(bal) < 0.01f) {
+                                  out.put(inputBuffer);
+                                  out.flip();
+                                  return;
+                              }
+
+                              float gainL = bal > 0f ? Math.max(0f, 1f - bal) : 1f;
+                              float gainR = bal < 0f ? Math.max(0f, 1f + bal) : 1f;
+                              float alpha = this.lpAlpha;
+
+                              if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT) {
+                                  int frames = size / 4;
+                                  for (int i = 0; i < frames; i++) {
+                                      float sL = inputBuffer.getShort() / 32768f;
+                                      float sR = inputBuffer.getShort() / 32768f;
+                                      float oL = sL;
+                                      float oR = sR;
+                                      if (mono) {
+                                          float m = (sL + sR) * 0.5f;
+                                          oL = m;
+                                          oR = m;
+                                      } else if (cf) {
+                                          lpStateL += alpha * (sL - lpStateL);
+                                          lpStateR += alpha * (sR - lpStateR);
+                                          oL = sL * 0.84f + lpStateR * 0.20f;
+                                          oR = sR * 0.84f + lpStateL * 0.20f;
+                                      }
+                                      oL *= gainL;
+                                      oR *= gainR;
+                                      int pL = Math.max(-32768, Math.min(32767, Math.round(oL * 32767f)));
+                                      int pR = Math.max(-32768, Math.min(32767, Math.round(oR * 32767f)));
+                                      out.putShort((short) pL);
+                                      out.putShort((short) pR);
+                                  }
+                                  while (inputBuffer.hasRemaining()) {
+                                      out.put(inputBuffer.get());
+                                  }
+                              } else {
+                                  int frames = size / 8;
+                                  for (int i = 0; i < frames; i++) {
+                                      float sL = inputBuffer.getFloat();
+                                      float sR = inputBuffer.getFloat();
+                                      float oL = sL;
+                                      float oR = sR;
+                                      if (mono) {
+                                          float m = (sL + sR) * 0.5f;
+                                          oL = m;
+                                          oR = m;
+                                      } else if (cf) {
+                                          lpStateL += alpha * (sL - lpStateL);
+                                          lpStateR += alpha * (sR - lpStateR);
+                                          oL = sL * 0.84f + lpStateR * 0.20f;
+                                          oR = sR * 0.84f + lpStateL * 0.20f;
+                                      }
+                                      oL = Math.max(-1f, Math.min(1f, oL * gainL));
+                                      oR = Math.max(-1f, Math.min(1f, oR * gainR));
+                                      out.putFloat(oL);
+                                      out.putFloat(oR);
+                                  }
+                                  while (inputBuffer.hasRemaining()) {
+                                      out.put(inputBuffer.get());
+                                  }
+                              }
+                              out.flip();
+                          }
+                      }
+
+                      private final MeloDixStereoAudioProcessor stereoAudioProcessor = new MeloDixStereoAudioProcessor();
                       private Equalizer nativeEqualizer = null;
                       private BassBoost nativeBassBoost = null;
                       private LoudnessEnhancer nativeLoudnessEnhancer = null;
@@ -1461,7 +1770,22 @@ jobs:
                               .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                               .build();
 
-                          exoPlayer = new ExoPlayer.Builder(this)
+                          DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this) {
+                              @Override
+                              protected AudioSink buildAudioSink(
+                                  Context context,
+                                  boolean enableFloatOutput,
+                                  boolean enableAudioTrackPlaybackParams
+                              ) {
+                                  return new DefaultAudioSink.Builder(context)
+                                      .setEnableFloatOutput(false)
+                                      .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                                      .setAudioProcessors(new AudioProcessor[] { stereoAudioProcessor })
+                                      .build();
+                              }
+                          };
+
+                          exoPlayer = new ExoPlayer.Builder(this, renderersFactory)
                               .setMediaSourceFactory(createMediaSourceFactory("", CHROME_UA))
                               .setLoadControl(loadControl)
                               .setAudioAttributes(audioAttributes, true)
@@ -2294,6 +2618,11 @@ jobs:
                           boolean hasLoudness;
                           float loudnessDb;
                           float preampDb;
+                          float bassBoostDb;
+                          float vocalClarityDb;
+                          float balance;
+                          boolean monoMode;
+                          boolean crossfeed;
                           synchronized (EFFECTS_LOCK) {
                               System.arraycopy(pendingEqGains, 0, gains, 0, 10);
                               normalize = pendingNormalize;
@@ -2301,7 +2630,15 @@ jobs:
                               hasLoudness = pendingHasLoudness;
                               loudnessDb = pendingLoudnessDb;
                               preampDb = pendingPreampDb;
+                              bassBoostDb = pendingBassBoostDb;
+                              vocalClarityDb = pendingVocalClarityDb;
+                              balance = pendingBalance;
+                              monoMode = pendingMonoMode;
+                              crossfeed = pendingCrossfeed;
                           }
+
+                          // Update real-time PCM stereo processor immediately (Balance L/R, Mono, Crossfeed)
+                          stereoAudioProcessor.updateParams(balance, monoMode, crossfeed);
 
                           boolean anyEqActive = false;
                           for (int i = 0; i < 10; i++) {
@@ -2310,6 +2647,7 @@ jobs:
                                   break;
                               }
                           }
+                          boolean anyToneActive = anyEqActive || bassBoostDb > 0.1f || vocalClarityDb > 0.1f;
 
                           if (nativeEqualizer != null) {
                               try {
@@ -2317,13 +2655,24 @@ jobs:
                                   short[] range = nativeEqualizer.getBandLevelRange();
                                   int minMb = (range != null && range.length >= 2) ? range[0] : -1500;
                                   int maxMb = (range != null && range.length >= 2) ? range[1] : 1500;
+                                  double logVocalCenter = Math.log(2400.0);
                                   for (short b = 0; b < bands; b++) {
-                                      float centerHz = nativeEqualizer.getCenterFreq(b) / 1000.0f;
+                                      float centerHz = Math.max(20f, nativeEqualizer.getCenterFreq(b) / 1000.0f);
                                       float db = interpolateEq10Db(gains, centerHz);
+                                      // Blend quick Bass Boost shelf (< 160 Hz) cleanly into lower EQ bands
+                                      if (bassBoostDb > 0.05f && centerHz < 220f) {
+                                          float lowFactor = centerHz <= 95f ? 1.0f : Math.max(0f, (220f - centerHz) / 125f);
+                                          db += bassBoostDb * 0.65f * lowFactor;
+                                      }
+                                      // Blend quick Vocal Clarity peaking bell around 2.4 kHz
+                                      if (vocalClarityDb > 0.05f) {
+                                          double dist = (Math.log(centerHz) - logVocalCenter) / 0.65;
+                                          db += vocalClarityDb * (float) Math.exp(-dist * dist);
+                                      }
                                       int targetMb = Math.max(minMb, Math.min(maxMb, Math.round(db * 100f)));
                                       nativeEqualizer.setBandLevel(b, (short) targetMb);
                                   }
-                                  nativeEqualizer.setEnabled(anyEqActive);
+                                  nativeEqualizer.setEnabled(anyToneActive);
                               } catch (Exception ignored) {
                               }
                           }
@@ -2332,9 +2681,9 @@ jobs:
                               try {
                                   if (nativeBassBoost.getStrengthSupported()) {
                                       float lowAvg = (gains[0] + gains[1] + gains[2]) / 3.0f;
-                                      short strength = lowAvg > 1.0f
-                                          ? (short) Math.max(0, Math.min(500, Math.round((lowAvg - 1.0f) * 65f)))
-                                          : 0;
+                                      float eqBonus = lowAvg > 1.0f ? (lowAvg - 1.0f) * 55f : 0f;
+                                      float quickBonus = bassBoostDb * 75f;
+                                      short strength = (short) Math.max(0, Math.min(1000, Math.round(eqBonus + quickBonus)));
                                       nativeBassBoost.setStrength(strength);
                                       nativeBassBoost.setEnabled(strength > 0);
                                   }
@@ -2355,10 +2704,10 @@ jobs:
                           } else if ("loud".equals(profile)) {
                               normDb = 1.5f;
                           }
-                          // Combine normalization gain with automatic EQ anti-clipping headroom.
+                          // Combine normalization gain with automatic EQ/Bass/Vocal anti-clipping headroom.
                           // IMPORTANT: apply negative attenuation via ExoPlayer float volume (works on every Android/MIUI HAL)
                           // and reserve LoudnessEnhancer strictly for positive boost (>= 0 mB) to prevent OEM HAL muting/distortion.
-                          float totalDb = Math.max(-12f, Math.min(5f, normDb + (anyEqActive ? preampDb : 0f)));
+                          float totalDb = Math.max(-14f, Math.min(5f, normDb + (anyToneActive ? preampDb : 0f)));
                           if (totalDb < 0f) {
                               effectAttenuationScale = (float) Math.pow(10.0, totalDb / 20.0);
                               applyExoPlayerVolume();
@@ -3013,14 +3362,28 @@ jobs:
                 notes = (next === -1 ? after : after.slice(0, next)).trim();
               }
             } catch {}
+            const header = "## Actualización v" + ver;
             const downloads = [
-              "### Descargas oficiales **v" + ver + "**",
-              "- **Android**: `MeloDix.apk`",
-              "- **Windows (Instalador)**: `MeloDix-Windows-Setup.exe`",
-              "- **Windows (Portable)**: `MeloDix-Windows-Portable.exe`",
-              "- **Linux**: `MeloDix-Linux.AppImage`",
+              "### Paquetes de descarga y compatibilidad",
+              "",
+              "| Paquete | Sistema operativo recomendado | Descripción |",
+              "| :--- | :--- | :--- |",
+              "| `MeloDix-v" + ver + "-universal.apk` | Android 8.0+ | **Versión estándar recomendada.** APK universal con nombre versionado para móviles y tablets. |",
+              "| `MeloDix.apk` | Android 8.0+ | **Alias estable.** Mismo APK universal con nombre fijo para el actualizador integrado y el portal de descargas. |",
+              "| `MeloDix-TV.apk` | Android TV / Google TV | **Edición para televisión.** Interfaz horizontal adaptada a mando a distancia (si está publicada en esta versión). |",
+              "| `MeloDix-Windows-Setup.exe` | Windows 10 / 11 (64-bit) | **Instalador de escritorio.** Acceso directo en el menú Inicio y actualizaciones automáticas. |",
+              "| `MeloDix-Windows-Portable.exe` | Windows 10 / 11 (64-bit) | **Edición portable.** Se ejecuta directamente sin instalar. |",
+              "| `MeloDix-Linux.AppImage` | Linux (x86_64) | **Paquete universal Linux.** Da permisos de ejecución y ábrelo directamente. |",
+              "",
+              "> [!NOTE]",
+              "> Para **actualizar sin perder tus listas ni tu sesión**, instala el nuevo APK encima de la versión anterior o utiliza el actualizador integrado dentro de MeloDix. En Android, elige `MeloDix-v" + ver + "-universal.apk` o `MeloDix.apk` (ambos contienen el mismo binario).",
+              "",
+              "> [!WARNING]",
+              "> En **Smart TV / Android TV** debes instalar siempre `MeloDix-TV.apk` en lugar del APK de móvil para conservar la navegación con mando a distancia. Si utilizas la versión web en navegador, recarga la página para recibir las últimas mejoras automáticamente.",
             ].join("\n");
-            const body = notes ? notes + "\n\n" + downloads + "\n" : downloads + "\n";
+            const body = notes
+              ? header + "\n\n" + notes + "\n\n" + downloads + "\n"
+              : header + "\n\n" + downloads + "\n";
             fs.writeFileSync("release-notes.md", body, "utf8");
           '
 

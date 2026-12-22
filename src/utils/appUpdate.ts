@@ -45,12 +45,12 @@ export function getCurrentAppVersion(): string {
   } catch {
     // Fallback when constant is undefined
   }
-  return '2.3.1';
+  return '2.3.2';
 }
 
 export function normalizeVersionLabel(raw: string): string {
   const clean = typeof raw === 'string' ? raw.trim().replace(/^v/i, '') : '';
-  return clean ? `v${clean}` : 'v2.3.1';
+  return clean ? `v${clean}` : 'v2.3.2';
 }
 
 export function parseVersionParts(raw: string): [number, number, number] {

@@ -757,11 +757,11 @@ function isDisallowedScTitleLocal(candidateTitle: string, targetTitle: string): 
   const cand = candidateTitle.toLowerCase();
   const target = targetTitle.toLowerCase();
   const checks: Array<[RegExp, RegExp]> = [
-    [/\b(mashup|megamix|mixtape|mix\b|blend|flip)\b/i, /\b(mashup|mix)\b/i],
-    [/\b(techno|hard\s*bounce|hardstyle|house|drum\s*and\s*bass|dnb|jersey|guaracha|funk|ph[o]?nk|psytrance|dubstep|edm)\b/i, /\b(techno|house|funk|drill|jersey|guaracha|remix)\b/i],
-    [/\b(slowed|sped\s*up|nightcore|8d\s*audio|bass\s*boosted|reverb|chipmunk|pitch(?:ed)?|underwater|muffled|low\s*pass)\b/i, /\b(slowed|sped\s*up|nightcore|8d)\b/i],
-    [/\b(filter\s*copy|filtrado|sin\s*copyright|copyright|reupload|tiktok|remake|loop|bajada|subida)\b/i, /\b(filter|tiktok)\b/i],
-    [/\b(type\s*beat|typebeat|instrumental|karaoke|acapella|a\s*cappella|cover|parodia|reaction|reacci[oó]n|live\s*session|en\s*vivo)\b/i, /\b(beat|instrumental|karaoke|cover|live|vivo)\b/i],
+    [/\b(mashup|mash\s*up|megamix|mixtape|mix\b|blend|flip)\b/i, /\b(mashup|mash\s*up|mix)\b/i],
+    [/\b(techno|hard\s*bounce|hardstyle|house|drum\s*and\s*bass|dnb|jersey|guaracha|funk|ph[o]?nk|psytrance|dubstep|edm|8bit|8-bit|lofi|lo-fi|ambient)\b/i, /\b(techno|house|funk|drill|jersey|guaracha|lofi|lo-fi|ambient|remix)\b/i],
+    [/\b(slowed|sped\s*up|spedup|nightcore|8d(?:\s*audio)?|bass\s*boost(?:ed)?|reverb|chipmunk|pitch(?:ed)?|underwater|muffled|low\s*pass)\b/i, /\b(slowed|sped\s*up|spedup|nightcore|8d)\b/i],
+    [/\b(filter\s*copy|filtrado|sin\s*copyright|copyright|reupload|tiktok|remake|loop|bajada|subida|preview|snippet|demo)\b/i, /\b(filter|tiktok|demo)\b/i],
+    [/\b(type\s*beat|typebeat|instrumental|karaoke|acapella|acapela|a\s*cappella|cover|parodia|tribute|reaction|reacci[oó]n|live\s*session|en\s*vivo|acoustic|ac[uú]stic[oa]|unplugged|orchestral|piano|guitar\s*cover)\b/i, /\b(beat|instrumental|karaoke|cover|live|vivo|acoustic|ac[uú]stic[oa]|unplugged|orchestral|piano)\b/i],
     [/\b(remix|bootleg|rework|extended|edit|vip|club|free\s*dl|free\s*download|radio\s*edit|reprod|dj\b)\b/i, /\b(remix|bootleg|rework|extended|edit|vip|club|dj)\b/i],
   ];
   for (const [badRe, allowRe] of checks) {
@@ -884,7 +884,7 @@ async function findExactSoundCloudDirectStream(
       const durSec = Math.round((item.full_duration ?? item.duration ?? 0) / 1000);
       if (!Number.isFinite(durSec) || durSec < 75 || durSec > 900) continue;
       const hasTargetDur = Boolean(targetDurationSec && targetDurationSec > 60);
-      if (hasTargetDur && Math.abs(durSec - targetDurationSec!) > 48) continue;
+      if (hasTargetDur && Math.abs(durSec - targetDurationSec!) > 22) continue;
       if (isDisallowedScTitleLocal(item.title, title)) continue;
 
       const normCandTitle = normalizeMatchText(item.title);
@@ -905,10 +905,10 @@ async function findExactSoundCloudDirectStream(
       if (normCandUser === primaryArtist) score += 30;
       if (hasTargetDur) {
         const diff = Math.abs(durSec - targetDurationSec!);
-        if (diff <= 5) score += 45;
-        else if (diff <= 15) score += 28;
-        else if (diff <= 30) score += 12;
-        else score -= 12;
+        if (diff <= 4) score += 55;
+        else if (diff <= 10) score += 32;
+        else if (diff <= 16) score += 12;
+        else score -= 20;
       }
       const extraLen = Math.max(0, normCandTitle.length - cleanTitle.length - primaryArtist.length);
       score -= Math.min(18, Math.floor(extraLen / 10));
@@ -3358,7 +3358,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
         return jsonResponse({
           available: Boolean(apkAsset?.browser_download_url),
           downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-          version: release.tag_name || 'v2.3.1',
+          version: release.tag_name || 'v2.3.2',
           sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
           tvDownloadUrl: tvApkAsset?.browser_download_url || undefined,
           tvSizeBytes: typeof tvApkAsset?.size === 'number' ? tvApkAsset.size : null,
