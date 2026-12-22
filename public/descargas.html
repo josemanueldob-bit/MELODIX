@@ -34,7 +34,7 @@
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "MeloDix",
-        "softwareVersion": "2.3.1",
+        "softwareVersion": "2.3.3",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Android, Windows, Linux, macOS, iOS, Web",
         "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -1331,7 +1331,7 @@
 
         <div class="dl-panel">
           <div class="dl-panel-head">
-            <h3 id="apk-heading">Descarga MeloDix v2.3.1</h3>
+            <h3 id="apk-heading">Descarga MeloDix v2.3.3</h3>
             <p id="apk-sub">Detectando la mejor versión para tu dispositivo...</p>
           </div>
 
@@ -1406,7 +1406,31 @@
         <div class="changelog">
           <article class="chg-card">
             <div class="chg-top">
-              <span>v2.3.1 · Versión actual</span>
+              <span>v2.3.3 · Versión actual</span>
+              <span>Diciembre 2026</span>
+            </div>
+            <h3>Arranque más rápido en móvil, AutoEQ automático + OPPO Enco Buds Pro y barra más limpia</h3>
+            <ul>
+              <li>Carrera paralela de clientes de YouTube, IDs alternativos, JioSaavn y SoundCloud, prioridad a audio progresivo frente a HLS y buffer inicial más ágil en ExoPlayer (350 ms).</li>
+              <li>Precalentamiento de caché y tokens al abrir la app, pre-resolución ligera de las primeras canciones visibles y caducidad más precisa de URLs de YouTube (4,5 h).</li>
+              <li>Detección automática de auriculares para AutoEQ (sin permisos extra en Android) con el nuevo perfil OPPO Enco Buds Pro y barra de reproducción más limpia con menú «⋯».</li>
+            </ul>
+          </article>
+          <article class="chg-card">
+            <div class="chg-top">
+              <span>v2.3.2</span>
+              <span>Diciembre 2026</span>
+            </div>
+            <h3>DSP nativo en Android, regreso de MeloDix Retro y SoundCloud con Web Audio</h3>
+            <ul>
+              <li>Bass Boost, Claridad vocal, Balance L/R, Modo Mono y Crossfeed suave (700 Hz) ahora funcionan nativamente en ExoPlayer de Android APK.</li>
+              <li>Regresa el widget MeloDix Retro («la máquina») como 4.º widget nativo junto a Studio, Vinilo y Onda.</li>
+              <li>SoundCloud y streams propios pasan por Web Audio en web y PC, priorizando AAC 160 en Wi-Fi con etiqueta real de calidad y perfiles por dispositivo.</li>
+            </ul>
+          </article>
+          <article class="chg-card">
+            <div class="chg-top">
+              <span>v2.3.1</span>
               <span>Diciembre 2026</span>
             </div>
             <h3>Clientes de YouTube sin HTTP 400, copias alternativas y HLS seguro en Android</h3>
@@ -1767,7 +1791,7 @@
           apkState = data;
           var best = getBestDownload();
           if (best) {
-            subEl.textContent = 'Última versión ' + (data.version || 'v2.3.1') + ' lista para tu dispositivo.';
+            subEl.textContent = 'Última versión ' + (data.version || 'v2.3.3') + ' lista para tu dispositivo.';
             heroBtnLabel.textContent = best.label;
             navCta.textContent = best.navLabel;
           } else {
@@ -1819,7 +1843,7 @@
                 return a.name && a.name.toLowerCase().endsWith('.appimage');
               });
               applyReleaseData({
-                version: rel.tag_name || 'v2.3.1',
+                version: rel.tag_name || 'v2.3.3',
                 available: Boolean(apkAsset && apkAsset.browser_download_url),
                 downloadUrl: (apkAsset && apkAsset.browser_download_url) || apkState.downloadUrl,
                 desktopAvailable: Boolean((winAsset && winAsset.browser_download_url) || (linuxAsset && linuxAsset.browser_download_url)),

@@ -1,18 +1,25 @@
 # Historial de cambios de MeloDix
 
+## v2.3.3
+
+### Novedades
+- **Detección automática de auriculares para AutoEQ + OPPO Enco Buds Pro**: En el APK de Android (vía `AudioManager` / `AudioDeviceCallback`, sin permisos extra de Bluetooth) y en navegadores compatibles, MeloDix detecta los cascos Bluetooth, USB o por cable conectados y aplica automáticamente su curva AutoEQ. Incluye el nuevo perfil **OPPO Enco Buds Pro**.
+
+### Mejorado
+- **Arranque mucho más rápido en móvil y Android APK**: Carrera en paralelo desde el primer instante entre los 3 clientes principales de YouTube, IDs alternativos, JioSaavn y SoundCloud (sin esperas en cadena); prioridad a streams progresivos frente a `.m3u8` (ventana de 350 ms); precalentamiento de `visitorData`, `client_id` de SoundCloud (con caché persistente) y `SimpleCache` al abrir la app; reutilización de conexiones HTTP y buffer inicial más ágil en ExoPlayer (350 ms, manteniendo el buffer largo de 90 s); pre-resolución ligera de enlaces en las primeras canciones visibles de Inicio y listas (sin gastar datos descargando audio fuera de Wi-Fi); y caducidad más precisa de URLs firmadas de YouTube (4,5 h).
+- **Barra de reproducción más limpia en escritorio**: Deja visibles solo **Letras**, **Ecualizador**, **Más opciones (`⋯`)** y **Volumen**, agrupando **Cambiar versión o fuente** (con etiqueta de calidad), **Iniciar radio similar**, **Temporizador de apagado** (con punto indicador cuando está activo) y **No me interesa** en un menú desplegable.
+
 ## v2.3.2
 
 ### Novedades
 - **DSP completo nativo en Android (ExoPlayer)**: **Bass Boost**, **Claridad vocal**, **Balance L/R**, **Modo Mono** y **Crossfeed suave** (filtro paso bajo IIR de 700 Hz sin asignaciones de memoria por frame) ahora funcionan directamente dentro del motor nativo `MeloDixMediaService` mediante un `AudioProcessor` estéreo propio y ecualización/bajos integrados. Se mantiene salida PCM compatible (`setEnableFloatOutput(false)`) para evitar fallos del ecualizador en móviles Xiaomi/MIUI/MediaTek.
-- **Detección automática de auriculares para AutoEQ + OPPO Enco Buds Pro**: En el APK de Android (vía `AudioManager` / `AudioDeviceCallback`, sin permisos extra de Bluetooth) y en navegadores compatibles, MeloDix detecta los cascos Bluetooth, USB o por cable conectados y aplica automáticamente su curva AutoEQ. Incluye el nuevo perfil **OPPO Enco Buds Pro**.
 - **Regresa el widget MeloDix Retro («la máquina») en Android**: Restaurado como 4.º widget nativo junto a Studio, Vinilo y Onda, con consola pixel-art verde lima, pantalla CRT, ecualizador segmentado, barra de progreso dorada, cruceta (anterior), botón dorado (reproducir/pausa), avance rápido (siguiente) y vista previa real en el selector.
 - **Controles de sonido rápidos y perfiles por dispositivo**: Nuevos mandos de **Bass Boost**, **Claridad vocal**, **Balance L/R**, **Modo Mono**, **Crossfeed suave** para auriculares y combos con un toque (**Auriculares**, **Coche**, **Altavoz**, **Noche** + perfiles propios guardables).
 - **Etiqueta real de calidad en el reproductor**: Muestra exactamente qué formato está sonando (`AAC 320`, `AAC 160 · SC`, `MP3 · SC`, `YT Audio`) y avisa en ámbar si la calidad se ajustó temporalmente por cobertura o cortes de red.
-- **Selector manual «Cambiar versión o fuente»**: Nuevo acceso dentro del menú **Más opciones (`⋯`)** de la barra de reproducción que consulta en paralelo YouTube Music, YouTube, JioSaavn, SoundCloud y Audius y te deja cambiar de versión o fuente en un toque manteniendo el segundo exacto de reproducción.
+- **Selector manual «Cambiar versión o fuente»**: Consulta en paralelo YouTube Music, YouTube, JioSaavn, SoundCloud y Audius y te deja cambiar de versión o fuente en un toque manteniendo el segundo exacto de reproducción.
 - **Ruta `/api/music/sources` en servidor**: Devuelve candidatos verificados y etiquetados (`Audio de estudio`, `Stream directo`, `Videoclip`, `Letra`) filtrando covers, karaoke, instrumentales, directos y remixes no solicitados.
 
 ### Mejorado
-- **Barra de reproducción más limpia en escritorio**: Deja visibles solo **Letras**, **Ecualizador**, **Más opciones (`⋯`)** y **Volumen**, agrupando **Cambiar versión o fuente** (con etiqueta de calidad), **Iniciar radio similar**, **Temporizador de apagado** (con punto indicador cuando está activo) y **No me interesa** en un menú desplegable.
 - **Procesamiento real de audio en SoundCloud y streams propios (web y PC)**: El ecualizador de 10 bandas, AutoEQ, Bass Boost, Claridad vocal, Balance L/R, Mono, Crossfeed, limitador, nivelado de volumen, salto de silencios y visualizador ahora actúan también sobre `/api/music/sc-stream` y `/api/music/stream` en escritorio y web (en navegador móvil se mantiene salida directa para proteger el segundo plano).
 - **Mayor bitrate real en Wi-Fi**: Prioriza `AAC 160` en SoundCloud (`hls` MP4 `sq`) por encima de MP3 estándar cuando hay buena conexión, manteniendo el formato más ligero solo en ahorro de datos o mala cobertura.
 - **Prioridad al audio de estudio frente a videoclips**: Tanto la resolución automática (`/api/music/resolve`) como las alternativas priorizan canales `Topic` y pistas `Official Audio` / `Audio Oficial` por encima de videoclips con intros habladas.

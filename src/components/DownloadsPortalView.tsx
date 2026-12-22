@@ -42,7 +42,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v2.3.2',
+  version: 'v2.3.3',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -61,14 +61,23 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v2.3.2 · Versión actual',
+    version: 'v2.3.3 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Arranque mucho más rápido en móvil, AutoEQ automático + OPPO Enco Buds Pro y barra más limpia',
+    bullets: [
+      'Arranque más rápido en móvil y Android APK: carrera paralela entre clientes de YouTube, IDs alternativos, JioSaavn y SoundCloud, prioridad a audio progresivo frente a HLS (ventana de 350 ms), precalentamiento en segundo plano, reutilización HTTP y buffer inicial de 350 ms en ExoPlayer.',
+      'Pre-resolución ligera de enlaces en las primeras canciones visibles de Inicio y listas (sin gastar datos fuera de Wi-Fi) y caducidad más precisa de URLs firmadas de YouTube (4,5 h).',
+      'Detección automática de auriculares Bluetooth/USB/cable para AutoEQ en Android (sin permisos extra) y navegadores compatibles, junto al nuevo perfil OPPO Enco Buds Pro.',
+      'Barra de reproducción más limpia en escritorio: Letras, Ecualizador, Volumen y menú «⋯» con fuente/calidad, radio similar, temporizador y «No me interesa».',
+    ],
+  },
+  {
+    version: 'v2.3.2',
     date: 'Diciembre 2026',
     title: 'DSP nativo en Android, regreso de MeloDix Retro, selector de fuente y SoundCloud con Web Audio',
     bullets: [
       'Bass Boost, Claridad vocal, Balance L/R, Modo Mono y Crossfeed suave (filtro paso bajo 700 Hz) ahora funcionan también de forma nativa en el motor ExoPlayer de Android APK.',
-      'Detección automática de auriculares Bluetooth/USB para AutoEQ en Android (sin permisos extra) con botón de auto-aplicar y nuevo perfil OPPO Enco Buds Pro.',
       'Regresa el widget MeloDix Retro («la máquina») como 4.º widget nativo en Android junto a Studio, Vinilo y Onda.',
-      'Barra de reproducción más limpia: Letras, Ecualizador, Volumen y menú «⋯» con fuente/calidad, radio similar, temporizador y «No me interesa».',
       'SoundCloud (/api/music/sc-stream) y streams propios pasan por el motor Web Audio real en web y PC, priorizando AAC 160 en Wi-Fi y mostrando la etiqueta real de calidad.',
       'Perfiles de audio por dispositivo (Auriculares, Coche, Altavoz, Noche + perfiles propios), coincidencia exacta reforzada en SoundCloud/Audius (22–25 s) y salto de silencios inicial/final.',
     ],

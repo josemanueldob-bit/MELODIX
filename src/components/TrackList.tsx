@@ -39,7 +39,7 @@ interface TrackListProps {
   activeView: NavView;
   searchQuery: string;
   onPlayTrack: (track: Track, openLyrics?: boolean) => void;
-  onPrefetchTrack?: (track: Track) => void;
+  onPrefetchTrack?: (track: Track, allowAudioBytes?: boolean) => void;
   onToggleFavorite: (trackId: string) => void;
   onOpenAddToPlaylist: (track: Track) => void;
   onRemoveFromPlaylist?: (trackId: string) => void;
@@ -108,6 +108,19 @@ export function TrackList({
     sync();
     return subscribeOfflineCache(sync);
   }, []);
+
+  // Silently warm URL resolution (metadata only) for the top 3 visible stream tracks
+  useEffect(() => {
+    if (!onPrefetchTrack || tracks.length === 0) return;
+    const candidates = tracks.filter((t) => t.sourceType === 'stream' && !t.streamUrl).slice(0, 3);
+    if (candidates.length === 0) return;
+    const timer = window.setTimeout(() => {
+      for (const t of candidates) {
+        onPrefetchTrack(t, false);
+      }
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [tracks, onPrefetchTrack]);
 
   const clearPressTimer = () => {
     if (pressTimerRef.current !== null) {

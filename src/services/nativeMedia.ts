@@ -82,6 +82,7 @@ interface CapacitorMediaPlugin {
   getConnectedAudioOutputs?: () =>
     | Promise<{ devices?: ConnectedAudioOutput[] }>
     | { devices?: ConnectedAudioOutput[] };
+  warmup?: () => Promise<void> | void;
   installApkUpdate?: (opts: {
     url: string;
     filename?: string;
@@ -320,6 +321,12 @@ export async function detectBrowserAudioOutputs(): Promise<ConnectedAudioOutput[
   } catch {
     return [];
   }
+}
+
+export function warmupNativeAudioEngine(): void {
+  const plugin = getNativeMediaPlugin();
+  if (typeof plugin?.warmup !== 'function') return;
+  safeInvokePlugin(() => plugin.warmup?.());
 }
 
 export function canUseNativeApkUpdater(): boolean {

@@ -137,6 +137,7 @@ import {
   registerNativeMediaHandler,
   subscribeNativeAudioOutputs,
   syncNativeMediaSession,
+  warmupNativeAudioEngine,
   type ConnectedAudioOutput,
 } from './services/nativeMedia';
 import {
@@ -285,6 +286,7 @@ const LEGACY_STORAGE_KEY = 'sonata_libre_state_v1';
 const RESOLVED_CACHE_STORAGE_KEY = 'melodix_resolved_cache_v3';
 const RESOLVED_CACHE_MAX_ENTRIES = 500;
 const RESOLVED_STREAM_TTL_MS = 12 * 60 * 60 * 1000;
+const RESOLVED_YT_STREAM_TTL_MS = 4.5 * 60 * 60 * 1000;
 const RESOLVED_YT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
 interface StoredResolvedEntry {
@@ -324,7 +326,10 @@ function loadInitialResolvedCache(): Map<string, Partial<Track>> {
               ),
             )
           : undefined;
-      const streamUrl = age < RESOLVED_STREAM_TTL_MS && entry.streamUrl ? entry.streamUrl : undefined;
+      const isSignedYtStream =
+        typeof entry.streamUrl === 'string' && /googlevideo\.com/i.test(entry.streamUrl);
+      const streamTtl = isSignedYtStream ? RESOLVED_YT_STREAM_TTL_MS : RESOLVED_STREAM_TTL_MS;
+      const streamUrl = age < streamTtl && entry.streamUrl ? entry.streamUrl : undefined;
       if (!ytVideoId && !streamUrl && (!altYtVideoIds || altYtVideoIds.length === 0)) continue;
       map.set(id, {
         ...(ytVideoId ? { ytVideoId } : {}),
@@ -3665,12 +3670,17 @@ export default function App() {
       engine.loadTrack(initialCueTrack, false);
     }
 
-    // Pre-warm YouTube IFrame API after the startup splash has settled so animation stays smooth
+    // Pre-warm YouTube IFrame API (web/desktop) or native ExoPlayer cache + auth tokens (Android APK)
     const prewarmTimer = !isCapacitorNative()
       ? window.setTimeout(() => {
           engineRef.current?.prewarmYouTube();
         }, 1800)
-      : null;
+      : window.setTimeout(() => {
+          warmupNativeAudioEngine();
+          void import('./services/standaloneApi')
+            .then((mod) => mod.warmupStandaloneAudio())
+            .catch(() => {});
+        }, 350);
 
     return () => {
       if (prewarmTimer !== null) {
@@ -3834,7 +3844,8 @@ export default function App() {
           .then((data) => applyDirectPatch(data))
           .then(async (patched) => {
             if (patched) return patched;
-            // Fallback to full verified multi-provider search so native ExoPlayer still gets a stream if primary YT ID fails
+            // On standalone Android APK, /api/music/yt-stream already raced primary YT, alt IDs, JioSaavn & SoundCloud in parallel.
+            if (native) return null;
             const fallbackParams = new URLSearchParams({
               title: track.title,
               artist: track.artist,
@@ -3942,20 +3953,31 @@ export default function App() {
       if (effectiveTrack.ytVideoId) {
         if (streamLookupTriedRef.current.has(effectiveTrack.id)) return;
         streamLookupTriedRef.current.add(effectiveTrack.id);
-        // Silently resolve direct MP4/AAC backup (adaptive bitrate for Wi-Fi vs cellular)
-        const params = new URLSearchParams({
-          title: effectiveTrack.title,
-          artist: effectiveTrack.artist,
-          prefer: 'stream',
-          quality: getNetworkQualityInfo().effectiveQuality,
-        });
-        if (effectiveTrack.durationSec > 45) {
-          params.set('duration', String(Math.round(effectiveTrack.durationSec)));
-        }
-        if (effectiveTrack.collaborators && effectiveTrack.collaborators.length > 0) {
-          params.set('collab', effectiveTrack.collaborators.join(','));
-        }
-        void fetch(`/api/music/resolve?${params.toString()}`)
+        const net = getNetworkQualityInfo();
+        const useFastYtRace = isCapacitorNative();
+        const endpoint = useFastYtRace
+          ? `/api/music/yt-stream?${new URLSearchParams({
+              videoId: effectiveTrack.ytVideoId,
+              ...(effectiveTrack.altYtVideoIds && effectiveTrack.altYtVideoIds.length > 0
+                ? { altVideoIds: effectiveTrack.altYtVideoIds.join(',') }
+                : {}),
+              title: effectiveTrack.title,
+              artist: effectiveTrack.artist,
+              bitrate: String(net.recommendedBitrateKbps),
+            }).toString()}`
+          : `/api/music/resolve?${new URLSearchParams({
+              title: effectiveTrack.title,
+              artist: effectiveTrack.artist,
+              prefer: 'stream',
+              quality: net.effectiveQuality,
+              ...(effectiveTrack.durationSec > 45
+                ? { duration: String(Math.round(effectiveTrack.durationSec)) }
+                : {}),
+              ...(effectiveTrack.collaborators && effectiveTrack.collaborators.length > 0
+                ? { collab: effectiveTrack.collaborators.join(',') }
+                : {}),
+            }).toString()}`;
+        void fetch(endpoint)
           .then((res) => (res.ok ? res.json() : null))
           .then((resolved: { streamUrl?: string; streamUserAgent?: string; durationSec?: number; formatLabel?: string; sampleRateLabel?: string } | null) => {
             if (!resolved?.streamUrl) {
@@ -4205,26 +4227,34 @@ export default function App() {
     [fetchResolvedTrackPatch, prefetchTrack],
   );
 
-  // Lightly warm only the top visible home track on Wi-Fi / good signal to save battery and mobile data
+  // Pre-warm URL metadata for top visible home tracks (tiny JSON) and audio bytes only on Wi-Fi/good signal
   useEffect(() => {
     if (!homeFeed) return;
-    if (!shouldAllowTempPreload()) return;
     const net = getNetworkQualityInfo();
-    if (net.isSlowOrMetered) return;
-    const firstStream = [
+    const visibleStreams = [
       ...(homeFeed.featured ? [homeFeed.featured] : []),
-      ...homeFeed.moreForYou.slice(0, 1),
-      ...homeFeed.charts.slice(0, 1),
-    ].find((t) => t.sourceType === 'stream');
-    if (!firstStream) return;
+      ...homeFeed.moreForYou.slice(0, 2),
+      ...homeFeed.charts.slice(0, 2),
+    ]
+      .filter((t) => t.sourceType === 'stream')
+      .slice(0, 3);
+    if (visibleStreams.length === 0) return;
 
     const timer = window.setTimeout(() => {
-      if (firstStream.streamUrl) {
-        engineRef.current?.preloadTrack(firstStream);
-      } else {
-        prefetchTrack(firstStream);
-      }
-    }, 1200);
+      const canPreloadAudio = shouldAllowTempPreload() && !net.isSlowOrMetered;
+      visibleStreams.forEach((t, idx) => {
+        if (idx === 0 && canPreloadAudio) {
+          if (t.streamUrl) {
+            engineRef.current?.preloadTrack(t);
+          } else {
+            prefetchTrack(t, true);
+          }
+        } else if (!t.streamUrl) {
+          // Lightweight URL-only pre-resolve so tapping any top song starts immediately
+          prefetchTrack(t, false);
+        }
+      });
+    }, 900);
 
     return () => window.clearTimeout(timer);
   }, [homeFeed, prefetchTrack]);

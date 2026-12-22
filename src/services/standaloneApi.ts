@@ -742,6 +742,38 @@ interface ScTrackRaw {
   media?: { transcodings?: ScTranscodingRaw[] };
 }
 
+const SC_CLIENT_ID_KEY = 'melodix_sc_client_id_v1';
+const YT_VISITOR_DATA_KEY = 'melodix_yt_visitor_data_v1';
+
+function readPersistedToken(key: string): { value: string; expiresAt: number } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { value?: unknown; expiresAt?: unknown };
+    if (
+      typeof parsed.value === 'string' &&
+      parsed.value.length > 8 &&
+      typeof parsed.expiresAt === 'number' &&
+      parsed.expiresAt > Date.now()
+    ) {
+      return { value: parsed.value, expiresAt: parsed.expiresAt };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+function writePersistedToken(key: string, value: string, expiresAt: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify({ value, expiresAt }));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 let cachedScClientId: { value: string; expiresAt: number } | null = null;
 let scClientIdInFlight: Promise<string | null> | null = null;
 
@@ -794,6 +826,9 @@ function pickBestScTranscodingLocal(track: ScTrackRaw): ScTranscodingRaw | null 
 }
 
 async function getSoundCloudClientIdLocal(forceRefresh = false): Promise<string | null> {
+  if (!forceRefresh && !cachedScClientId) {
+    cachedScClientId = readPersistedToken(SC_CLIENT_ID_KEY);
+  }
   if (!forceRefresh && cachedScClientId && cachedScClientId.expiresAt > Date.now()) {
     return cachedScClientId.value;
   }
@@ -801,14 +836,16 @@ async function getSoundCloudClientIdLocal(forceRefresh = false): Promise<string 
 
   const task = (async (): Promise<string | null> => {
     try {
-      const html = await httpText('https://soundcloud.com', { timeoutMs: 4200 });
+      const html = await httpText('https://soundcloud.com', { timeoutMs: 3200 });
       const jsUrls = Array.from(html.matchAll(/https:\/\/a-v2\.sndcdn\.com\/assets\/[^"]+\.js/g)).map((m) => m[0]);
       for (const jsUrl of jsUrls.slice(-5).reverse()) {
         try {
-          const js = await httpText(jsUrl, { timeoutMs: 3600 });
+          const js = await httpText(jsUrl, { timeoutMs: 2600 });
           const match = js.match(/client_id:"([a-zA-Z0-9]{20,40})"/);
           if (match?.[1]) {
-            cachedScClientId = { value: match[1], expiresAt: Date.now() + 12 * 60 * 60 * 1000 };
+            const expiresAt = Date.now() + 12 * 60 * 60 * 1000;
+            cachedScClientId = { value: match[1], expiresAt };
+            writePersistedToken(SC_CLIENT_ID_KEY, match[1], expiresAt);
             return match[1];
           }
         } catch {
@@ -1088,6 +1125,64 @@ const saavnResolveInFlight = new Map<
 const resolveApiCache = new Map<string, { payload: unknown; expiresAt: number }>();
 const resolveApiInFlight = new Map<string, Promise<unknown>>();
 
+function isHlsStreamUrl(url: string | undefined): boolean {
+  return Boolean(url && /\.m3u8(?:$|\?)/i.test(url));
+}
+
+/**
+ * Returns the first progressive (non-HLS) result immediately.
+ * If an HLS manifest wins first, grants progressive racers a short grace window (350 ms)
+ * so ExoPlayer avoids the extra manifest + segment round-trip whenever possible.
+ */
+function firstProgressiveOrFast<T>(
+  promises: Array<Promise<T | null>>,
+  getUrl: (item: T) => string | undefined,
+  graceMs = 350,
+): Promise<T | null> {
+  if (promises.length === 0) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let remaining = promises.length;
+    let settled = false;
+    let hlsFallback: T | null = null;
+    let graceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = (val: T | null) => {
+      if (settled) return;
+      settled = true;
+      if (graceTimer !== null) {
+        clearTimeout(graceTimer);
+        graceTimer = null;
+      }
+      resolve(val);
+    };
+
+    for (const p of promises) {
+      p.then(
+        (value) => {
+          if (settled) return;
+          if (value !== null) {
+            if (!isHlsStreamUrl(getUrl(value))) {
+              finish(value);
+              return;
+            }
+            if (!hlsFallback) {
+              hlsFallback = value;
+              graceTimer = setTimeout(() => finish(hlsFallback), graceMs);
+            }
+          }
+          remaining -= 1;
+          if (remaining === 0) finish(hlsFallback);
+        },
+        () => {
+          if (settled) return;
+          remaining -= 1;
+          if (remaining === 0) finish(hlsFallback);
+        },
+      );
+    }
+  });
+}
+
 function firstNonNull<T>(promises: Array<Promise<T | null>>): Promise<T | null> {
   if (promises.length === 0) return Promise.resolve(null);
   return new Promise((resolve) => {
@@ -1300,7 +1395,9 @@ function refreshYouTubeVisitorData(): void {
       );
       const vid = res?.responseContext?.visitorData?.trim();
       if (vid && vid.length > 10) {
-        cachedYtVisitorData = { value: vid, expiresAt: Date.now() + 30 * 60 * 1000 };
+        const expiresAt = Date.now() + 30 * 60 * 1000;
+        cachedYtVisitorData = { value: vid, expiresAt };
+        writePersistedToken(YT_VISITOR_DATA_KEY, vid, expiresAt);
         return vid;
       }
       return null;
@@ -1313,6 +1410,9 @@ function refreshYouTubeVisitorData(): void {
 }
 
 function getYouTubeVisitorDataCached(): string | null {
+  if (!cachedYtVisitorData) {
+    cachedYtVisitorData = readPersistedToken(YT_VISITOR_DATA_KEY);
+  }
   if (cachedYtVisitorData && cachedYtVisitorData.expiresAt > Date.now()) {
     return cachedYtVisitorData.value;
   }
@@ -1370,7 +1470,7 @@ async function fetchInnerTubeAudioWithClient(
         contentCheckOk: true,
         racyCheckOk: true,
       },
-      timeoutMs: 3200,
+      timeoutMs: 2200,
     });
 
     if (payload.playabilityStatus?.status !== 'OK') return null;
@@ -1489,17 +1589,25 @@ async function resolveYouTubeAudioStream(
 
   const task = (async (): Promise<ResolvedStreamResult | null> => {
     try {
-      // Try primary VR + modern iOS clients in parallel, then Android 20.x / VR 1.60 / MWEB fallbacks
-      let result = await firstNonNull([
-        fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[0], targetBitrateKbps, preferCodec),
-        fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[1], targetBitrateKbps, preferCodec),
-      ]);
-      if (!result) {
-        result = await firstNonNull([
+      // Race top 3 modern clients in parallel (VR 1.61 + iOS 20.10 + Android 20.10), preferring progressive over HLS
+      let result = await firstProgressiveOrFast(
+        [
+          fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[0], targetBitrateKbps, preferCodec),
+          fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[1], targetBitrateKbps, preferCodec),
           fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[2], targetBitrateKbps, preferCodec),
-          fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[3], targetBitrateKbps, preferCodec),
-          fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[4], targetBitrateKbps, preferCodec),
-        ]);
+        ],
+        (r) => r.url,
+        320,
+      );
+      if (!result) {
+        result = await firstProgressiveOrFast(
+          [
+            fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[3], targetBitrateKbps, preferCodec),
+            fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[4], targetBitrateKbps, preferCodec),
+          ],
+          (r) => r.url,
+          320,
+        );
       }
       if (!result?.url) return null;
 
@@ -1509,7 +1617,7 @@ async function resolveYouTubeAudioStream(
       }
       ytStreamCache.set(cacheKey, {
         result,
-        expiresAt: Date.now() + 90 * 60 * 1000,
+        expiresAt: Date.now() + 3 * 60 * 60 * 1000,
       });
       return result;
     } finally {
@@ -1787,17 +1895,21 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
 
     const racers: Array<Promise<ResolvedStreamResult | null>> = [];
     if (prefer !== 'saavn') {
-      racers.push(resolveYtWithAlts());
+      // Launch primary YT ID and alt IDs immediately in parallel (no sequential stall)
+      racers.push(resolveYouTubeAudioStream(videoId, force, targetBitrate, preferCodec));
+      for (const altId of altVideoIds.slice(0, 2)) {
+        racers.push(resolveYouTubeAudioStream(altId, force, targetBitrate, preferCodec));
+      }
     }
     if (title && artist && prefer !== 'yt') {
-      racers.push(findExactSaavnStream(title, artist, 2600, force));
-      racers.push(findExactSoundCloudDirectStream(title, artist, undefined, 3200));
+      racers.push(findExactSaavnStream(title, artist, 2200, force));
+      racers.push(findExactSoundCloudDirectStream(title, artist, undefined, 2500));
     }
     if (racers.length === 0) {
       racers.push(resolveYtWithAlts());
     }
 
-    const winner = await firstNonNull(racers);
+    const winner = await firstProgressiveOrFast(racers, (r) => r.url, 350);
     if (!winner?.url) return jsonResponse({ error: 'No disponible' }, 404);
     return jsonResponse({
       streamUrl: winner.url,
@@ -1949,13 +2061,17 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
             };
           });
 
-        // Return the first branch that yields a playable direct streamUrl immediately
-        const fastWinner = await firstNonNull<Record<string, unknown>>([
-          saavnPromise.then((res) => (res?.streamUrl ? res : null)),
-          scPromise.then((res) => (res?.streamUrl ? res : null)),
-          ytChainPromise.then((res) => (res?.streamUrl ? res : null)),
-          audPromise.then((res) => (res?.streamUrl ? res : null)),
-        ]);
+        // Return the first branch that yields a playable direct streamUrl (preferring progressive over HLS)
+        const fastWinner = await firstProgressiveOrFast<Record<string, unknown>>(
+          [
+            saavnPromise.then((res) => (res?.streamUrl ? res : null)),
+            scPromise.then((res) => (res?.streamUrl ? res : null)),
+            ytChainPromise.then((res) => (res?.streamUrl ? res : null)),
+            audPromise.then((res) => (res?.streamUrl ? res : null)),
+          ],
+          (r) => (typeof r.streamUrl === 'string' ? r.streamUrl : undefined),
+          350,
+        );
 
         const finalPayload =
           fastWinner ??
@@ -1971,7 +2087,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
           }
           resolveApiCache.set(cacheKey, {
             payload: finalPayload,
-            expiresAt: Date.now() + 45 * 60 * 1000,
+            expiresAt: Date.now() + 90 * 60 * 1000,
           });
         }
         return finalPayload;
@@ -3358,7 +3474,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
         return jsonResponse({
           available: Boolean(apkAsset?.browser_download_url),
           downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-          version: release.tag_name || 'v2.3.2',
+          version: release.tag_name || 'v2.3.3',
           sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
           tvDownloadUrl: tvApkAsset?.browser_download_url || undefined,
           tvSizeBytes: typeof tvApkAsset?.size === 'number' ? tvApkAsset.size : null,
@@ -3479,4 +3595,22 @@ export function installStandaloneApiInterceptor(): void {
     }
     return getOriginalFetch()(input, init);
   };
+}
+
+let standaloneWarmupDone = false;
+
+/**
+ * Pre-warms YouTube visitorData and SoundCloud client_id in parallel after app mount
+ * so the very first track tapped on Android starts without cold-token latency.
+ */
+export function warmupStandaloneAudio(): void {
+  if (standaloneWarmupDone || typeof window === 'undefined' || !isCapacitorNative()) return;
+  standaloneWarmupDone = true;
+  if (!cachedYtVisitorData) {
+    cachedYtVisitorData = readPersistedToken(YT_VISITOR_DATA_KEY);
+  }
+  if (!cachedYtVisitorData || cachedYtVisitorData.expiresAt <= Date.now()) {
+    refreshYouTubeVisitorData();
+  }
+  void getSoundCloudClientIdLocal(false).catch(() => {});
 }
