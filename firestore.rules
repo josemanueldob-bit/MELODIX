@@ -25,6 +25,24 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isVerifiedUser() {
+      return isSignedIn()
+        && 'email_verified' in request.auth.token
+        && request.auth.token.email_verified == true;
+    }
+
+    function isSafeUrlOrEmpty(url, maxLen) {
+      return url is string
+        && url.size() <= maxLen
+        && (url.size() == 0 || url.matches('^(https?://[^\\s]+|/[^\\s/][^\\s]*)$'));
+    }
+
+    function isSafePhotoUrlOrEmpty(url, maxLen) {
+      return url is string
+        && url.size() <= maxLen
+        && (url.size() == 0 || url.matches('^https?://[^\\s]+$'));
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -68,8 +86,8 @@ service cloud.firestore {
         && t.sampleRateLabel is string && t.sampleRateLabel.size() <= 60
         && (!('canonicalId' in t) || (t.canonicalId is string && t.canonicalId.size() <= 128))
         && (!('artistBrowseId' in t) || (t.artistBrowseId is string && t.artistBrowseId.size() <= 120))
-        && (!('coverUrl' in t) || (t.coverUrl is string && t.coverUrl.size() <= 600))
-        && (!('streamUrl' in t) || (t.streamUrl is string && t.streamUrl.size() <= 800))
+        && (!('coverUrl' in t) || isSafeUrlOrEmpty(t.coverUrl, 600))
+        && (!('streamUrl' in t) || isSafeUrlOrEmpty(t.streamUrl, 800))
         && (!('ytVideoId' in t) || (t.ytVideoId is string && t.ytVideoId.size() <= 40))
         && (!('streamProvider' in t) || (t.streamProvider is string && t.streamProvider.size() <= 40))
         && (!('isPreview' in t) || t.isPreview is bool)
@@ -253,7 +271,7 @@ service cloud.firestore {
         && data.name.size() <= 100
         && data.description is string
         && data.description.size() <= 240
-        && (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 600))
+        && (!('coverUrl' in data) || isSafeUrlOrEmpty(data.coverUrl, 600))
         && data.trackIds is list
         && data.trackIds.size() <= 500
         && (data.trackIds.size() == 0 || data.trackIds[0] is string)
@@ -313,8 +331,8 @@ service cloud.firestore {
         && data.isFavorite is bool
         && data.updatedAt is timestamp
         && (!('artistBrowseId' in data) || (data.artistBrowseId is string && data.artistBrowseId.size() <= 120))
-        && (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 600))
-        && (!('streamUrl' in data) || (data.streamUrl is string && data.streamUrl.size() <= 800))
+        && (!('coverUrl' in data) || isSafeUrlOrEmpty(data.coverUrl, 600))
+        && (!('streamUrl' in data) || isSafeUrlOrEmpty(data.streamUrl, 800))
         && (!('ytVideoId' in data) || (data.ytVideoId is string && data.ytVideoId.size() <= 40));
     }
 
@@ -379,7 +397,7 @@ service cloud.firestore {
         && data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 200
         && data.album is string && data.album.size() <= 200
         && data.genre is string && data.genre.size() <= 80
-        && (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 600))
+        && (!('coverUrl' in data) || isSafeUrlOrEmpty(data.coverUrl, 600))
         && data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 36000
         && data.listenedSec is number && data.listenedSec >= 1 && data.listenedSec <= 7200
         && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
@@ -416,7 +434,7 @@ service cloud.firestore {
         && data.ownerId == request.auth.uid
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && (!('browseId' in data) || (data.browseId is string && data.browseId.size() <= 120))
-        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 600))
+        && (!('avatarUrl' in data) || isSafeUrlOrEmpty(data.avatarUrl, 600))
         && (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 120))
         && data.followedAtMs is number && data.followedAtMs > 0
         && data.createdAt is timestamp
@@ -429,7 +447,7 @@ service cloud.firestore {
         && data.code is string && data.code == code && data.code.size() >= 4 && data.code.size() <= 32
         && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
-        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 600))
+        && (!('photoUrl' in data) || isSafePhotoUrlOrEmpty(data.photoUrl, 600))
         && data.updatedAt is timestamp;
     }
 
@@ -439,7 +457,7 @@ service cloud.firestore {
         && data.id is string && data.id == emailHash && data.id.size() == 64 && data.id.matches('^[a-f0-9]{64}$')
         && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
-        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 600))
+        && (!('photoUrl' in data) || isSafePhotoUrlOrEmpty(data.photoUrl, 600))
         && data.updatedAt is timestamp;
     }
 
@@ -452,8 +470,8 @@ service cloud.firestore {
         && data.id == data.fromUid + '__' + data.toUid
         && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 80
         && data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 80
-        && (!('fromPhotoUrl' in data) || (data.fromPhotoUrl is string && data.fromPhotoUrl.size() <= 600))
-        && (!('toPhotoUrl' in data) || (data.toPhotoUrl is string && data.toPhotoUrl.size() <= 600))
+        && (!('fromPhotoUrl' in data) || isSafePhotoUrlOrEmpty(data.fromPhotoUrl, 600))
+        && (!('toPhotoUrl' in data) || isSafePhotoUrlOrEmpty(data.toPhotoUrl, 600))
         && data.status in ['pending', 'accepted', 'declined']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -470,8 +488,8 @@ service cloud.firestore {
         && data.memberUids[0] == data.uid1 && data.memberUids[1] == data.uid2
         && data.user1Name is string && data.user1Name.size() >= 1 && data.user1Name.size() <= 80
         && data.user2Name is string && data.user2Name.size() >= 1 && data.user2Name.size() <= 80
-        && (!('user1PhotoUrl' in data) || (data.user1PhotoUrl is string && data.user1PhotoUrl.size() <= 600))
-        && (!('user2PhotoUrl' in data) || (data.user2PhotoUrl is string && data.user2PhotoUrl.size() <= 600))
+        && (!('user1PhotoUrl' in data) || isSafePhotoUrlOrEmpty(data.user1PhotoUrl, 600))
+        && (!('user2PhotoUrl' in data) || isSafePhotoUrlOrEmpty(data.user2PhotoUrl, 600))
         && data.createdBy is string && (data.createdBy == data.uid1 || data.createdBy == data.uid2)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -488,7 +506,7 @@ service cloud.firestore {
         && data.fromUid != data.toUid
         && data.id == data.toUid + '__' + data.kind + '__' + data.targetId
         && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 80
-        && (!('fromPhotoUrl' in data) || (data.fromPhotoUrl is string && data.fromPhotoUrl.size() <= 600))
+        && (!('fromPhotoUrl' in data) || isSafePhotoUrlOrEmpty(data.fromPhotoUrl, 600))
         && data.role in ['participant', 'editor', 'viewer']
         && data.status in ['pending', 'accepted', 'declined']
         && data.createdAt is timestamp
@@ -503,14 +521,14 @@ service cloud.firestore {
         && data.description is string && data.description.size() <= 240
         && isValidId(data.ownerId)
         && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
-        && (!('ownerPhotoUrl' in data) || (data.ownerPhotoUrl is string && data.ownerPhotoUrl.size() <= 600))
+        && (!('ownerPhotoUrl' in data) || isSafePhotoUrlOrEmpty(data.ownerPhotoUrl, 600))
         && data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 30
         && data.ownerId in data.memberUids
         && data.allowMemberReorder is bool
         && data.allowMemberDelete is bool
         && data.allowMemberInvite is bool
         && data.trackCount is number && data.trackCount >= 0 && data.trackCount <= 500
-        && (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 600))
+        && (!('coverUrl' in data) || isSafeUrlOrEmpty(data.coverUrl, 600))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -520,7 +538,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'role', 'joinedAt'])
         && isValidId(data.uid) && data.uid == memberUid
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
-        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 600))
+        && (!('photoUrl' in data) || isSafePhotoUrlOrEmpty(data.photoUrl, 600))
         && data.role in ['owner', 'editor', 'viewer']
         && data.joinedAt is timestamp;
     }
@@ -535,7 +553,7 @@ service cloud.firestore {
         && data.orderIndex is number && data.orderIndex >= 0 && data.orderIndex <= 1000000
         && isValidId(data.addedByUid)
         && data.addedByName is string && data.addedByName.size() >= 1 && data.addedByName.size() <= 80
-        && (!('addedByPhotoUrl' in data) || (data.addedByPhotoUrl is string && data.addedByPhotoUrl.size() <= 600))
+        && (!('addedByPhotoUrl' in data) || isSafePhotoUrlOrEmpty(data.addedByPhotoUrl, 600))
         && data.addedAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -547,7 +565,7 @@ service cloud.firestore {
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && isValidId(data.ownerId)
         && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
-        && (!('ownerPhotoUrl' in data) || (data.ownerPhotoUrl is string && data.ownerPhotoUrl.size() <= 600))
+        && (!('ownerPhotoUrl' in data) || isSafePhotoUrlOrEmpty(data.ownerPhotoUrl, 600))
         && data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 25
         && data.ownerId in data.memberUids
         && (!('sourcePlaylistId' in data) || (isValidId(data.sourcePlaylistId)))
@@ -570,7 +588,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'role', 'isOnline', 'lastSeen', 'lastSeenMs'])
         && isValidId(data.uid) && data.uid == participantUid
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
-        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 600))
+        && (!('photoUrl' in data) || isSafePhotoUrlOrEmpty(data.photoUrl, 600))
         && data.role in ['host', 'guest']
         && data.isOnline is bool
         && data.lastSeen is timestamp
@@ -587,7 +605,7 @@ service cloud.firestore {
         && data.orderIndex is number && data.orderIndex >= 0 && data.orderIndex <= 1000000
         && isValidId(data.addedByUid)
         && data.addedByName is string && data.addedByName.size() >= 1 && data.addedByName.size() <= 80
-        && (!('addedByPhotoUrl' in data) || (data.addedByPhotoUrl is string && data.addedByPhotoUrl.size() <= 600))
+        && (!('addedByPhotoUrl' in data) || isSafePhotoUrlOrEmpty(data.addedByPhotoUrl, 600))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -784,36 +802,36 @@ service cloud.firestore {
       allow get: if isValidId(code) && isSignedIn();
       allow list: if false;
       allow create: if isValidId(code)
-        && isSignedIn()
+        && isVerifiedUser()
         && isValidFriendCode(incoming(), code)
         && incoming().uid == request.auth.uid
         && incoming().updatedAt == request.time;
       allow update: if isValidId(code)
-        && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid))
+        && (isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid))
         && isValidFriendCode(incoming(), code)
         && incoming().uid == existing().uid
         && incoming().code == existing().code
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'updatedAt']);
-      allow delete: if isValidId(code) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow delete: if isValidId(code) && (isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid));
     }
 
     match /emailHandles/{emailHash} {
       allow get: if isValidId(emailHash) && isSignedIn();
       allow list: if false;
       allow create: if isValidId(emailHash)
-        && isSignedIn()
+        && isVerifiedUser()
         && isValidEmailHandle(incoming(), emailHash)
         && incoming().uid == request.auth.uid
         && incoming().updatedAt == request.time;
       allow update: if isValidId(emailHash)
-        && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid))
+        && (isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid))
         && isValidEmailHandle(incoming(), emailHash)
         && incoming().uid == existing().uid
         && incoming().id == existing().id
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'updatedAt']);
-      allow delete: if isValidId(emailHash) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow delete: if isValidId(emailHash) && (isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid));
     }
 
     match /friendRequests/{requestId} {

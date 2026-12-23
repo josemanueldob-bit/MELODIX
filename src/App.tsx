@@ -105,6 +105,13 @@ import {
   type SharedPlaylistPayload,
 } from './utils/shareLinks';
 import {
+  buildDirectStreamResolveUrl,
+  isHiddenDocument,
+  mergeResolvedStreamPatch,
+  stripUnplayableSignedYtUrl,
+  type ResolvedStreamPayload,
+} from './utils/streamResolve';
+import {
   FIREBASE_DATABASE_ID,
   FIREBASE_PROJECT_ID,
   auth,
@@ -185,6 +192,7 @@ import {
   isWifiForAutoCache,
   pickStreamUrlForQuality,
   shouldAllowTempPreload,
+  stepDownStreamBitrate,
 } from './utils/streamHealth';
 import {
   isCapacitorNative,
@@ -193,6 +201,11 @@ import {
   isSmartTvDevice,
   quitDesktopApp,
 } from './services/platform';
+import {
+  RESOLVED_CACHE_STORAGE_KEY,
+  loadInitialResolvedCache,
+  serializeResolvedCache,
+} from './utils/resolvedTrackCache';
 import type {
   AppPreferences,
   ArtistAlbum,
@@ -283,72 +296,7 @@ import { triggerHaptic } from './utils/haptics';
 
 const STORAGE_KEY = 'melodix_state_v1';
 const LEGACY_STORAGE_KEY = 'sonata_libre_state_v1';
-const RESOLVED_CACHE_STORAGE_KEY = 'melodix_resolved_cache_v3';
 const RESOLVED_CACHE_MAX_ENTRIES = 500;
-const RESOLVED_STREAM_TTL_MS = 12 * 60 * 60 * 1000;
-const RESOLVED_YT_STREAM_TTL_MS = 4.5 * 60 * 60 * 1000;
-const RESOLVED_YT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
-
-interface StoredResolvedEntry {
-  ytVideoId?: string;
-  altYtVideoIds?: string[];
-  streamUrl?: string;
-  streamUserAgent?: string;
-  durationSec?: number;
-  loudnessDb?: number;
-  formatLabel?: string;
-  sampleRateLabel?: string;
-  savedAtMs: number;
-}
-
-function loadInitialResolvedCache(): Map<string, Partial<Track>> {
-  const map = new Map<string, Partial<Track>>();
-  if (typeof window === 'undefined') return map;
-  try {
-    window.localStorage.removeItem('melodix_resolved_cache_v1');
-    window.localStorage.removeItem('melodix_resolved_cache_v2');
-    const raw = window.localStorage.getItem(RESOLVED_CACHE_STORAGE_KEY);
-    if (!raw) return map;
-    const parsed = JSON.parse(raw) as Record<string, StoredResolvedEntry>;
-    if (!parsed || typeof parsed !== 'object') return map;
-    const now = Date.now();
-    for (const [id, entry] of Object.entries(parsed)) {
-      if (!entry || typeof entry !== 'object' || typeof entry.savedAtMs !== 'number') continue;
-      const age = now - entry.savedAtMs;
-      const ytVideoId = age < RESOLVED_YT_TTL_MS && entry.ytVideoId ? entry.ytVideoId : undefined;
-      const altYtVideoIds =
-        age < RESOLVED_YT_TTL_MS && Array.isArray(entry.altYtVideoIds)
-          ? Array.from(
-              new Set(
-                entry.altYtVideoIds.filter(
-                  (v): v is string => typeof v === 'string' && v.length > 0 && v !== ytVideoId,
-                ),
-              ),
-            )
-          : undefined;
-      const isSignedYtStream =
-        typeof entry.streamUrl === 'string' && /googlevideo\.com/i.test(entry.streamUrl);
-      const streamTtl = isSignedYtStream ? RESOLVED_YT_STREAM_TTL_MS : RESOLVED_STREAM_TTL_MS;
-      const streamUrl = age < streamTtl && entry.streamUrl ? entry.streamUrl : undefined;
-      if (!ytVideoId && !streamUrl && (!altYtVideoIds || altYtVideoIds.length === 0)) continue;
-      map.set(id, {
-        ...(ytVideoId ? { ytVideoId } : {}),
-        ...(altYtVideoIds && altYtVideoIds.length > 0 ? { altYtVideoIds } : {}),
-        ...(streamUrl ? { streamUrl } : {}),
-        ...(streamUrl && entry.streamUserAgent ? { streamUserAgent: entry.streamUserAgent } : {}),
-        ...(entry.durationSec && entry.durationSec > 45 ? { durationSec: entry.durationSec } : {}),
-        ...(typeof entry.loudnessDb === 'number' && Number.isFinite(entry.loudnessDb)
-          ? { loudnessDb: entry.loudnessDb }
-          : {}),
-        ...(entry.formatLabel ? { formatLabel: entry.formatLabel } : {}),
-        ...(entry.sampleRateLabel ? { sampleRateLabel: entry.sampleRateLabel } : {}),
-      });
-    }
-  } catch {
-    // Ignore storage read errors
-  }
-  return map;
-}
 const PREFS_KEY = 'melodix_prefs_v1';
 const LISTENING_STORAGE_KEY = 'melodix_listening_v1';
 const HOME_FEED_CACHE_KEY = 'melodix:homeFeedCache:v2';
@@ -1079,7 +1027,7 @@ export default function App() {
   const topSearchInputRef = useRef<HTMLInputElement | null>(null);
   const engineRef = useRef<SonataAudioEngine | null>(null);
   const resolvedTrackCacheRef = useRef<Map<string, Partial<Track>>>(
-    typeof window !== 'undefined' ? loadInitialResolvedCache() : new Map(),
+    typeof window !== 'undefined' ? loadInitialResolvedCache(isCapacitorNative()) : new Map(),
   );
   const resolvedCacheSaveTimerRef = useRef<number | null>(null);
   const remoteFallbackTriedRef = useRef<Set<string>>(new Set());
@@ -2799,14 +2747,13 @@ export default function App() {
       if (document.visibilityState === 'hidden') {
         flushListeningSession(true);
         void flushDirtyDailyLogs('background');
-        // When leaving the app while playing via YouTube iframe (mobile web or native APK),
+        // When leaving the app while playing via YouTube iframe (mobile web, desktop tab, or native APK),
         // immediately hand off to a direct audio stream — or skip cleanly if unavailable.
         const activeTrack = currentTrackRef.current;
         if (
           activeTrack &&
           isPlayingRef.current &&
-          engineRef.current?.getActiveMode() === 'youtube' &&
-          (isCapacitorNative() || !isDesktopPointerDevice())
+          engineRef.current?.getActiveMode() === 'youtube'
         ) {
           const targetId = activeTrack.id;
           const isNativeApp = isCapacitorNative();
@@ -2830,28 +2777,23 @@ export default function App() {
           };
 
           const cachedPatch = resolvedTrackCacheRef.current.get(targetId);
-          const candidate: Track = cachedPatch ? { ...activeTrack, ...cachedPatch } : activeTrack;
+          const candidateRaw: Track = cachedPatch ? { ...activeTrack, ...cachedPatch } : activeTrack;
+          const candidate: Track = stripUnplayableSignedYtUrl(candidateRaw, isNativeApp);
           if (candidate.streamUrl) {
             if (!engineRef.current.tryUpgradeToDirectStream(candidate)) {
               skipInBackground();
             }
           } else if (isStreamLookupRecentlyFailed(targetId)) {
-            // On Android APK, keep playing in YouTube WebView; on mobile web, skip cleanly
+            // On Android APK, keep playing in YouTube WebView; on web, skip cleanly
             skipInBackground();
           } else {
             // Backup stream wasn't cached yet — resolve it quickly on the fly, or skip cleanly
-            const params = new URLSearchParams({
-              title: activeTrack.title,
-              artist: activeTrack.artist,
+            const net = getNetworkQualityInfo();
+            const resolveUrl = buildDirectStreamResolveUrl(activeTrack, {
               prefer: 'stream',
-              quality: getNetworkQualityInfo().effectiveQuality,
+              quality: net.effectiveQuality,
+              bitrate: net.recommendedBitrateKbps,
             });
-            if (activeTrack.durationSec > 45) {
-              params.set('duration', String(Math.round(activeTrack.durationSec)));
-            }
-            if (activeTrack.collaborators && activeTrack.collaborators.length > 0) {
-              params.set('collab', activeTrack.collaborators.join(','));
-            }
             const controller = new AbortController();
             let settled = false;
             const failAndSkip = (markFailed: boolean) => {
@@ -2866,13 +2808,14 @@ export default function App() {
               failAndSkip(false);
             }, 9000);
 
-            const resolveReq = fetch(`/api/music/resolve?${params.toString()}`, { signal: controller.signal })
+            const resolveReq = fetch(resolveUrl, { signal: controller.signal })
               .then((res) => (res.ok ? res.json() : null))
               .catch(() => null);
             const ytAltIds = (activeTrack.altYtVideoIds ?? []).filter(
               (id): id is string => typeof id === 'string' && id.length > 0 && id !== activeTrack.ytVideoId,
             );
-            const ytStreamReq = activeTrack.ytVideoId
+            // Only native ExoPlayer can send custom User-Agent headers for signed googlevideo.com URLs
+            const ytStreamReq = isNativeApp && activeTrack.ytVideoId
               ? fetch(
                   `/api/music/yt-stream?${new URLSearchParams({
                     videoId: activeTrack.ytVideoId,
@@ -2952,22 +2895,8 @@ export default function App() {
                 window.clearTimeout(timeoutId);
                 controller.abort();
                 streamLookupFailedRef.current.delete(targetId);
-                const patch: Partial<Track> = {
-                  ytVideoId: activeTrack.ytVideoId,
-                  streamUrl: resolved.streamUrl,
-                  streamUserAgent: resolved.streamUserAgent ?? activeTrack.streamUserAgent,
-                  durationSec:
-                    resolved.durationSec && resolved.durationSec > 45
-                      ? resolved.durationSec
-                      : activeTrack.durationSec,
-                  formatLabel: resolved.formatLabel ?? activeTrack.formatLabel,
-                  sampleRateLabel: resolved.sampleRateLabel ?? activeTrack.sampleRateLabel,
-                  ...(typeof resolved.loudnessDb === 'number' && Number.isFinite(resolved.loudnessDb)
-                    ? { loudnessDb: resolved.loudnessDb }
-                    : {}),
-                };
+                const { patch, patched } = mergeResolvedStreamPatch(activeTrack, resolved);
                 persistResolvedCacheEntryRef.current(targetId, patch);
-                const patched: Track = { ...activeTrack, ...patch };
                 patchTrackEverywhereRef.current(patched);
                 if (
                   document.visibilityState === 'hidden' &&
@@ -3255,18 +3184,11 @@ export default function App() {
         // While backgrounded on mobile/APK, never replace direct audio with a silent YouTube iframe;
         // try refreshing a direct stream URL quickly, and skip cleanly if this track still cannot play.
         if (isHiddenNow) {
-          const directParams = new URLSearchParams({
-            title: stalledTrack.title,
-            artist: stalledTrack.artist,
+          const resolveUrl = buildDirectStreamResolveUrl(stalledTrack, {
             prefer: 'stream',
-            quality: getNetworkQualityInfo().effectiveQuality,
+            quality: 'data',
+            bitrate: 96,
           });
-          if (stalledTrack.durationSec > 45) {
-            directParams.set('duration', String(Math.round(stalledTrack.durationSec)));
-          }
-          if (stalledTrack.collaborators && stalledTrack.collaborators.length > 0) {
-            directParams.set('collab', stalledTrack.collaborators.join(','));
-          }
           const controller = new AbortController();
           let settled = false;
           const failAndSkip = (markFailed: boolean) => {
@@ -3291,50 +3213,35 @@ export default function App() {
             failAndSkip(false);
           }, 6500);
 
-          void fetch(`/api/music/resolve?${directParams.toString()}`, { signal: controller.signal })
+          void fetch(resolveUrl, { signal: controller.signal })
             .then((res) => (res.ok ? res.json() : null))
-            .then(
-              (
-                resolved: {
-                  streamUrl?: string;
-                  durationSec?: number;
-                  formatLabel?: string;
-                  sampleRateLabel?: string;
-                } | null,
-              ) => {
-                if (settled) return;
-                if (currentTrackIdRef.current !== stalledTrack.id) {
-                  settled = true;
-                  window.clearTimeout(timeoutId);
-                  return;
-                }
-                if (resolved?.streamUrl && resolved.streamUrl !== stalledTrack.streamUrl) {
-                  settled = true;
-                  window.clearTimeout(timeoutId);
-                  streamLookupFailedRef.current.delete(stalledTrack.id);
-                  const patched: Track = {
-                    ...stalledTrack,
-                    streamUrl: resolved.streamUrl,
-                    durationSec:
-                      resolved.durationSec && resolved.durationSec > 45
-                        ? resolved.durationSec
-                        : stalledTrack.durationSec,
-                    formatLabel: resolved.formatLabel ?? stalledTrack.formatLabel,
-                    sampleRateLabel: resolved.sampleRateLabel ?? stalledTrack.sampleRateLabel,
-                  };
-                  persistResolvedCacheEntry(stalledTrack.id, {
-                    streamUrl: patched.streamUrl,
-                    durationSec: patched.durationSec,
-                    formatLabel: patched.formatLabel,
-                    sampleRateLabel: patched.sampleRateLabel,
-                  });
-                  patchTrackEverywhere(patched);
-                  engineRef.current?.loadTrack(patched, isPlayingRef.current);
-                  return;
-                }
-                failAndSkip(true);
-              },
-            )
+            .then((resolved: ResolvedStreamPayload | null) => {
+              if (settled) return;
+              if (currentTrackIdRef.current !== stalledTrack.id) {
+                settled = true;
+                window.clearTimeout(timeoutId);
+                return;
+              }
+              const candidateUrl =
+                resolved?.streamUrl && resolved.streamUrl !== stalledTrack.streamUrl
+                  ? resolved.streamUrl
+                  : stepDownStreamBitrate(stalledTrack.streamUrl ?? '') ?? null;
+              if (candidateUrl) {
+                settled = true;
+                window.clearTimeout(timeoutId);
+                streamLookupFailedRef.current.delete(stalledTrack.id);
+                const { patch, patched } = mergeResolvedStreamPatch(
+                  stalledTrack,
+                  resolved ?? {},
+                  candidateUrl,
+                );
+                persistResolvedCacheEntry(stalledTrack.id, patch);
+                patchTrackEverywhere(patched);
+                engineRef.current?.loadTrack(patched, isPlayingRef.current);
+                return;
+              }
+              failAndSkip(true);
+            })
             .catch(() => {
               failAndSkip(false);
             });
@@ -3751,23 +3658,7 @@ export default function App() {
     resolvedCacheSaveTimerRef.current = window.setTimeout(() => {
       resolvedCacheSaveTimerRef.current = null;
       try {
-        const now = Date.now();
-        const entries: Record<string, StoredResolvedEntry> = {};
-        for (const [id, data] of resolvedTrackCacheRef.current.entries()) {
-          entries[id] = {
-            ...(data.ytVideoId ? { ytVideoId: data.ytVideoId } : {}),
-            ...(data.altYtVideoIds && data.altYtVideoIds.length > 0 ? { altYtVideoIds: data.altYtVideoIds } : {}),
-            ...(data.streamUrl ? { streamUrl: data.streamUrl } : {}),
-            ...(data.streamUserAgent ? { streamUserAgent: data.streamUserAgent } : {}),
-            ...(data.durationSec ? { durationSec: data.durationSec } : {}),
-            ...(typeof data.loudnessDb === 'number' && Number.isFinite(data.loudnessDb)
-              ? { loudnessDb: data.loudnessDb }
-              : {}),
-            ...(data.formatLabel ? { formatLabel: data.formatLabel } : {}),
-            ...(data.sampleRateLabel ? { sampleRateLabel: data.sampleRateLabel } : {}),
-            savedAtMs: now,
-          };
-        }
+        const entries = serializeResolvedCache(resolvedTrackCacheRef.current);
         window.localStorage.setItem(RESOLVED_CACHE_STORAGE_KEY, JSON.stringify(entries));
       } catch {
         // Ignore quota errors
@@ -3861,19 +3752,12 @@ export default function App() {
           .catch(() => null);
       } else {
         const net = getNetworkQualityInfo();
-        const params = new URLSearchParams({
-          title: track.title,
-          artist: track.artist,
+        const resolveUrl = buildDirectStreamResolveUrl(track, {
+          prefer: !native && isHiddenDocument() ? 'stream' : undefined,
           quality: net.effectiveQuality,
-          bitrate: String(net.recommendedBitrateKbps),
+          bitrate: net.recommendedBitrateKbps,
         });
-        if (track.durationSec > 45) {
-          params.set('duration', String(Math.round(track.durationSec)));
-        }
-        if (track.collaborators && track.collaborators.length > 0) {
-          params.set('collab', track.collaborators.join(','));
-        }
-        requestPromise = fetch(`/api/music/resolve?${params.toString()}`)
+        requestPromise = fetch(resolveUrl)
           .then((res) => (res.ok ? res.json() : null))
           .then(
             (
@@ -3948,6 +3832,18 @@ export default function App() {
           primeStandbyNextTrack(effectiveTrack);
           void cacheTempAudioTrack(effectiveTrack);
         }
+        // If this track is currently playing in a YouTube iframe, seamlessly promote it to direct
+        // <audio> while still in foreground so backgrounding/screen-lock never drops playback.
+        if (
+          !isCapacitorNative() &&
+          isPlayingRef.current &&
+          currentTrackIdRef.current === effectiveTrack.id &&
+          engineRef.current?.getActiveMode() === 'youtube'
+        ) {
+          engineRef.current.tryUpgradeToDirectStream(effectiveTrack, {
+            seamlessForeground: !isHiddenDocument(),
+          });
+        }
         return;
       }
       if (effectiveTrack.ytVideoId) {
@@ -3965,55 +3861,40 @@ export default function App() {
               artist: effectiveTrack.artist,
               bitrate: String(net.recommendedBitrateKbps),
             }).toString()}`
-          : `/api/music/resolve?${new URLSearchParams({
-              title: effectiveTrack.title,
-              artist: effectiveTrack.artist,
+          : buildDirectStreamResolveUrl(effectiveTrack, {
               prefer: 'stream',
               quality: net.effectiveQuality,
-              ...(effectiveTrack.durationSec > 45
-                ? { duration: String(Math.round(effectiveTrack.durationSec)) }
-                : {}),
-              ...(effectiveTrack.collaborators && effectiveTrack.collaborators.length > 0
-                ? { collab: effectiveTrack.collaborators.join(',') }
-                : {}),
-            }).toString()}`;
+              bitrate: net.recommendedBitrateKbps,
+            });
         void fetch(endpoint)
           .then((res) => (res.ok ? res.json() : null))
-          .then((resolved: { streamUrl?: string; streamUserAgent?: string; durationSec?: number; formatLabel?: string; sampleRateLabel?: string } | null) => {
+          .then((resolved: ResolvedStreamPayload | null) => {
             if (!resolved?.streamUrl) {
               markStreamLookupFailed(effectiveTrack.id);
               return;
             }
             streamLookupFailedRef.current.delete(effectiveTrack.id);
-            const patch: Partial<Track> = {
-              ytVideoId: effectiveTrack.ytVideoId,
-              streamUrl: resolved.streamUrl,
-              streamUserAgent: resolved.streamUserAgent ?? effectiveTrack.streamUserAgent,
-              durationSec:
-                resolved.durationSec && resolved.durationSec > 45
-                  ? resolved.durationSec
-                  : effectiveTrack.durationSec,
-              formatLabel: resolved.formatLabel ?? effectiveTrack.formatLabel,
-              sampleRateLabel: resolved.sampleRateLabel ?? effectiveTrack.sampleRateLabel,
-            };
+            const { patch, patched } = mergeResolvedStreamPatch(effectiveTrack, resolved);
             persistResolvedCacheEntry(effectiveTrack.id, patch);
-            const patched: Track = { ...effectiveTrack, ...patch };
             patchTrackEverywhere(patched);
             if (allowAudioBytes) {
               engineRef.current?.preloadTrack(patched);
               primeStandbyNextTrack(patched);
               void cacheTempAudioTrack(patched);
             }
-            // Keep YouTube active while the user is inside the app; only swap to the direct
-            // backup stream automatically if the app is already in the background.
+            // Proactively upgrade an active YouTube iframe track to direct HTML5 <audio>
+            // (buffering silently until canplay when visible, or swapping right away if hidden)
+            // so locking the screen or switching tabs never hits late autoplay blocks.
             if (
-              typeof document !== 'undefined' &&
-              document.hidden &&
               isPlayingRef.current &&
               currentTrackIdRef.current === patched.id &&
               engineRef.current?.getActiveMode() === 'youtube'
             ) {
-              if (!engineRef.current.tryUpgradeToDirectStream(patched) && bgSkipStreakRef.current < MAX_BG_SKIPS) {
+              const hiddenNow = isHiddenDocument();
+              const upgraded = engineRef.current.tryUpgradeToDirectStream(patched, {
+                seamlessForeground: !hiddenNow,
+              });
+              if (!upgraded && hiddenNow && !isCapacitorNative() && bgSkipStreakRef.current < MAX_BG_SKIPS) {
                 bgSkipStreakRef.current += 1;
                 advanceRef.current('next', true);
               }
@@ -4056,7 +3937,8 @@ export default function App() {
       }
 
       const cachedPatch = resolvedTrackCacheRef.current.get(track.id);
-      const effectiveTrack: Track = cachedPatch ? { ...track, ...cachedPatch } : track;
+      const rawEffectiveTrack: Track = cachedPatch ? { ...track, ...cachedPatch } : track;
+      const effectiveTrack: Track = stripUnplayableSignedYtUrl(rawEffectiveTrack, native);
 
       if (effectiveTrack.sourceType !== 'stream' || effectiveTrack.streamUrl) {
         if (effectiveTrack.sourceType === 'stream' && effectiveTrack.streamUrl) {
@@ -4084,15 +3966,10 @@ export default function App() {
         return;
       }
 
-      const isMobileBrowser =
-        !native &&
-        typeof navigator !== 'undefined' &&
-        (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
-          (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
-      const isHiddenNow = typeof document !== 'undefined' && document.hidden;
+      const isHiddenNow = isHiddenDocument();
 
       if (effectiveTrack.ytVideoId && !native) {
-        if (isMobileBrowser && autoPlay && isHiddenNow) {
+        if (autoPlay && isHiddenNow) {
           // If we recently confirmed this track has no direct audio backup, skip immediately (0ms)
           if (isStreamLookupRecentlyFailed(effectiveTrack.id)) {
             if (isPlayingRef.current && bgSkipStreakRef.current < MAX_BG_SKIPS) {
@@ -4103,22 +3980,15 @@ export default function App() {
             }
             return;
           }
-          // While backgrounded, never start a muted YouTube iframe — resolve direct audio quickly or skip.
+          // While backgrounded (mobile or desktop tab), never start a throttled YouTube iframe —
+          // resolve direct audio quickly or skip cleanly.
           setIsAudioBuffering(true);
           const bgNet = getNetworkQualityInfo();
-          const params = new URLSearchParams({
-            title: effectiveTrack.title,
-            artist: effectiveTrack.artist,
+          const resolveUrl = buildDirectStreamResolveUrl(effectiveTrack, {
             prefer: 'stream',
             quality: bgNet.effectiveQuality,
-            bitrate: String(bgNet.recommendedBitrateKbps),
+            bitrate: bgNet.recommendedBitrateKbps,
           });
-          if (effectiveTrack.durationSec > 45) {
-            params.set('duration', String(Math.round(effectiveTrack.durationSec)));
-          }
-          if (effectiveTrack.collaborators && effectiveTrack.collaborators.length > 0) {
-            params.set('collab', effectiveTrack.collaborators.join(','));
-          }
           const controller = new AbortController();
           let settled = false;
           const failAndSkip = (markFailed: boolean) => {
@@ -4139,50 +4009,27 @@ export default function App() {
             failAndSkip(false);
           }, 6500);
 
-          void fetch(`/api/music/resolve?${params.toString()}`, { signal: controller.signal })
+          void fetch(resolveUrl, { signal: controller.signal })
             .then((res) => (res.ok ? res.json() : null))
-            .then(
-              (
-                resolved: {
-                  streamUrl?: string;
-                  durationSec?: number;
-                  loudnessDb?: number;
-                  formatLabel?: string;
-                  sampleRateLabel?: string;
-                } | null,
-              ) => {
-                if (settled) return;
-                if (currentTrackIdRef.current !== track.id) {
-                  settled = true;
-                  window.clearTimeout(timeoutId);
-                  return;
-                }
-                if (resolved?.streamUrl) {
-                  settled = true;
-                  window.clearTimeout(timeoutId);
-                  streamLookupFailedRef.current.delete(effectiveTrack.id);
-                  const patch: Partial<Track> = {
-                    ytVideoId: effectiveTrack.ytVideoId,
-                    streamUrl: resolved.streamUrl,
-                    durationSec:
-                      resolved.durationSec && resolved.durationSec > 45
-                        ? resolved.durationSec
-                        : effectiveTrack.durationSec,
-                    ...(typeof resolved.loudnessDb === 'number' && Number.isFinite(resolved.loudnessDb)
-                      ? { loudnessDb: resolved.loudnessDb }
-                      : {}),
-                    formatLabel: resolved.formatLabel ?? effectiveTrack.formatLabel,
-                    sampleRateLabel: resolved.sampleRateLabel ?? effectiveTrack.sampleRateLabel,
-                  };
-                  persistResolvedCacheEntry(effectiveTrack.id, patch);
-                  const patched: Track = { ...effectiveTrack, ...patch };
-                  patchTrackEverywhere(patched);
-                  engineRef.current?.loadTrack(patched, autoPlay);
-                } else {
-                  failAndSkip(true);
-                }
-              },
-            )
+            .then((resolved: ResolvedStreamPayload | null) => {
+              if (settled) return;
+              if (currentTrackIdRef.current !== track.id) {
+                settled = true;
+                window.clearTimeout(timeoutId);
+                return;
+              }
+              if (resolved?.streamUrl) {
+                settled = true;
+                window.clearTimeout(timeoutId);
+                streamLookupFailedRef.current.delete(effectiveTrack.id);
+                const { patch, patched } = mergeResolvedStreamPatch(effectiveTrack, resolved);
+                persistResolvedCacheEntry(effectiveTrack.id, patch);
+                patchTrackEverywhere(patched);
+                engineRef.current?.loadTrack(patched, autoPlay);
+              } else {
+                failAndSkip(true);
+              }
+            })
             .catch(() => {
               failAndSkip(false);
             });

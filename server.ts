@@ -24,6 +24,21 @@ import {
 import { attachTogetherWebSocketServer } from './server/togetherWs.ts';
 import { registerTvAuthPairingRoutes } from './server/tvAuthPairing.ts';
 import { registerVideoClipRoutes } from './server/videoClipLookup.ts';
+import {
+  createConcurrencyLimiter,
+  createNegativeCache,
+  findSegmentForTime,
+  installGlobalProcessGuards,
+  parseHlsSegments,
+} from './server/runtimeGuards.ts';
+import {
+  createIpRateLimiter,
+  extractBearerToken,
+  isAllowedCoverCorsOrigin,
+  loadFirebaseServerAuthConfig,
+  validatePublicHttpsUrl,
+  verifyFirebaseIdToken,
+} from './server/authSecurity.ts';
 import { normalizeMusicGenre } from './src/utils/genre.ts';
 import {
   buildCleanStreamQuery,
@@ -31,6 +46,8 @@ import {
   isExactTrackMatch,
   normalizeMatchText,
 } from './src/utils/streamMatching.ts';
+
+installGlobalProcessGuards();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1348,10 +1365,57 @@ interface SoundCloudStreamMeta {
 let cachedScClientId: { value: string; expiresAt: number } | null = null;
 let scClientIdInFlight: Promise<string | null> | null = null;
 const scTrackMetaCache = new Map<string, SoundCloudStreamMeta>();
-const scPlaylistCache = new Map<string, { initUrl: string; segUrls: string[]; expiresAt: number }>();
+const scPlaylistCache = new Map<
+  string,
+  { initUrl: string; segUrls: string[]; segDurations: number[]; expiresAt: number }
+>();
+const scPlaylistInFlight = new Map<
+  string,
+  Promise<{ initUrl: string; segUrls: string[]; segDurations: number[] } | null>
+>();
+const scInitCache = new Map<string, { data: Buffer; savedAtMs: number }>();
 const scIntroCache = new Map<string, { data: Buffer; contentType: string; savedAtMs: number }>();
-const scFullBufferCache = new Map<string, { data: Buffer; contentType: string; savedAtMs: number }>();
+const scFullBufferCache = new Map<
+  string,
+  { data: Buffer; contentType: string; savedAtMs: number; hits: number; lastAccessMs: number }
+>();
 const scIntroInFlight = new Map<string, Promise<{ data: Buffer; contentType: string; savedAtMs: number } | null>>();
+const ytStreamCache = new Map<string, { payload: Record<string, unknown>; expiresAt: number }>();
+const ytStreamNegativeCache = createNegativeCache(3 * 60 * 1000, 400);
+const resolveStreamNegativeCache = createNegativeCache(5 * 60 * 1000, 600);
+const resolveConcurrencyLimiter = createConcurrencyLimiter(8);
+
+function storeScFullBuffer(scId: string, data: Buffer, contentType: string): void {
+  const MAX_ENTRIES = 20;
+  const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
+  const now = Date.now();
+  const prev = scFullBufferCache.get(scId);
+  scFullBufferCache.set(scId, {
+    data,
+    contentType,
+    savedAtMs: now,
+    hits: (prev?.hits ?? 0) + 1,
+    lastAccessMs: now,
+  });
+  let totalBytes = 0;
+  for (const entry of scFullBufferCache.values()) totalBytes += entry.data.length;
+  while (scFullBufferCache.size > MAX_ENTRIES || totalBytes > MAX_TOTAL_BYTES) {
+    // Evict coldest entry (lowest hit count, breaking ties by oldest access)
+    let evictKey: string | null = null;
+    let evictScore = Number.POSITIVE_INFINITY;
+    for (const [k, v] of scFullBufferCache) {
+      if (k === scId) continue;
+      const score = v.hits * 10 * 60 * 1000 + v.lastAccessMs;
+      if (score < evictScore) {
+        evictScore = score;
+        evictKey = k;
+      }
+    }
+    if (!evictKey) break;
+    totalBytes -= scFullBufferCache.get(evictKey)?.data.length ?? 0;
+    scFullBufferCache.delete(evictKey);
+  }
+}
 
 async function getSoundCloudClientId(forceRefresh = false): Promise<string | null> {
   if (!forceRefresh && cachedScClientId && cachedScClientId.expiresAt > Date.now()) {
@@ -1597,93 +1661,102 @@ async function searchSoundCloudDirectTrack(
   }
 }
 
-async function resolveScPlaylist(scId: string): Promise<{ initUrl: string; segUrls: string[] } | null> {
+async function resolveScPlaylist(
+  scId: string,
+): Promise<{ initUrl: string; segUrls: string[]; segDurations: number[] } | null> {
   const cached = scPlaylistCache.get(scId);
   if (cached && cached.expiresAt > Date.now()) {
-    return { initUrl: cached.initUrl, segUrls: cached.segUrls };
+    return { initUrl: cached.initUrl, segUrls: cached.segUrls, segDurations: cached.segDurations };
   }
+  const pending = scPlaylistInFlight.get(scId);
+  if (pending) return pending;
 
-  let clientId = await getSoundCloudClientId();
-  if (!clientId) return null;
-
-  let meta = scTrackMetaCache.get(scId);
-  if (!meta) {
-    let trRes = await fetch(
-      `https://api-v2.soundcloud.com/tracks/${encodeURIComponent(scId)}?client_id=${encodeURIComponent(clientId)}`,
-      { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(4500) },
-    );
-    if (trRes.status === 401 || trRes.status === 403) {
-      clientId = await getSoundCloudClientId(true);
+  const task = (async (): Promise<{ initUrl: string; segUrls: string[]; segDurations: number[] } | null> => {
+    try {
+      let clientId = await getSoundCloudClientId();
       if (!clientId) return null;
-      trRes = await fetch(
-        `https://api-v2.soundcloud.com/tracks/${encodeURIComponent(scId)}?client_id=${encodeURIComponent(clientId)}`,
-        { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(4500) },
-      );
+
+      let meta = scTrackMetaCache.get(scId);
+      if (!meta) {
+        let trRes = await fetch(
+          `https://api-v2.soundcloud.com/tracks/${encodeURIComponent(scId)}?client_id=${encodeURIComponent(clientId)}`,
+          { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(4500) },
+        );
+        if (trRes.status === 401 || trRes.status === 403) {
+          clientId = await getSoundCloudClientId(true);
+          if (!clientId) return null;
+          trRes = await fetch(
+            `https://api-v2.soundcloud.com/tracks/${encodeURIComponent(scId)}?client_id=${encodeURIComponent(clientId)}`,
+            { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(4500) },
+          );
+        }
+        if (!trRes.ok) return null;
+        const raw = (await trRes.json()) as SoundCloudTrackRaw;
+        const tr = pickBestScTranscoding(raw);
+        if (!tr?.url) return null;
+        meta = {
+          scId,
+          transcodingUrl: tr.url,
+          isProgressive: tr.format?.protocol === 'progressive',
+          durationSec: Math.round((raw.full_duration ?? raw.duration ?? 0) / 1000),
+          savedAtMs: Date.now(),
+        };
+        scTrackMetaCache.set(scId, meta);
+      }
+
+      if (meta.isProgressive) {
+        const progRes = await fetch(`${meta.transcodingUrl}?client_id=${encodeURIComponent(clientId)}`, {
+          headers: { 'User-Agent': USER_AGENT },
+          signal: AbortSignal.timeout(4500),
+        });
+        if (!progRes.ok) return null;
+        const progJson = (await progRes.json()) as { url?: string };
+        if (!progJson.url) return null;
+        const result = { initUrl: '', segUrls: [progJson.url], segDurations: [meta.durationSec || 0] };
+        scPlaylistCache.set(scId, { ...result, expiresAt: Date.now() + 10 * 60 * 1000 });
+        return result;
+      }
+
+      let mRes = await fetch(`${meta.transcodingUrl}?client_id=${encodeURIComponent(clientId)}`, {
+        headers: { 'User-Agent': USER_AGENT },
+        signal: AbortSignal.timeout(4500),
+      });
+      if (mRes.status === 401 || mRes.status === 403) {
+        clientId = await getSoundCloudClientId(true);
+        if (!clientId) return null;
+        mRes = await fetch(`${meta.transcodingUrl}?client_id=${encodeURIComponent(clientId)}`, {
+          headers: { 'User-Agent': USER_AGENT },
+          signal: AbortSignal.timeout(4500),
+        });
+      }
+      if (!mRes.ok) return null;
+      const mJson = (await mRes.json()) as { url?: string };
+      if (!mJson.url) return null;
+
+      const plRes = await fetch(mJson.url, {
+        headers: { 'User-Agent': USER_AGENT },
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!plRes.ok) return null;
+      const plText = await plRes.text();
+      const parsed = parseHlsSegments(plText);
+      if (!parsed) return null;
+
+      if (scPlaylistCache.size > 200) {
+        const oldest = scPlaylistCache.keys().next().value;
+        if (oldest) scPlaylistCache.delete(oldest);
+      }
+      scPlaylistCache.set(scId, { ...parsed, expiresAt: Date.now() + 12 * 60 * 1000 });
+      return parsed;
+    } catch {
+      return null;
+    } finally {
+      scPlaylistInFlight.delete(scId);
     }
-    if (!trRes.ok) return null;
-    const raw = (await trRes.json()) as SoundCloudTrackRaw;
-    const tr = pickBestScTranscoding(raw);
-    if (!tr?.url) return null;
-    meta = {
-      scId,
-      transcodingUrl: tr.url,
-      isProgressive: tr.format?.protocol === 'progressive',
-      durationSec: Math.round((raw.full_duration ?? raw.duration ?? 0) / 1000),
-      savedAtMs: Date.now(),
-    };
-    scTrackMetaCache.set(scId, meta);
-  }
+  })();
 
-  if (meta.isProgressive) {
-    const progRes = await fetch(`${meta.transcodingUrl}?client_id=${encodeURIComponent(clientId)}`, {
-      headers: { 'User-Agent': USER_AGENT },
-      signal: AbortSignal.timeout(4500),
-    });
-    if (!progRes.ok) return null;
-    const progJson = (await progRes.json()) as { url?: string };
-    if (!progJson.url) return null;
-    const result = { initUrl: '', segUrls: [progJson.url] };
-    scPlaylistCache.set(scId, { ...result, expiresAt: Date.now() + 10 * 60 * 1000 });
-    return result;
-  }
-
-  let mRes = await fetch(`${meta.transcodingUrl}?client_id=${encodeURIComponent(clientId)}`, {
-    headers: { 'User-Agent': USER_AGENT },
-    signal: AbortSignal.timeout(4500),
-  });
-  if (mRes.status === 401 || mRes.status === 403) {
-    clientId = await getSoundCloudClientId(true);
-    if (!clientId) return null;
-    mRes = await fetch(`${meta.transcodingUrl}?client_id=${encodeURIComponent(clientId)}`, {
-      headers: { 'User-Agent': USER_AGENT },
-      signal: AbortSignal.timeout(4500),
-    });
-  }
-  if (!mRes.ok) return null;
-  const mJson = (await mRes.json()) as { url?: string };
-  if (!mJson.url) return null;
-
-  const plRes = await fetch(mJson.url, {
-    headers: { 'User-Agent': USER_AGENT },
-    signal: AbortSignal.timeout(4500),
-  });
-  if (!plRes.ok) return null;
-  const plText = await plRes.text();
-  if (/EXT-X-KEY:/i.test(plText)) return null; // Never attempt encrypted DRM playlists
-  const initMatch = plText.match(/EXT-X-MAP:URI="([^"]+)"/);
-  const initUrl = initMatch?.[1] ?? '';
-  const segUrls = plText
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith('https://'));
-  if (!initUrl || segUrls.length === 0) return null;
-
-  if (scPlaylistCache.size > 200) {
-    const oldest = scPlaylistCache.keys().next().value;
-    if (oldest) scPlaylistCache.delete(oldest);
-  }
-  scPlaylistCache.set(scId, { initUrl, segUrls, expiresAt: Date.now() + 12 * 60 * 1000 });
-  return { initUrl, segUrls };
+  scPlaylistInFlight.set(scId, task);
+  return task;
 }
 
 async function warmScIntro(scId: string): Promise<{ data: Buffer; contentType: string; savedAtMs: number } | null> {
@@ -1709,6 +1782,11 @@ async function warmScIntro(scId: string): Promise<{ data: Buffer; contentType: s
         contentType: 'audio/mp4',
         savedAtMs: Date.now(),
       };
+      if (scInitCache.size >= 64) {
+        const oldest = scInitCache.keys().next().value;
+        if (oldest) scInitCache.delete(oldest);
+      }
+      scInitCache.set(scId, { data: initBuf, savedAtMs: Date.now() });
       if (scIntroCache.size >= 48) {
         const oldest = scIntroCache.keys().next().value;
         if (oldest) scIntroCache.delete(oldest);
@@ -2034,7 +2112,75 @@ function dedupeTracks(lists: ApiTrack[][]): ApiTrack[] {
 
 export async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
+  app.use((_req: Request, res: Response, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), microphone=(self), geolocation=(), payment=(), usb=()',
+    );
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    next();
+  });
   app.use(express.json({ limit: '64kb' }));
+
+  const firebaseServerAuth = loadFirebaseServerAuthConfig(APP_ROOT);
+  const catalogSyncCooldowns = new Map<string, number>();
+  const CATALOG_SYNC_COOLDOWN_MS = 5 * 60 * 1000;
+  const catalogSyncRateLimiter = createIpRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 6,
+    message: 'Demasiadas sincronizaciones seguidas. Espera un minuto.',
+  });
+  const translateRateLimiter = createIpRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 15,
+    message: 'Demasiadas solicitudes de traducción. Espera un momento.',
+  });
+  const coverRateLimiter = createIpRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 120,
+    message: 'Demasiadas solicitudes de portadas. Espera un momento.',
+  });
+
+  const requireVerifiedFirebaseUser = async (
+    req: Request,
+    res: Response,
+    next: express.NextFunction,
+  ): Promise<void> => {
+    const token = extractBearerToken(req);
+    if (!token) {
+      res.status(401).json({ error: 'Inicia sesión para actualizar la discografía.' });
+      return;
+    }
+    const verified = await verifyFirebaseIdToken(token, firebaseServerAuth.projectId);
+    if (!verified) {
+      res.status(401).json({ error: 'Tu sesión no es válida o ha caducado. Inicia sesión de nuevo.' });
+      return;
+    }
+    if (!verified.emailVerified) {
+      res.status(403).json({ error: 'Necesitas una cuenta verificada para esta acción.' });
+      return;
+    }
+    next();
+  };
+
+  const checkArtistSyncCooldown = (catalog: 'latin' | 'spanish', artistParam: string): number => {
+    const now = Date.now();
+    if (catalogSyncCooldowns.size > 500) {
+      for (const [k, expiresAt] of catalogSyncCooldowns) {
+        if (expiresAt <= now) catalogSyncCooldowns.delete(k);
+      }
+    }
+    const key = `${catalog}:${artistParam.toLowerCase()}`;
+    const expiresAt = catalogSyncCooldowns.get(key) ?? 0;
+    if (expiresAt > now) {
+      return Math.max(1, Math.ceil((expiresAt - now) / 1000));
+    }
+    catalogSyncCooldowns.set(key, now + CATALOG_SYNC_COOLDOWN_MS);
+    return 0;
+  };
 
   // Lightweight anti-bot rate limiter for metadata API routes (invisible to normal listeners)
   const apiRateBuckets = new Map<string, { count: number; resetAt: number }>();
@@ -2392,10 +2538,15 @@ export async function startServer() {
     }
 
     const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : '';
+    const startSecRaw = typeof req.query.startSec === 'string' ? Number(req.query.startSec) : 0;
+    const requestedStartSec =
+      Number.isFinite(startSecRaw) && startSecRaw > 0 ? Math.max(0, startSecRaw) : 0;
 
     // Fast path: full track already buffered in RAM -> instant HTTP 206 Range seeking
     const full = scFullBufferCache.get(scId);
-    if (full && Date.now() - full.savedAtMs < 60 * 60 * 1000) {
+    if (full && requestedStartSec === 0 && Date.now() - full.savedAtMs < 60 * 60 * 1000) {
+      full.hits += 1;
+      full.lastAccessMs = Date.now();
       const total = full.data.length;
       const rangeMatch = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
       if (rangeMatch) {
@@ -2412,6 +2563,7 @@ export async function startServer() {
         res.setHeader('Content-Length', String(end - start + 1));
         res.setHeader('Cache-Control', 'public, max-age=3600');
         res.setHeader('X-MeloDix-Intro-Cache', 'HIT');
+        res.setHeader('X-MeloDix-Seekable', 'full');
         res.end(full.data.subarray(start, end + 1));
         return;
       }
@@ -2421,6 +2573,7 @@ export async function startServer() {
       res.setHeader('Content-Length', String(total));
       res.setHeader('Cache-Control', 'public, max-age=3600');
       res.setHeader('X-MeloDix-Intro-Cache', 'HIT');
+      res.setHeader('X-MeloDix-Seekable', 'full');
       res.end(full.data);
       return;
     }
@@ -2429,7 +2582,7 @@ export async function startServer() {
     const onClose = () => {
       if (!res.writableEnded) abortController.abort();
     };
-    req.on('close', onClose);
+    res.on('close', onClose);
 
     try {
       const playlist = await resolveScPlaylist(scId);
@@ -2460,28 +2613,73 @@ export async function startServer() {
         if (cl) res.setHeader('Content-Length', cl);
         if (upstream.body) {
           const reader = upstream.body.getReader();
-          while (!abortController.signal.aborted) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (value && value.byteLength > 0 && !res.write(Buffer.from(value.buffer, value.byteOffset, value.byteLength))) {
-              await new Promise<void>((resolve) => {
-                res.once('drain', resolve);
-                res.once('close', resolve);
-              });
+          try {
+            while (!abortController.signal.aborted && !res.writableEnded && !res.destroyed) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (abortController.signal.aborted || res.writableEnded || res.destroyed) break;
+              if (value && value.byteLength > 0 && !res.write(Buffer.from(value.buffer, value.byteOffset, value.byteLength))) {
+                await new Promise<void>((resolve) => {
+                  const doneDrain = () => resolve();
+                  res.once('drain', doneDrain);
+                  res.once('close', doneDrain);
+                });
+              }
             }
+          } finally {
+            reader.releaseLock();
           }
-          reader.releaseLock();
         }
         if (!res.writableEnded) res.end();
         return;
       }
 
-      // Unencrypted fMP4 AAC HLS path: send cached first ~10s immediately, then stream remaining segments seamlessly
-      const cachedIntro = scIntroCache.get(scId);
-      const introHit = Boolean(cachedIntro && Date.now() - cachedIntro.savedAtMs < 30 * 60 * 1000);
-      const introEntry = introHit ? cachedIntro! : await warmScIntro(scId);
-      if (!introEntry) {
-        if (!res.headersSent) res.status(502).end('Failed to load audio intro');
+      // Unencrypted fMP4 AAC HLS path: instant segment-level seeking via ?startSec=N
+      const targetSeg = findSegmentForTime(
+        playlist.segDurations,
+        playlist.segUrls.length,
+        requestedStartSec,
+      );
+      const isSegmentSeek = targetSeg.index > 0;
+
+      // Prefetch helper that always swallows aborts so disconnecting mid-track never crashes Node
+      const fetchSeg = (url: string): Promise<Buffer | null> =>
+        fetch(url, { headers: { 'User-Agent': USER_AGENT }, signal: abortController.signal })
+          .then((r) => (r.ok ? r.arrayBuffer() : null))
+          .then((b) => (b ? Buffer.from(b) : null))
+          .catch(() => null);
+
+      let headChunk: Buffer | null = null;
+      let introHit = false;
+      if (!isSegmentSeek) {
+        const cachedIntro = scIntroCache.get(scId);
+        introHit = Boolean(cachedIntro && Date.now() - cachedIntro.savedAtMs < 30 * 60 * 1000);
+        const introEntry = introHit ? cachedIntro! : await warmScIntro(scId);
+        headChunk = introEntry?.data ?? null;
+      } else {
+        const cachedInit = scInitCache.get(scId);
+        const initValid = Boolean(cachedInit && Date.now() - cachedInit.savedAtMs < 30 * 60 * 1000);
+        const [initBuf, startSegBuf] = await Promise.all([
+          initValid ? Promise.resolve(cachedInit!.data) : fetchSeg(playlist.initUrl),
+          fetchSeg(playlist.segUrls[targetSeg.index]),
+        ]);
+        if (initBuf && !initValid) {
+          if (scInitCache.size >= 64) {
+            const oldest = scInitCache.keys().next().value;
+            if (oldest) scInitCache.delete(oldest);
+          }
+          scInitCache.set(scId, { data: initBuf, savedAtMs: Date.now() });
+        }
+        if (initBuf && startSegBuf) {
+          headChunk = Buffer.concat([initBuf, startSegBuf]);
+        }
+      }
+
+      if (!headChunk) {
+        if (!res.headersSent) res.status(502).end('Failed to load audio segment');
+        return;
+      }
+      if (abortController.signal.aborted || res.writableEnded || res.destroyed) {
         return;
       }
 
@@ -2490,60 +2688,47 @@ export async function startServer() {
       res.setHeader('Accept-Ranges', 'none');
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-MeloDix-Intro-Cache', introHit ? 'HIT' : 'MISS');
-      res.write(introEntry.data);
+      res.setHeader('X-MeloDix-Seekable', 'segment');
+      res.setHeader('X-MeloDix-Seek-Start', String(targetSeg.startSec));
+      res.write(headChunk);
 
-      const collected: Buffer[] = [introEntry.data];
-      let totalBytes = introEntry.data.length;
-      let completedAll = true;
+      const collected: Buffer[] = isSegmentSeek ? [] : [headChunk];
+      let totalBytes = isSegmentSeek ? 0 : headChunk.length;
+      let completedAll = !isSegmentSeek;
 
-      // Prefetch one segment ahead so audio never stutters between 10-second chunks
-      const fetchSeg = (url: string) =>
-        fetch(url, { headers: { 'User-Agent': USER_AGENT }, signal: abortController.signal })
-          .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`seg ${r.status}`))))
-          .then((b) => Buffer.from(b));
+      const loopStartIdx = targetSeg.index + 1;
+      let nextPromise: Promise<Buffer | null> | null =
+        loopStartIdx < playlist.segUrls.length ? fetchSeg(playlist.segUrls[loopStartIdx]) : null;
 
-      let nextPromise: Promise<Buffer> | null =
-        playlist.segUrls.length > 1 ? fetchSeg(playlist.segUrls[1]) : null;
-
-      for (let i = 1; i < playlist.segUrls.length; i += 1) {
-        if (abortController.signal.aborted) {
+      for (let i = loopStartIdx; i < playlist.segUrls.length; i += 1) {
+        if (abortController.signal.aborted || res.writableEnded || res.destroyed) {
           completedAll = false;
           break;
         }
         const currPromise = nextPromise ?? fetchSeg(playlist.segUrls[i]);
         nextPromise =
           i + 1 < playlist.segUrls.length ? fetchSeg(playlist.segUrls[i + 1]) : null;
-        try {
-          const segBuf = await currPromise;
-          if (abortController.signal.aborted) {
-            completedAll = false;
-            break;
-          }
-          collected.push(segBuf);
-          totalBytes += segBuf.length;
-          if (!res.write(segBuf)) {
-            await new Promise<void>((resolve) => {
-              res.once('drain', resolve);
-              res.once('close', resolve);
-            });
-          }
-        } catch {
+        const segBuf = await currPromise;
+        if (!segBuf || abortController.signal.aborted || res.writableEnded || res.destroyed) {
           completedAll = false;
           break;
         }
+        if (!isSegmentSeek) {
+          collected.push(segBuf);
+          totalBytes += segBuf.length;
+        }
+        if (!res.write(segBuf)) {
+          await new Promise<void>((resolve) => {
+            const doneDrain = () => resolve();
+            res.once('drain', doneDrain);
+            res.once('close', doneDrain);
+          });
+        }
       }
 
-      // Store full song in small LRU RAM buffer (~3MB/track) for instant replay & seeking
+      // Store full song in hot-priority RAM buffer (~3MB/track) for instant replay & byte-range seeking
       if (completedAll && totalBytes > 0 && totalBytes < 18 * 1024 * 1024) {
-        if (scFullBufferCache.size >= 12) {
-          const oldest = scFullBufferCache.keys().next().value;
-          if (oldest) scFullBufferCache.delete(oldest);
-        }
-        scFullBufferCache.set(scId, {
-          data: Buffer.concat(collected, totalBytes),
-          contentType: 'audio/mp4',
-          savedAtMs: Date.now(),
-        });
+        storeScFullBuffer(scId, Buffer.concat(collected, totalBytes), 'audio/mp4');
       }
 
       if (!res.writableEnded) res.end();
@@ -2551,7 +2736,7 @@ export async function startServer() {
       if (!res.headersSent) res.status(502).end();
       else if (!res.writableEnded) res.end();
     } finally {
-      req.off('close', onClose);
+      res.off('close', onClose);
     }
   });
 
@@ -2596,14 +2781,15 @@ export async function startServer() {
         abortController.abort();
       }
     };
-    req.on('close', onClose);
+    res.on('close', onClose);
 
     const pipeReadable = async (body: ReadableStream<Uint8Array>, onChunk?: (buf: Buffer) => void) => {
       const reader = body.getReader();
       try {
-        while (!abortController.signal.aborted) {
+        while (!abortController.signal.aborted && !res.writableEnded && !res.destroyed) {
           const { done, value } = await reader.read();
           if (done) break;
+          if (abortController.signal.aborted || res.writableEnded || res.destroyed) break;
           if (!value || value.byteLength === 0) continue;
           const buf = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
           onChunk?.(buf);
@@ -2765,7 +2951,7 @@ export async function startServer() {
         res.end();
       }
     } finally {
-      req.off('close', onClose);
+      res.off('close', onClose);
     }
   });
 
@@ -2916,47 +3102,69 @@ export async function startServer() {
     });
   });
 
-  app.post('/api/catalog/latin/sync', async (req: Request, res: Response) => {
-    const artistParam = typeof req.query.artist === 'string' ? req.query.artist.trim().slice(0, 80) : '';
-    if (!artistParam) {
-      res.status(400).json({ error: 'Se requiere el parámetro artist.' });
-      return;
-    }
-    const prevCount = latinCatalogStore.findArtist(artistParam)?.releaseCount ?? 0;
-    const artist = await latinCatalogStore.hydrateArtist(artistParam, true);
-    if (!artist) {
-      res.status(404).json({ error: 'Artista no encontrado en el catálogo latinoamericano.' });
-      return;
-    }
-    res.json({
-      slug: artist.slug,
-      name: artist.name,
-      country: artist.country,
-      addedReleases: Math.max(0, artist.releaseCount - prevCount),
-      releaseCount: artist.releaseCount,
-      uniqueTrackCount: artist.uniqueTrackCount,
-    });
-  });
+  app.post(
+    '/api/catalog/latin/sync',
+    catalogSyncRateLimiter,
+    requireVerifiedFirebaseUser,
+    async (req: Request, res: Response) => {
+      const artistParam = typeof req.query.artist === 'string' ? req.query.artist.trim().slice(0, 80) : '';
+      if (!artistParam) {
+        res.status(400).json({ error: 'Se requiere el parámetro artist.' });
+        return;
+      }
+      const retryAfter = checkArtistSyncCooldown('latin', artistParam);
+      if (retryAfter > 0) {
+        res.setHeader('Retry-After', String(retryAfter));
+        res.status(429).json({ error: 'Este artista se sincronizó hace poco. Inténtalo más tarde.' });
+        return;
+      }
+      const prevCount = latinCatalogStore.findArtist(artistParam)?.releaseCount ?? 0;
+      const artist = await latinCatalogStore.hydrateArtist(artistParam, true);
+      if (!artist) {
+        res.status(404).json({ error: 'Artista no encontrado en el catálogo latinoamericano.' });
+        return;
+      }
+      res.json({
+        slug: artist.slug,
+        name: artist.name,
+        country: artist.country,
+        addedReleases: Math.max(0, artist.releaseCount - prevCount),
+        releaseCount: artist.releaseCount,
+        uniqueTrackCount: artist.uniqueTrackCount,
+      });
+    },
+  );
 
-  app.post('/api/catalog/spanish/sync', async (req: Request, res: Response) => {
-    const artistParam = typeof req.query.artist === 'string' ? req.query.artist.trim().slice(0, 80) : '';
-    if (!artistParam) {
-      res.status(400).json({ error: 'Se requiere el parámetro artist.' });
-      return;
-    }
-    const result = await spanishCatalogStore.syncNewReleasesForArtist(artistParam);
-    if (!result.artist) {
-      res.status(404).json({ error: 'Artista no encontrado en el catálogo español.' });
-      return;
-    }
-    res.json({
-      slug: result.artist.slug,
-      name: result.artist.name,
-      addedReleases: result.addedReleases,
-      releaseCount: result.artist.releaseCount,
-      uniqueTrackCount: result.artist.uniqueTrackCount,
-    });
-  });
+  app.post(
+    '/api/catalog/spanish/sync',
+    catalogSyncRateLimiter,
+    requireVerifiedFirebaseUser,
+    async (req: Request, res: Response) => {
+      const artistParam = typeof req.query.artist === 'string' ? req.query.artist.trim().slice(0, 80) : '';
+      if (!artistParam) {
+        res.status(400).json({ error: 'Se requiere el parámetro artist.' });
+        return;
+      }
+      const retryAfter = checkArtistSyncCooldown('spanish', artistParam);
+      if (retryAfter > 0) {
+        res.setHeader('Retry-After', String(retryAfter));
+        res.status(429).json({ error: 'Este artista se sincronizó hace poco. Inténtalo más tarde.' });
+        return;
+      }
+      const result = await spanishCatalogStore.syncNewReleasesForArtist(artistParam);
+      if (!result.artist) {
+        res.status(404).json({ error: 'Artista no encontrado en el catálogo español.' });
+        return;
+      }
+      res.json({
+        slug: result.artist.slug,
+        name: result.artist.name,
+        addedReleases: result.addedReleases,
+        releaseCount: result.artist.releaseCount,
+        uniqueTrackCount: result.artist.uniqueTrackCount,
+      });
+    },
+  );
 
   let cachedServerYtVisitorData: { value: string; expiresAt: number } | null = null;
   let inFlightServerYtVisitorData = false;
@@ -3185,23 +3393,45 @@ export async function startServer() {
       }
     };
 
-    const resolveId = async (id: string) => {
-      const primary = await firstNonNullResult(
-        clients.slice(0, 2).map((spec) => resolveWithClient(id, spec)),
-      );
-      if (primary) return primary;
-      return firstNonNullResult(
-        clients.slice(2).map((spec) => resolveWithClient(id, spec)),
-      );
+    const cacheKey = `${videoId}:${preferCodec}:${targetBitrate}`;
+    const cachedYtStream = ytStreamCache.get(cacheKey);
+    if (cachedYtStream && cachedYtStream.expiresAt > Date.now()) {
+      res.setHeader('Cache-Control', 'public, max-age=600');
+      res.json(cachedYtStream.payload);
+      return;
+    }
+    if (ytStreamNegativeCache.has(cacheKey)) {
+      res.status(404).json({ error: 'Stream directo no disponible', cached: true });
+      return;
+    }
+
+    const resolveId = (id: string) =>
+      firstNonNullResult(clients.map((spec) => resolveWithClient(id, spec)));
+
+    const storeYtCache = (payload: Record<string, unknown>) => {
+      ytStreamNegativeCache.delete(cacheKey);
+      if (ytStreamCache.size > 400) {
+        const oldest = ytStreamCache.keys().next().value;
+        if (oldest) ytStreamCache.delete(oldest);
+      }
+      ytStreamCache.set(cacheKey, { payload, expiresAt: Date.now() + 20 * 60 * 1000 });
     };
 
-    for (const candidateId of [videoId, ...altIds]) {
-      const resolved = await resolveId(candidateId);
-      if (resolved) {
-        res.json(resolved);
-        return;
+    const resolvedAny = await resolveConcurrencyLimiter.run(async () => {
+      const primaryResolved = await resolveId(videoId);
+      if (primaryResolved) return primaryResolved;
+      if (altIds.length > 0) {
+        return firstNonNullResult(altIds.map((candidateId) => resolveId(candidateId)));
       }
+      return null;
+    });
+    if (resolvedAny) {
+      storeYtCache(resolvedAny);
+      res.setHeader('Cache-Control', 'public, max-age=600');
+      res.json(resolvedAny);
+      return;
     }
+    ytStreamNegativeCache.mark(cacheKey);
     res.status(404).json({ error: 'Stream directo no disponible' });
   });
 
@@ -3285,6 +3515,11 @@ export async function startServer() {
         formatLabel: cached?.formatLabel ?? 'Audio HD · Completa',
         sampleRateLabel: cached?.sampleRateLabel ?? 'Streaming · Completa',
       });
+      return;
+    }
+
+    if (preferStream && resolveStreamNegativeCache.has(cacheKey)) {
+      res.status(404).json({ error: 'No se encontró una fuente reproducible para esta canción.', cached: true });
       return;
     }
 
@@ -3397,97 +3632,156 @@ export async function startServer() {
           const cleanTitleOnly = stripTitleDecorations(title) || title;
           const cleanQuery = `${cleanTitleOnly} ${extractPrimaryArtistToken(artist) || artist}`.trim();
 
-          // Run JioSaavn, SoundCloud, and Audius IN PARALLEL so slow/missing providers
-          // never cause the client to abort before a valid SoundCloud/Audius stream responds.
-          const [saavnRes, scRes, audRes] = await Promise.allSettled([
-            isServerProviderCooling('saavn')
-              ? Promise.resolve(undefined)
-              : searchSaavn(cleanSaavnQuery, 2400)
-                  .then((list) => {
-                    recordServerProviderResult('saavn', true);
-                    return pickExactSaavn(list);
-                  })
-                  .catch(() => {
-                    recordServerProviderResult('saavn', false);
-                    return undefined;
-                  }),
-            isServerProviderCooling('sc')
-              ? Promise.resolve(null)
-              : searchSoundCloudDirectTrack(
-                  cleanTitleOnly,
-                  artist,
-                  effectiveTargetDurationSec,
-                  3400,
-                  qualityMode === 'high',
-                )
-                  .then((res) => {
-                    recordServerProviderResult('sc', Boolean(res));
-                    return res;
-                  })
-                  .catch(() => {
-                    recordServerProviderResult('sc', false);
-                    return null;
-                  }),
-            isServerProviderCooling('audius')
-              ? Promise.resolve([] as ApiTrack[])
-              : searchAudius(cleanQuery || shortArtistQuery || cleanSaavnQuery, 2400, 15)
-                  .then((list) => {
-                    recordServerProviderResult('audius', true);
-                    return list;
-                  })
-                  .catch(() => {
-                    recordServerProviderResult('audius', false);
-                    return [] as ApiTrack[];
-                  }),
-          ]);
+          const saavnTask = isServerProviderCooling('saavn')
+            ? Promise.resolve<ResolvedStreamMedia | null>(null)
+            : searchSaavn(cleanSaavnQuery, 2400)
+                .then((list) => {
+                  recordServerProviderResult('saavn', true);
+                  const hit = pickExactSaavn(list);
+                  if (!hit?.streamUrl) return null;
+                  return buildResolved(undefined, hit);
+                })
+                .catch(() => {
+                  recordServerProviderResult('saavn', false);
+                  return null;
+                });
 
-          const saavnDirect = saavnRes.status === 'fulfilled' ? saavnRes.value : undefined;
-          if (saavnDirect?.streamUrl) {
-            const fast = buildResolved(undefined, saavnDirect);
-            storeCache(fast);
-            return fast;
-          }
+          const scTask = isServerProviderCooling('sc')
+            ? Promise.resolve<ResolvedStreamMedia | null>(null)
+            : searchSoundCloudDirectTrack(
+                cleanTitleOnly,
+                artist,
+                effectiveTargetDurationSec,
+                3200,
+                qualityMode === 'high',
+              )
+                .then((scDirect) => {
+                  // A valid HTTP response with no matching track is a catalog miss, not an outage.
+                  recordServerProviderResult('sc', true);
+                  if (!scDirect?.streamUrl) return null;
+                  return {
+                    streamUrl: scDirect.streamUrl,
+                    durationSec:
+                      effectiveTargetDurationSec &&
+                      scDirect.durationSec > 60 &&
+                      Math.abs(scDirect.durationSec - effectiveTargetDurationSec) <= 25
+                        ? scDirect.durationSec
+                        : effectiveTargetDurationSec ?? (scDirect.durationSec > 60 ? scDirect.durationSec : undefined),
+                    formatLabel: scDirect.formatLabel,
+                    sampleRateLabel: scDirect.sampleRateLabel,
+                  } as ResolvedStreamMedia;
+                })
+                .catch(() => {
+                  recordServerProviderResult('sc', false);
+                  return null;
+                });
 
-          const scDirect = scRes.status === 'fulfilled' ? scRes.value : null;
-          if (scDirect?.streamUrl) {
-            const scResolved: ResolvedStreamMedia = {
-              streamUrl: scDirect.streamUrl,
-              durationSec:
-                effectiveTargetDurationSec &&
-                scDirect.durationSec > 60 &&
-                Math.abs(scDirect.durationSec - effectiveTargetDurationSec) <= 25
-                  ? scDirect.durationSec
-                  : effectiveTargetDurationSec ?? (scDirect.durationSec > 60 ? scDirect.durationSec : undefined),
-              formatLabel: scDirect.formatLabel,
-              sampleRateLabel: scDirect.sampleRateLabel,
+          const audTask = isServerProviderCooling('audius')
+            ? Promise.resolve<ResolvedStreamMedia | null>(null)
+            : searchAudius(cleanQuery || shortArtistQuery || cleanSaavnQuery, 2400, 15)
+                .then((audCandidates) => {
+                  recordServerProviderResult('audius', true);
+                  const validAudius = audCandidates.filter((cand) => {
+                    if (!cand.streamUrl || isDisallowedScFallbackTitle(cand.title, title)) return false;
+                    if (effectiveTargetDurationSec && effectiveTargetDurationSec > 60) {
+                      return Math.abs(cand.durationSec - effectiveTargetDurationSec) <= 25;
+                    }
+                    return cand.durationSec >= 105;
+                  });
+                  const audDirect = pickExactSaavn(validAudius);
+                  if (!audDirect?.streamUrl) return null;
+                  return {
+                    streamUrl: audDirect.streamUrl,
+                    durationSec:
+                      effectiveTargetDurationSec &&
+                      audDirect.durationSec > 60 &&
+                      Math.abs(audDirect.durationSec - effectiveTargetDurationSec) <= 25
+                        ? audDirect.durationSec
+                        : effectiveTargetDurationSec ?? (audDirect.durationSec > 60 ? audDirect.durationSec : undefined),
+                    formatLabel: audDirect.formatLabel,
+                    sampleRateLabel: audDirect.sampleRateLabel,
+                  } as ResolvedStreamMedia;
+                })
+                .catch(() => {
+                  recordServerProviderResult('audius', false);
+                  return null;
+                });
+
+          // Fast winner racing: return Saavn immediately, SC after a tiny 180ms grace for Saavn,
+          // or Audius after 250ms grace — instead of stalling on the slowest provider up to 3.4s.
+          const winner = await new Promise<ResolvedStreamMedia | null>((resolve) => {
+            let settled = false;
+            let remaining = 3;
+            let saavnDone = false;
+            let scDone = false;
+            let graceTimer: ReturnType<typeof setTimeout> | null = null;
+            let bestFallback: ResolvedStreamMedia | null = null;
+            const finish = (val: ResolvedStreamMedia | null) => {
+              if (settled) return;
+              settled = true;
+              if (graceTimer) {
+                clearTimeout(graceTimer);
+                graceTimer = null;
+              }
+              resolve(val);
             };
-            storeCache(scResolved);
-            return scResolved;
-          }
+            const scheduleGrace = (ms: number) => {
+              if (settled || graceTimer) return;
+              graceTimer = setTimeout(() => {
+                graceTimer = null;
+                if (bestFallback) finish(bestFallback);
+              }, ms);
+            };
 
-          const audCandidates = audRes.status === 'fulfilled' ? audRes.value : [];
-          const validAudius = audCandidates.filter((cand) => {
-            if (!cand.streamUrl || isDisallowedScFallbackTitle(cand.title, title)) return false;
-            if (effectiveTargetDurationSec && effectiveTargetDurationSec > 60) {
-              return Math.abs(cand.durationSec - effectiveTargetDurationSec) <= 25;
-            }
-            return cand.durationSec >= 105;
+            void saavnTask.then((res) => {
+              saavnDone = true;
+              if (res?.streamUrl) {
+                finish(res);
+                return;
+              }
+              if (bestFallback) {
+                finish(bestFallback);
+                return;
+              }
+              remaining -= 1;
+              if (remaining === 0) finish(null);
+            });
+
+            void scTask.then((res) => {
+              scDone = true;
+              if (res?.streamUrl) {
+                if (saavnDone) {
+                  finish(res);
+                  return;
+                }
+                bestFallback = res;
+                scheduleGrace(180);
+              }
+              remaining -= 1;
+              if (remaining === 0) finish(bestFallback);
+            });
+
+            void audTask.then((res) => {
+              if (res?.streamUrl && !bestFallback) {
+                if (saavnDone && scDone) {
+                  finish(res);
+                  return;
+                }
+                bestFallback = res;
+                scheduleGrace(250);
+              }
+              remaining -= 1;
+              if (remaining === 0) finish(bestFallback);
+            });
           });
-          const audDirect = pickExactSaavn(validAudius);
-          if (audDirect?.streamUrl) {
-            const audResolved: ResolvedStreamMedia = {
-              streamUrl: audDirect.streamUrl,
-              durationSec:
-                effectiveTargetDurationSec &&
-                audDirect.durationSec > 60 &&
-                Math.abs(audDirect.durationSec - effectiveTargetDurationSec) <= 25
-                  ? audDirect.durationSec
-                  : effectiveTargetDurationSec ?? (audDirect.durationSec > 60 ? audDirect.durationSec : undefined),
-              formatLabel: audDirect.formatLabel,
-              sampleRateLabel: audDirect.sampleRateLabel,
-            };
-            storeCache(audResolved);
-            return audResolved;
+
+          // Let Saavn enrich the cache in the background if a fallback won first
+          void saavnTask.then((res) => {
+            if (res?.streamUrl) storeCache(res);
+          });
+          if (winner) {
+            storeCache(winner);
+            return winner;
           }
           return null;
         }
@@ -3644,7 +3938,8 @@ export async function startServer() {
           });
         });
 
-        // Enrich cache in the background when both finish (so failover ytVideoId & altYtVideoIds are always warm)
+        // Enrich cache in the background when both finish (so failover ytVideoId, altYtVideoIds,
+        // and direct background-safe streamUrl are already warm before the client requests them).
         void Promise.all([ytMusicPromise, saavnPromise]).then(([ytList, saavnMatch]) => {
           const chosen = pickExactYt(ytList);
           const alts = collectAltYtVideoIds({
@@ -3657,6 +3952,65 @@ export async function startServer() {
           });
           const full = buildResolved(chosen, saavnMatch, alts);
           if (full) storeCache(full);
+          if (!full?.streamUrl && !resolveStreamNegativeCache.has(cacheKey)) {
+            const bgTargetDur = effectiveTargetDurationSec ?? (chosen?.durationSec && chosen.durationSec > 45 ? Math.round(chosen.durationSec) : undefined);
+            const cleanTitleOnly = stripTitleDecorations(title) || title;
+            const cleanQuery = `${cleanTitleOnly} ${extractPrimaryArtistToken(artist) || artist}`.trim();
+            let bgScFailed = isServerProviderCooling('sc');
+            let bgAudFailed = isServerProviderCooling('audius');
+            const bgSc = bgScFailed
+              ? Promise.resolve<ResolvedStreamMedia | null>(null)
+              : searchSoundCloudDirectTrack(cleanTitleOnly, artist, bgTargetDur, 2800, qualityMode === 'high')
+                  .then((scDirect) => {
+                    recordServerProviderResult('sc', true);
+                    if (!scDirect?.streamUrl) return null;
+                    return {
+                      streamUrl: scDirect.streamUrl,
+                      durationSec: bgTargetDur ?? (scDirect.durationSec > 60 ? scDirect.durationSec : undefined),
+                      formatLabel: scDirect.formatLabel,
+                      sampleRateLabel: scDirect.sampleRateLabel,
+                    } as ResolvedStreamMedia;
+                  })
+                  .catch(() => {
+                    bgScFailed = true;
+                    recordServerProviderResult('sc', false);
+                    return null;
+                  });
+            const bgAud = bgAudFailed
+              ? Promise.resolve<ResolvedStreamMedia | null>(null)
+              : searchAudius(cleanQuery || shortArtistQuery || cleanSaavnQuery, 2400, 12)
+                  .then((audCandidates) => {
+                    recordServerProviderResult('audius', true);
+                    const validAudius = audCandidates.filter((cand) => {
+                      if (!cand.streamUrl || isDisallowedScFallbackTitle(cand.title, title)) return false;
+                      if (bgTargetDur && bgTargetDur > 60) {
+                        return Math.abs(cand.durationSec - bgTargetDur) <= 25;
+                      }
+                      return cand.durationSec >= 105;
+                    });
+                    const audDirect = pickExactSaavn(validAudius);
+                    if (!audDirect?.streamUrl) return null;
+                    return {
+                      streamUrl: audDirect.streamUrl,
+                      durationSec: bgTargetDur ?? (audDirect.durationSec > 60 ? audDirect.durationSec : undefined),
+                      formatLabel: audDirect.formatLabel,
+                      sampleRateLabel: audDirect.sampleRateLabel,
+                    } as ResolvedStreamMedia;
+                  })
+                  .catch(() => {
+                    bgAudFailed = true;
+                    recordServerProviderResult('audius', false);
+                    return null;
+                  });
+            void Promise.all([bgSc, bgAud]).then(([scHit, audHit]) => {
+              const best = scHit ?? audHit;
+              if (best?.streamUrl) {
+                storeCache(best);
+              } else if (!bgScFailed && !bgAudFailed) {
+                resolveStreamNegativeCache.mark(cacheKey);
+              }
+            });
+          }
         });
 
         if (earlyWinner?.kind === 'saavn') {
@@ -3666,10 +4020,10 @@ export async function startServer() {
         }
 
         if (earlyWinner?.kind === 'yt') {
-          // Brief 75ms grace window so instant/cached Saavn AAC wins without stalling YT starts
+          // Short 120ms grace window so instant/cached Saavn wins without stalling first-second start
           const saavnGrace = await Promise.race([
             saavnPromise,
-            new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 75)),
+            new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 120)),
           ]);
           const chosen = pickExactYt(earlyWinner.list);
           const alts = collectAltYtVideoIds({
@@ -3707,10 +4061,16 @@ export async function startServer() {
 
     resolvedMediaInFlight.set(cacheKey, task);
     try {
-      const resolved = await task;
+      const resolved = await resolveConcurrencyLimiter.run(() => task);
       if (!resolved) {
+        if (preferStream) {
+          resolveStreamNegativeCache.mark(cacheKey);
+        }
         res.status(404).json({ error: 'No se encontró una fuente reproducible para esta canción.' });
         return;
+      }
+      if (resolved.streamUrl) {
+        resolveStreamNegativeCache.delete(cacheKey);
       }
       res.setHeader('Cache-Control', 'public, max-age=3600');
       res.json(resolved);
@@ -5562,7 +5922,7 @@ export async function startServer() {
     { lines: string[]; sourceLang: string; targetLang: string; expiresAt: number }
   >();
 
-  app.post('/api/music/lyrics/translate', async (req: Request, res: Response) => {
+  app.post('/api/music/lyrics/translate', translateRateLimiter, async (req: Request, res: Response) => {
     try {
       const body = req.body as {
         lines?: unknown;
@@ -6060,54 +6420,114 @@ export async function startServer() {
     }
   });
 
-  app.get('/api/music/cover', async (req: Request, res: Response) => {
+  const MAX_COVER_BYTES = 5 * 1024 * 1024;
+  const MAX_COVER_REDIRECTS = 3;
+  app.get('/api/music/cover', coverRateLimiter, async (req: Request, res: Response) => {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
     if (!rawUrl || rawUrl.length > 1000) {
       res.status(400).end();
       return;
     }
 
-    let parsed: URL;
-    try {
-      parsed = new URL(rawUrl);
-    } catch {
-      res.status(400).end();
-      return;
-    }
-
-    const host = parsed.hostname.toLowerCase();
-    const isPrivateHost =
-      host === 'localhost' ||
-      host.endsWith('.local') ||
-      host.endsWith('.internal') ||
-      /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.|169\.254\.|0\.|::1|fc00:|fe80:)/.test(host);
-
-    if (parsed.protocol !== 'https:' || isPrivateHost) {
+    let targetUrl = await validatePublicHttpsUrl(rawUrl);
+    if (!targetUrl) {
       res.status(403).end();
       return;
     }
 
+    const abortController = new AbortController();
+    const timeoutId = setTimeout(() => abortController.abort(), 5000);
     try {
-      const upstream = await fetch(parsed.toString(), {
-        headers: { 'User-Agent': USER_AGENT, Accept: 'image/*' },
-        signal: AbortSignal.timeout(4500),
-      });
-      if (!upstream.ok) {
-        res.status(upstream.status).end();
+      let upstream: globalThis.Response | null = null;
+      for (let hop = 0; hop <= MAX_COVER_REDIRECTS; hop += 1) {
+        const current = await fetch(targetUrl.toString(), {
+          headers: { 'User-Agent': USER_AGENT, Accept: 'image/*' },
+          redirect: 'manual',
+          signal: abortController.signal,
+        });
+        if (current.status >= 300 && current.status < 400) {
+          const location = current.headers.get('location');
+          if (!location || hop === MAX_COVER_REDIRECTS) {
+            res.status(403).end();
+            return;
+          }
+          let resolvedNext: string;
+          try {
+            resolvedNext = new URL(location, targetUrl).toString();
+          } catch {
+            res.status(403).end();
+            return;
+          }
+          const validatedNext = await validatePublicHttpsUrl(resolvedNext);
+          if (!validatedNext) {
+            res.status(403).end();
+            return;
+          }
+          targetUrl = validatedNext;
+          continue;
+        }
+        upstream = current;
+        break;
+      }
+
+      if (!upstream || !upstream.ok) {
+        res.status(upstream?.status || 502).end();
         return;
       }
-      const ct = upstream.headers.get('content-type') || '';
-      if (!ct.toLowerCase().startsWith('image/')) {
+
+      const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+      if (!ct.startsWith('image/') || ct.startsWith('image/svg+xml')) {
         res.status(415).end();
         return;
       }
-      const buf = Buffer.from(await upstream.arrayBuffer());
+
+      const contentLength = Number(upstream.headers.get('content-length') || '0');
+      if (Number.isFinite(contentLength) && contentLength > MAX_COVER_BYTES) {
+        res.status(413).end();
+        return;
+      }
+
+      if (!upstream.body) {
+        res.status(502).end();
+        return;
+      }
+
+      const reader = upstream.body.getReader();
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+          totalBytes += value.byteLength;
+          if (totalBytes > MAX_COVER_BYTES) {
+            abortController.abort();
+            res.status(413).end();
+            return;
+          }
+          chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+        }
+      } finally {
+        reader.releaseLock();
+      }
+
+      const allowedOrigin = isAllowedCoverCorsOrigin(
+        typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+        req.headers.host,
+      );
       res.setHeader('Content-Type', ct);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.send(buf);
+      if (allowedOrigin) {
+        res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+        res.setHeader('Vary', 'Origin');
+      }
+      res.send(Buffer.concat(chunks, totalBytes));
     } catch {
-      res.status(502).end();
+      if (!res.headersSent) res.status(502).end();
+    } finally {
+      clearTimeout(timeoutId);
     }
   });
 
@@ -7187,7 +7607,7 @@ export async function startServer() {
   app.get('/web', servePortalPage);
   app.get('/descargas', servePortalPage);
 
-  registerTvAuthPairingRoutes(app);
+  registerTvAuthPairingRoutes(app, APP_ROOT);
   registerVideoClipRoutes(app);
 
   const httpServer = http.createServer(app);

@@ -17,6 +17,7 @@ import {
 import type { ArtistAlbum, ArtistProfile, FollowedArtist, Track } from '../types/music';
 import { extractAdaptivePalette, type AdaptivePalette } from '../utils/coverColor';
 import { isArtistFollowed } from '../utils/followedArtists';
+import { auth } from '../services/firebase';
 import { formatDuration } from '../utils/playerLogic';
 import { prefetchAlbum } from './AlbumView';
 
@@ -211,10 +212,26 @@ export function ArtistView({
     setSyncing(true);
     setSyncMessage('');
     try {
+      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+      if (!idToken) {
+        setSyncMessage('Inicia sesión para comprobar novedades.');
+        return;
+      }
       const endpoint = profile.isLatinCatalog
         ? `/api/catalog/latin/sync?artist=${encodeURIComponent(profile.slug)}`
         : `/api/catalog/spanish/sync?artist=${encodeURIComponent(profile.slug)}`;
-      const res = await fetch(endpoint, { method: 'POST' });
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (res.status === 401 || res.status === 403) {
+        setSyncMessage('Inicia sesión con una cuenta verificada para comprobar novedades.');
+        return;
+      }
+      if (res.status === 429) {
+        setSyncMessage('Ya comprobaste novedades hace poco. Inténtalo en unos minutos.');
+        return;
+      }
       if (res.ok) {
         const data = (await res.json()) as { addedReleases?: number };
         if (data.addedReleases && data.addedReleases > 0) {

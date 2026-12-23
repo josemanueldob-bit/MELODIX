@@ -5,11 +5,20 @@
 
 import crypto from 'node:crypto';
 import type { Express, Request, Response } from 'express';
+import {
+  getClientIp,
+  loadFirebaseServerAuthConfig,
+  verifyGoogleOAuthIdToken,
+} from './authSecurity.ts';
 
 const SESSION_TTL_MS = 5 * 60 * 1000;
 const CLEANUP_INTERVAL_MS = 60 * 1000;
 const MAX_ACTIVE_SESSIONS = 500;
+const MAX_FAILED_CODE_ATTEMPTS = 5;
 const CREATE_LIMIT_PER_MIN = 20;
+const INFO_LIMIT_PER_MIN = 20;
+const APPROVE_LIMIT_PER_MIN = 15;
+const CANCEL_LIMIT_PER_MIN = 20;
 const POLL_LIMIT_PER_MIN = 90;
 const SHORT_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -20,6 +29,7 @@ interface TvPairSession {
   shortCode: string;
   pollTokenHash: Buffer;
   status: PairStatus;
+  failedAttempts: number;
   createdAtMs: number;
   expiresAtMs: number;
   googleIdToken?: string;
@@ -102,22 +112,18 @@ function sanitizePhotoUrl(raw: unknown): string | undefined {
   }
 }
 
-function getClientIp(req: Request): string {
-  const fwd = req.headers['x-forwarded-for'];
-  if (typeof fwd === 'string' && fwd.length > 0) {
-    return fwd.split(',')[0].trim();
-  }
-  return req.socket?.remoteAddress || 'unknown';
-}
-
 function setNoStoreHeaders(res: Response): void {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.setHeader('Pragma', 'no-cache');
 }
 
-export function registerTvAuthPairingRoutes(app: Express): void {
+export function registerTvAuthPairingRoutes(app: Express, appRoot: string = process.cwd()): void {
+  const { oAuthClientId } = loadFirebaseServerAuthConfig(appRoot);
   const sessions = new Map<string, TvPairSession>();
   const createLimits = new Map<string, RateBucket>();
+  const infoLimits = new Map<string, RateBucket>();
+  const approveLimits = new Map<string, RateBucket>();
+  const cancelLimits = new Map<string, RateBucket>();
   const pollLimits = new Map<string, RateBucket>();
 
   const checkRate = (
@@ -145,6 +151,15 @@ export function registerTvAuthPairingRoutes(app: Express): void {
     }
     for (const [key, bucket] of createLimits.entries()) {
       if (now >= bucket.resetAtMs) createLimits.delete(key);
+    }
+    for (const [key, bucket] of infoLimits.entries()) {
+      if (now >= bucket.resetAtMs) infoLimits.delete(key);
+    }
+    for (const [key, bucket] of approveLimits.entries()) {
+      if (now >= bucket.resetAtMs) approveLimits.delete(key);
+    }
+    for (const [key, bucket] of cancelLimits.entries()) {
+      if (now >= bucket.resetAtMs) cancelLimits.delete(key);
     }
     for (const [key, bucket] of pollLimits.entries()) {
       if (now >= bucket.resetAtMs) pollLimits.delete(key);
@@ -180,6 +195,7 @@ export function registerTvAuthPairingRoutes(app: Express): void {
       shortCode,
       pollTokenHash: sha256(pollToken),
       status: 'pending',
+      failedAttempts: 0,
       createdAtMs: now,
       expiresAtMs,
     });
@@ -195,6 +211,12 @@ export function registerTvAuthPairingRoutes(app: Express): void {
   // Phone opens QR link and verifies pairing session
   app.get('/api/tv-auth/session/:sessionId/info', (req: Request, res: Response) => {
     setNoStoreHeaders(res);
+    const ip = getClientIp(req);
+    if (!checkRate(infoLimits, ip, INFO_LIMIT_PER_MIN)) {
+      res.status(429).json({ error: 'Demasiados intentos. Espera unos segundos.' });
+      return;
+    }
+
     const { sessionId } = req.params;
     const shortCode = normalizeShortCode(req.query.c);
 
@@ -211,6 +233,12 @@ export function registerTvAuthPairingRoutes(app: Express): void {
     }
 
     if (!safeEqual(shortCode, session.shortCode)) {
+      session.failedAttempts += 1;
+      if (session.failedAttempts >= MAX_FAILED_CODE_ATTEMPTS) {
+        sessions.delete(sessionId);
+        res.status(429).json({ error: 'Demasiados intentos fallidos. Genera un nuevo código QR.' });
+        return;
+      }
       res.status(403).json({ error: 'El código no coincide con el televisor.' });
       return;
     }
@@ -226,9 +254,15 @@ export function registerTvAuthPairingRoutes(app: Express): void {
     });
   });
 
-  // Phone approves pairing with a fresh Google ID token (single-use handoff)
-  app.post('/api/tv-auth/session/:sessionId/approve', (req: Request, res: Response) => {
+  // Phone approves pairing with a cryptographically verified Google ID token (single-use handoff)
+  app.post('/api/tv-auth/session/:sessionId/approve', async (req: Request, res: Response) => {
     setNoStoreHeaders(res);
+    const ip = getClientIp(req);
+    if (!checkRate(approveLimits, ip, APPROVE_LIMIT_PER_MIN)) {
+      res.status(429).json({ error: 'Demasiados intentos. Espera unos segundos.' });
+      return;
+    }
+
     const { sessionId } = req.params;
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
       string,
@@ -249,6 +283,12 @@ export function registerTvAuthPairingRoutes(app: Express): void {
     }
 
     if (!safeEqual(shortCode, session.shortCode)) {
+      session.failedAttempts += 1;
+      if (session.failedAttempts >= MAX_FAILED_CODE_ATTEMPTS) {
+        sessions.delete(sessionId);
+        res.status(429).json({ error: 'Demasiados intentos fallidos. Genera un nuevo código QR.' });
+        return;
+      }
       res.status(403).json({ error: 'El código no coincide con el televisor.' });
       return;
     }
@@ -259,17 +299,36 @@ export function registerTvAuthPairingRoutes(app: Express): void {
     }
 
     const googleIdToken = body.googleIdToken;
-    if (!isPlausibleGoogleIdToken(googleIdToken)) {
+    if (typeof googleIdToken !== 'string' || !isPlausibleGoogleIdToken(googleIdToken)) {
       res.status(400).json({
         error: 'No se pudo validar el token de Google. Intenta confirmar de nuevo.',
       });
       return;
     }
 
+    const verifiedGoogle = await verifyGoogleOAuthIdToken(googleIdToken, oAuthClientId || undefined);
+    if (!verifiedGoogle) {
+      res.status(401).json({
+        error: 'La firma del token de Google no es válida o ha caducado. Vuelve a intentarlo.',
+      });
+      return;
+    }
+
+    // Re-check session validity after async certificate/signature verification
+    if (!sessions.has(sessionId) || Date.now() >= session.expiresAtMs) {
+      sessions.delete(sessionId);
+      res.status(404).json({ error: 'El código QR ha caducado. Genera uno nuevo en tu TV.' });
+      return;
+    }
+    if (session.status !== 'pending' && session.status !== 'scanned') {
+      res.status(409).json({ error: 'Este código ya fue utilizado o cancelado.' });
+      return;
+    }
+
     session.googleIdToken = googleIdToken;
-    session.displayName = sanitizeOptionalText(body.displayName, 80);
-    session.email = sanitizeOptionalText(body.email, 254);
-    session.photoURL = sanitizePhotoUrl(body.photoURL);
+    session.displayName = verifiedGoogle.name ?? sanitizeOptionalText(body.displayName, 80);
+    session.email = verifiedGoogle.email ?? sanitizeOptionalText(body.email, 254);
+    session.photoURL = verifiedGoogle.picture ?? sanitizePhotoUrl(body.photoURL);
     session.status = 'approved';
 
     res.json({ ok: true, status: 'approved' });
@@ -278,6 +337,12 @@ export function registerTvAuthPairingRoutes(app: Express): void {
   // Phone cancels pairing
   app.post('/api/tv-auth/session/:sessionId/cancel', (req: Request, res: Response) => {
     setNoStoreHeaders(res);
+    const ip = getClientIp(req);
+    if (!checkRate(cancelLimits, ip, CANCEL_LIMIT_PER_MIN)) {
+      res.status(429).json({ error: 'Demasiados intentos. Espera unos segundos.' });
+      return;
+    }
+
     const { sessionId } = req.params;
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
       string,
@@ -291,7 +356,17 @@ export function registerTvAuthPairingRoutes(app: Express): void {
     }
 
     const session = sessions.get(sessionId);
-    if (!session || !safeEqual(shortCode, session.shortCode)) {
+    if (!session || Date.now() >= session.expiresAtMs) {
+      sessions.delete(sessionId);
+      res.status(404).json({ error: 'Sesión no encontrada.' });
+      return;
+    }
+
+    if (!safeEqual(shortCode, session.shortCode)) {
+      session.failedAttempts += 1;
+      if (session.failedAttempts >= MAX_FAILED_CODE_ATTEMPTS) {
+        sessions.delete(sessionId);
+      }
       res.status(404).json({ error: 'Sesión no encontrada.' });
       return;
     }
