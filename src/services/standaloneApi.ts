@@ -3474,7 +3474,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
         return jsonResponse({
           available: Boolean(apkAsset?.browser_download_url),
           downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-          version: release.tag_name || 'v2.3.3',
+          version: release.tag_name || 'v2.4.0',
           sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
           tvDownloadUrl: tvApkAsset?.browser_download_url || undefined,
           tvSizeBytes: typeof tvApkAsset?.size === 'number' ? tvApkAsset.size : null,

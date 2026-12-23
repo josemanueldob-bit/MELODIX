@@ -1,5 +1,16 @@
 # Historial de cambios de MeloDix
 
+## v2.4.0
+
+### Mejorado
+- **Segundo plano y primer segundo más rápidos y fiables**: Las canciones activas en YouTube pasan de forma proactiva a audio directo antes de salir de la app o apagar la pantalla (sin cortes al cambiar cuando ya hay audio cargado), también en pestañas ocultas de escritorio. Además se corrige el enfriamiento erróneo de SoundCloud ante búsquedas sin coincidencia y se pre-calienta el stream directo en paralelo en el servidor.
+- **Búsqueda instantánea en SoundCloud y caché negativa**: Soporte de seek por segmento (`?startSec=`) en `sc-stream` para adelantar o retroceder desde el primer segundo, cachés negativas temporales para pistas sin respaldo directo y límites de concurrencia más manejadores globales en el servidor.
+- **Catálogo español completo**: Generado `data/spanish-catalog.json` (68 artistas, 4.636 lanzamientos y 14.090 canciones únicas) y eliminado material de captura sin uso del repositorio.
+
+### Seguridad
+- **Protección de rutas y proxy de portadas**: Verificación de sesión y límites por IP en la sincronización de catálogos y traducción de letras; proxy de portadas endurecido frente a redirecciones y direcciones internas (tope de 5 MB, rechazo de SVG y CORS acotado); cabeceras estándar de seguridad y `X-Powered-By` desactivado.
+- **Vinculación con TV y reglas de base de datos reforzadas**: Verificación criptográfica real RS256 de tokens de Google en `/api/tv-auth` con bloqueo tras 5 intentos fallidos por sesión y límites por IP, más validación de URLs seguras y usuarios verificados en `firestore.rules`.
+
 ## v2.3.3
 
 ### Novedades

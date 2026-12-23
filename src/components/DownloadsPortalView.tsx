@@ -42,7 +42,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v2.3.3',
+  version: 'v2.4.0',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -61,7 +61,18 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v2.3.3 · Versión actual',
+    version: 'v2.4.0 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Segundo plano más fiable, seek instantáneo en SoundCloud, catálogo español y seguridad reforzada',
+    bullets: [
+      'Paso proactivo y sin cortes de YouTube a audio directo antes de apagar la pantalla o cambiar de pestaña, con pre-calentamiento paralelo en servidor y corrección de disponibilidad en SoundCloud.',
+      'Adelantar y retroceder por segmento en SoundCloud desde el primer segundo, cachés negativas temporales y blindaje global del servidor.',
+      'Catálogo español completo (68 artistas, 4.636 lanzamientos y 14.090 canciones únicas) y limpieza de capturas sin uso.',
+      'Seguridad reforzada: sincronización de catálogos protegida, proxy de portadas endurecido, verificación criptográfica en vinculación TV, cabeceras estándar y reglas de base de datos más estrictas.',
+    ],
+  },
+  {
+    version: 'v2.3.3',
     date: 'Diciembre 2026',
     title: 'Arranque mucho más rápido en móvil, AutoEQ automático + OPPO Enco Buds Pro y barra más limpia',
     bullets: [

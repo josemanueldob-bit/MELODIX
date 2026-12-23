@@ -34,7 +34,7 @@
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "MeloDix",
-        "softwareVersion": "2.3.3",
+        "softwareVersion": "2.4.0",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Android, Windows, Linux, macOS, iOS, Web",
         "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -1331,7 +1331,7 @@
 
         <div class="dl-panel">
           <div class="dl-panel-head">
-            <h3 id="apk-heading">Descarga MeloDix v2.3.3</h3>
+            <h3 id="apk-heading">Descarga MeloDix v2.4.0</h3>
             <p id="apk-sub">Detectando la mejor versión para tu dispositivo...</p>
           </div>
 
@@ -1406,7 +1406,19 @@
         <div class="changelog">
           <article class="chg-card">
             <div class="chg-top">
-              <span>v2.3.3 · Versión actual</span>
+              <span>v2.4.0 · Versión actual</span>
+              <span>Diciembre 2026</span>
+            </div>
+            <h3>Segundo plano más fiable, seek instantáneo en SoundCloud, catálogo español y seguridad reforzada</h3>
+            <ul>
+              <li>Paso proactivo y sin cortes de YouTube a audio directo antes de apagar la pantalla o cambiar de pestaña, con pre-calentamiento en servidor y disponibilidad corregida en SoundCloud.</li>
+              <li>Seek por segmento en SoundCloud desde el primer segundo, cachés negativas temporales, catálogo español completo (68 artistas y 14.090 canciones) y limpieza del proyecto.</li>
+              <li>Seguridad reforzada en sincronización de catálogos, proxy de portadas, vinculación con TV (verificación RS256), cabeceras HTTP y reglas de Firestore.</li>
+            </ul>
+          </article>
+          <article class="chg-card">
+            <div class="chg-top">
+              <span>v2.3.3</span>
               <span>Diciembre 2026</span>
             </div>
             <h3>Arranque más rápido en móvil, AutoEQ automático + OPPO Enco Buds Pro y barra más limpia</h3>
@@ -1791,7 +1803,7 @@
           apkState = data;
           var best = getBestDownload();
           if (best) {
-            subEl.textContent = 'Última versión ' + (data.version || 'v2.3.3') + ' lista para tu dispositivo.';
+            subEl.textContent = 'Última versión ' + (data.version || 'v2.4.0') + ' lista para tu dispositivo.';
             heroBtnLabel.textContent = best.label;
             navCta.textContent = best.navLabel;
           } else {
@@ -1843,7 +1855,7 @@
                 return a.name && a.name.toLowerCase().endsWith('.appimage');
               });
               applyReleaseData({
-                version: rel.tag_name || 'v2.3.3',
+                version: rel.tag_name || 'v2.4.0',
                 available: Boolean(apkAsset && apkAsset.browser_download_url),
                 downloadUrl: (apkAsset && apkAsset.browser_download_url) || apkState.downloadUrl,
                 desktopAvailable: Boolean((winAsset && winAsset.browser_download_url) || (linuxAsset && linuxAsset.browser_download_url)),
