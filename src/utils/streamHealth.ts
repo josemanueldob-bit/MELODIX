@@ -232,45 +232,72 @@ export function getNetworkQualityInfo(pref: AudioQualityPref = loadAudioQualityP
   };
 }
 
+function rewriteSaavnBitrate(
+  streamUrl: string,
+  rewriter: (rawUrl: string) => string | null,
+): string | null {
+  if (!streamUrl) return null;
+  if (streamUrl.startsWith('/api/music/stream?')) {
+    try {
+      const qIdx = streamUrl.indexOf('?');
+      const params = new URLSearchParams(streamUrl.slice(qIdx + 1));
+      const inner = params.get('url');
+      if (!inner || !/saavncdn\.com|jiosaavn/i.test(inner)) return null;
+      const nextInner = rewriter(inner);
+      if (!nextInner || nextInner === inner) return null;
+      params.set('url', nextInner);
+      return `/api/music/stream?${params.toString()}`;
+    } catch {
+      return null;
+    }
+  }
+  if (!/saavncdn\.com|jiosaavn/i.test(streamUrl)) return null;
+  const next = rewriter(streamUrl);
+  return next && next !== streamUrl ? next : null;
+}
+
 /**
  * Adjusts JioSaavn CDN bitrate suffix based on active quality preference (`_320.mp4` <-> `_160.mp4` <-> `_96.mp4`).
- * Leaves other URLs untouched.
+ * Handles both direct URLs and proxied `/api/music/stream?url=...` URLs. Leaves other URLs untouched.
  */
 export function pickStreamUrlForQuality(
   streamUrl: string,
   quality: 'high' | 'data',
   bitrateKbps?: 96 | 160 | 320,
 ): string {
-  if (!streamUrl) return streamUrl;
-  if (!/saavncdn\.com|jiosaavn/i.test(streamUrl)) return streamUrl;
-  if (quality === 'data') {
-    const target: 96 | 160 =
-      bitrateKbps === 96 || bitrateKbps === 160
-        ? bitrateKbps
-        : getNetworkQualityInfo().recommendedBitrateKbps === 96
-          ? 96
-          : 160;
-    if (target === 96) {
-      return streamUrl.replace(/_(?:320|160)(\.(?:mp4|m4a))(\?|$)/i, '_96$1$2');
+  const rewritten = rewriteSaavnBitrate(streamUrl, (raw) => {
+    if (quality === 'data') {
+      const target: 96 | 160 =
+        bitrateKbps === 96 || bitrateKbps === 160
+          ? bitrateKbps
+          : getNetworkQualityInfo().recommendedBitrateKbps === 96
+            ? 96
+            : 160;
+      if (target === 96) {
+        return raw.replace(/_(?:320|160)(\.(?:mp4|m4a))(\?|$)/i, '_96$1$2');
+      }
+      return raw.replace(/_320(\.(?:mp4|m4a))(\?|$)/i, '_160$1$2');
     }
-    return streamUrl.replace(/_320(\.(?:mp4|m4a))(\?|$)/i, '_160$1$2');
-  }
-  return streamUrl.replace(/_(?:96|160)(\.(?:mp4|m4a))(\?|$)/i, '_320$1$2');
+    return raw.replace(/_(?:96|160)(\.(?:mp4|m4a))(\?|$)/i, '_320$1$2');
+  });
+  return rewritten ?? streamUrl;
 }
 
 /**
  * Steps a JioSaavn stream URL down one bitrate tier for fast retry recovery on weak mobile data.
+ * Handles both direct URLs and proxied `/api/music/stream?url=...` URLs.
  * Returns null if the URL cannot be stepped down further.
  */
 export function stepDownStreamBitrate(streamUrl: string): string | null {
-  if (!streamUrl || !/saavncdn\.com|jiosaavn/i.test(streamUrl)) return null;
-  if (/_320(\.(?:mp4|m4a))(\?|$)/i.test(streamUrl)) {
-    return streamUrl.replace(/_320(\.(?:mp4|m4a))(\?|$)/i, '_160$1$2');
-  }
-  if (/_160(\.(?:mp4|m4a))(\?|$)/i.test(streamUrl)) {
-    return streamUrl.replace(/_160(\.(?:mp4|m4a))(\?|$)/i, '_96$1$2');
-  }
-  return null;
+  return rewriteSaavnBitrate(streamUrl, (raw) => {
+    if (/_320(\.(?:mp4|m4a))(\?|$)/i.test(raw)) {
+      return raw.replace(/_320(\.(?:mp4|m4a))(\?|$)/i, '_160$1$2');
+    }
+    if (/_160(\.(?:mp4|m4a))(\?|$)/i.test(raw)) {
+      return raw.replace(/_160(\.(?:mp4|m4a))(\?|$)/i, '_96$1$2');
+    }
+    return null;
+  });
 }
 
 export function shouldAllowTempPreload(pref: AudioQualityPref = loadAudioQualityPref()): boolean {

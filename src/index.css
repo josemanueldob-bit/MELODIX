@@ -1592,7 +1592,7 @@ input[type="range"].spotify-slider::-moz-range-thumb {
   }
 }
 
-/* Chill, ultra-subtle seasonal ambient motion */
+/* Chill, organic seasonal ambient motion */
 @keyframes seasonalDriftSlow {
   0% {
     transform: translate3d(0, -10px, 0) rotate(0deg);
@@ -1602,6 +1602,52 @@ input[type="range"].spotify-slider::-moz-range-thumb {
   }
   100% {
     transform: translate3d(-4px, 76px, 0) rotate(70deg);
+  }
+}
+
+@keyframes seasonalSnowFall {
+  0% {
+    transform: translate3d(0, -28px, 0) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: var(--flake-opacity, 0.36);
+  }
+  32% {
+    transform: translate3d(var(--flake-sway, 22px), 105px, 0) rotate(68deg);
+  }
+  65% {
+    transform: translate3d(calc(var(--flake-sway, 22px) * -0.45), 240px, 0) rotate(148deg);
+  }
+  88% {
+    opacity: var(--flake-opacity, 0.36);
+  }
+  100% {
+    transform: translate3d(calc(var(--flake-sway, 22px) * 0.7), 370px, 0) rotate(220deg);
+    opacity: 0;
+  }
+}
+
+@keyframes seasonalSnowFallAlt {
+  0% {
+    transform: translate3d(0, -24px, 0) rotate(18deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: var(--flake-opacity, 0.3);
+  }
+  38% {
+    transform: translate3d(calc(var(--flake-sway, 18px) * -0.8), 130px, 0) rotate(-52deg);
+  }
+  70% {
+    transform: translate3d(calc(var(--flake-sway, 18px) * 0.65), 265px, 0) rotate(-135deg);
+  }
+  90% {
+    opacity: var(--flake-opacity, 0.3);
+  }
+  100% {
+    transform: translate3d(calc(var(--flake-sway, 18px) * -0.25), 372px, 0) rotate(-198deg);
+    opacity: 0;
   }
 }
 
@@ -1621,14 +1667,102 @@ input[type="range"].spotify-slider::-moz-range-thumb {
   0%, 100% {
     transform: translate3d(0, 0, 0);
   }
+  45% {
+    transform: translate3d(22px, -8px, 0);
+  }
+  75% {
+    transform: translate3d(8px, 4px, 0);
+  }
+}
+
+/* Articulated summer palm tree responding to warm coastal wind gusts */
+@keyframes seasonalPalmTrunkSway {
+  0%, 100% {
+    transform: rotate(-1.6deg);
+  }
+  32% {
+    transform: rotate(3.4deg);
+  }
+  46% {
+    transform: rotate(1.9deg);
+  }
+  62% {
+    transform: rotate(4.6deg);
+  }
+  82% {
+    transform: rotate(-0.4deg);
+  }
+}
+
+@keyframes seasonalFrondWindA {
+  0%, 100% {
+    transform: rotate(-2.5deg);
+  }
+  30% {
+    transform: rotate(7deg);
+  }
+  45% {
+    transform: rotate(3.5deg);
+  }
+  62% {
+    transform: rotate(10.5deg);
+  }
+  80% {
+    transform: rotate(1deg);
+  }
+}
+
+@keyframes seasonalFrondWindB {
+  0%, 100% {
+    transform: rotate(-1.5deg);
+  }
+  34% {
+    transform: rotate(8.5deg);
+  }
   50% {
-    transform: translate3d(8px, -10px, 0);
+    transform: rotate(4deg);
+  }
+  66% {
+    transform: rotate(12deg);
+  }
+  84% {
+    transform: rotate(0.5deg);
+  }
+}
+
+@keyframes seasonalFrondWindC {
+  0%, 100% {
+    transform: rotate(-3deg);
+  }
+  28% {
+    transform: rotate(5deg);
+  }
+  48% {
+    transform: rotate(2deg);
+  }
+  68% {
+    transform: rotate(9deg);
+  }
+  86% {
+    transform: rotate(-1deg);
   }
 }
 
 .seasonal-drift-slow {
   backface-visibility: hidden;
   animation: seasonalDriftSlow 20s ease-in-out infinite alternate;
+}
+
+.seasonal-snow-fall {
+  backface-visibility: hidden;
+  will-change: transform, opacity;
+  animation: seasonalSnowFall 14s linear infinite;
+}
+
+.seasonal-snow-fall-alt {
+  backface-visibility: hidden;
+  will-change: transform, opacity;
+  animation: seasonalSnowFallAlt 17s linear infinite;
 }
 
 .seasonal-drift-leaf {
@@ -1638,19 +1772,70 @@ input[type="range"].spotify-slider::-moz-range-thumb {
 
 .seasonal-mote {
   backface-visibility: hidden;
-  animation: seasonalMoteFloat 18s ease-in-out infinite;
+  animation: seasonalMoteFloat 14s ease-in-out infinite;
+}
+
+.seasonal-palm-sway {
+  backface-visibility: hidden;
+  transform-box: fill-box;
+  transform-origin: 54% 98%;
+  will-change: transform;
+  animation: seasonalPalmTrunkSway 9.5s ease-in-out infinite;
+}
+
+.seasonal-palm-sway-gentle {
+  backface-visibility: hidden;
+  transform-box: fill-box;
+  transform-origin: 54% 98%;
+  will-change: transform;
+  animation: seasonalPalmTrunkSway 12.5s ease-in-out infinite reverse;
+}
+
+.seasonal-frond-a {
+  transform-box: view-box;
+  transform-origin: 100px 62px;
+  will-change: transform;
+  animation: seasonalFrondWindA 5.8s ease-in-out infinite;
+}
+
+.seasonal-frond-b {
+  transform-box: view-box;
+  transform-origin: 100px 62px;
+  will-change: transform;
+  animation: seasonalFrondWindB 6.6s ease-in-out infinite;
+}
+
+.seasonal-frond-c {
+  transform-box: view-box;
+  transform-origin: 100px 62px;
+  will-change: transform;
+  animation: seasonalFrondWindC 7.4s ease-in-out infinite;
 }
 
 [data-season-paused='true'] .seasonal-drift-slow,
+[data-season-paused='true'] .seasonal-snow-fall,
+[data-season-paused='true'] .seasonal-snow-fall-alt,
 [data-season-paused='true'] .seasonal-drift-leaf,
-[data-season-paused='true'] .seasonal-mote {
+[data-season-paused='true'] .seasonal-mote,
+[data-season-paused='true'] .seasonal-palm-sway,
+[data-season-paused='true'] .seasonal-palm-sway-gentle,
+[data-season-paused='true'] .seasonal-frond-a,
+[data-season-paused='true'] .seasonal-frond-b,
+[data-season-paused='true'] .seasonal-frond-c {
   animation-play-state: paused;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .seasonal-drift-slow,
+  .seasonal-snow-fall,
+  .seasonal-snow-fall-alt,
   .seasonal-drift-leaf,
-  .seasonal-mote {
+  .seasonal-mote,
+  .seasonal-palm-sway,
+  .seasonal-palm-sway-gentle,
+  .seasonal-frond-a,
+  .seasonal-frond-b,
+  .seasonal-frond-c {
     animation: none !important;
   }
 }

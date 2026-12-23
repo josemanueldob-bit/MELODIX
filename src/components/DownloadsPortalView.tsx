@@ -42,7 +42,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v2.4.0',
+  version: 'v2.4.1',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -61,7 +61,18 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v2.4.0 · Versión actual',
+    version: 'v2.4.1 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Audio móvil y Safari/iOS corregidos, rangos exactos y estaciones más vivas',
+    bullets: [
+      'Corrección del silencio en móvil y al cambiar de canción en segundo plano: reproductor único desbloqueado en navegadores móviles y sincronización continua de silencio y velocidad al reanudar o reconectar.',
+      'Compatibilidad completa con HEAD y Range: bytes=0-1 en iOS/Safari, caché de inicio protegida frente a sondas de 2 bytes y recuperación ante cortes para evitar finales falsos a los 10 segundos.',
+      'Ajuste automático de calidad y bajada de bitrate (320 → 160 → 96 kbps) sobre rutas del proxy de audio, más limpieza de enlaces firmados no reproducibles en la precarga web.',
+      'Ambientes estacionales actualizados: más copos en movimiento en Invierno y palmeras mecidas por el viento en Verano.',
+    ],
+  },
+  {
+    version: 'v2.4.0',
     date: 'Diciembre 2026',
     title: 'Segundo plano más fiable, seek instantáneo en SoundCloud, catálogo español y seguridad reforzada',
     bullets: [

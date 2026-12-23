@@ -3808,16 +3808,17 @@ export default function App() {
 
   const primeStandbyNextTrack = useCallback((candidate: Track) => {
     if (nextQueuedTrackIdRef.current !== candidate.id) return;
-    if (!candidate.streamUrl || !shouldAllowTempPreload()) return;
-    const syncTempUrl = getTempCachedAudioUrlSync(candidate.id);
+    const safeCandidate = stripUnplayableSignedYtUrl(candidate, isCapacitorNative());
+    if (!safeCandidate.streamUrl || !shouldAllowTempPreload()) return;
+    const syncTempUrl = getTempCachedAudioUrlSync(safeCandidate.id);
     if (syncTempUrl) {
-      engineRef.current?.preloadNextTrack({ ...candidate, streamUrl: syncTempUrl });
+      engineRef.current?.preloadNextTrack({ ...safeCandidate, streamUrl: syncTempUrl });
       return;
     }
     const { effectiveQuality, recommendedBitrateKbps } = getNetworkQualityInfo();
-    const adaptedUrl = pickStreamUrlForQuality(candidate.streamUrl, effectiveQuality, recommendedBitrateKbps);
+    const adaptedUrl = pickStreamUrlForQuality(safeCandidate.streamUrl, effectiveQuality, recommendedBitrateKbps);
     engineRef.current?.preloadNextTrack(
-      adaptedUrl !== candidate.streamUrl ? { ...candidate, streamUrl: adaptedUrl } : candidate,
+      adaptedUrl !== safeCandidate.streamUrl ? { ...safeCandidate, streamUrl: adaptedUrl } : safeCandidate,
     );
   }, []);
 
@@ -3825,7 +3826,8 @@ export default function App() {
     (track: Track, allowAudioBytes = true) => {
       if (track.sourceType !== 'stream') return;
       const cachedPatch = resolvedTrackCacheRef.current.get(track.id);
-      const effectiveTrack: Track = cachedPatch ? { ...track, ...cachedPatch } : track;
+      const rawEffectiveTrack: Track = cachedPatch ? { ...track, ...cachedPatch } : track;
+      const effectiveTrack: Track = stripUnplayableSignedYtUrl(rawEffectiveTrack, isCapacitorNative());
       if (effectiveTrack.streamUrl) {
         if (allowAudioBytes) {
           engineRef.current?.preloadTrack(effectiveTrack);
@@ -3886,6 +3888,7 @@ export default function App() {
             // (buffering silently until canplay when visible, or swapping right away if hidden)
             // so locking the screen or switching tabs never hits late autoplay blocks.
             if (
+              !isCapacitorNative() &&
               isPlayingRef.current &&
               currentTrackIdRef.current === patched.id &&
               engineRef.current?.getActiveMode() === 'youtube'
@@ -3894,7 +3897,7 @@ export default function App() {
               const upgraded = engineRef.current.tryUpgradeToDirectStream(patched, {
                 seamlessForeground: !hiddenNow,
               });
-              if (!upgraded && hiddenNow && !isCapacitorNative() && bgSkipStreakRef.current < MAX_BG_SKIPS) {
+              if (!upgraded && hiddenNow && bgSkipStreakRef.current < MAX_BG_SKIPS) {
                 bgSkipStreakRef.current += 1;
                 advanceRef.current('next', true);
               }

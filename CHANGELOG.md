@@ -1,5 +1,15 @@
 # Historial de cambios de MeloDix
 
+## v2.4.1
+
+### Corregido
+- **Audio en móvil y Safari/iOS totalmente fiable**: Se evita el silencio al cambiar de canción en segundo plano manteniendo un único reproductor ya desbloqueado por el usuario en navegadores móviles (en lugar de cambiar a un deck secundario sin gesto previo), se elimina el silenciamiento residual durante precargas y se sincronizan siempre silencio y velocidad tras cada recarga, reintento, cambio de red o vuelta al primer plano.
+- **Compatibilidad `HEAD` y `Range: bytes=0-1` en el proxy de audio**: `/api/music/sc-stream` responde ahora con `206` y tamaño exacto ante sondas iniciales de iOS/Safari (almacenando el fMP4 en paralelo en RAM para seek instantáneo) y atiende peticiones `HEAD` sin descargar la pista entera. `/api/music/stream` ignora sondas de 2 bytes para no contaminar la caché de inicio, valida los rangos recibidos, reintenta si falla la continuación del audio y corta limpiamente para evitar finales falsos a los 10 segundos.
+- **Bajada de bitrate y precarga web corregidas**: El ajuste automático de calidad y la bajada de bitrate (`320 → 160 → 96 kbps`) funcionan también sobre rutas proxeadas `/api/music/stream?url=...`, la precarga en web descarta enlaces firmados no reproducibles de YouTube cacheados desde la app nativa y los fallos al adelantar antes de cargar metadatos quedan protegidos.
+
+### Mejorado
+- **Ambientes estacionales mejorados**: Invierno cuenta ahora con 26 copos de nieve en varias capas con caída y balanceo continuos, y Verano incorpora palmeras articuladas que se mecen suavemente con el viento.
+
 ## v2.4.0
 
 ### Mejorado

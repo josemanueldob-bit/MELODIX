@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useState, type CSSProperties } from 'react';
 import type { ActiveSeason } from '../utils/season';
 
 interface SeasonalBackdropProps {
@@ -13,25 +13,55 @@ interface SeasonalBackdropProps {
 
 const WASH_STYLES: Record<Exclude<ActiveSeason, 'none'>, string> = {
   winter:
-    'linear-gradient(180deg, rgba(56, 118, 178, 0.24) 0%, rgba(28, 64, 108, 0.11) 52%, transparent 100%)',
+    'linear-gradient(180deg, rgba(56, 118, 178, 0.28) 0%, rgba(28, 64, 108, 0.12) 52%, transparent 100%)',
   autumn:
     'linear-gradient(180deg, rgba(206, 94, 28, 0.28) 0%, rgba(120, 48, 16, 0.13) 54%, transparent 100%)',
   summer:
     'linear-gradient(180deg, rgba(16, 152, 172, 0.28) 0%, rgba(10, 82, 104, 0.13) 54%, transparent 100%)',
 };
 
-const SNOWFLAKES = [
-  { left: '8%', top: '8%', size: 11, opacity: 0.34, dur: '18s', delay: '-2s' },
-  { left: '22%', top: '14%', size: 7, opacity: 0.24, dur: '22s', delay: '-9s' },
-  { left: '37%', top: '6%', size: 14, opacity: 0.32, dur: '25s', delay: '-5s' },
-  { left: '51%', top: '18%', size: 6, opacity: 0.22, dur: '19s', delay: '-12s' },
-  { left: '63%', top: '9%', size: 10, opacity: 0.28, dur: '23s', delay: '-3s' },
-  { left: '76%', top: '16%', size: 16, opacity: 0.3, dur: '26s', delay: '-14s' },
-  { left: '88%', top: '7%', size: 9, opacity: 0.26, dur: '20s', delay: '-7s' },
-  { left: '94%', top: '22%', size: 12, opacity: 0.2, dur: '24s', delay: '-11s' },
-  { left: '15%', top: '26%', size: 5, opacity: 0.2, dur: '17s', delay: '-6s' },
-  { left: '44%', top: '28%', size: 6, opacity: 0.18, dur: '21s', delay: '-1s' },
-] as const;
+interface SnowflakeSpec {
+  left: string;
+  size: number;
+  opacity: number;
+  dur: string;
+  delay: string;
+  sway: string;
+  kind: 'crystal' | 'dot';
+  alt?: boolean;
+}
+
+const SNOWFLAKES: readonly SnowflakeSpec[] = [
+  // Foreground crisp crystals
+  { left: '6%', size: 14, opacity: 0.44, dur: '13s', delay: '-2s', sway: '26px', kind: 'crystal' },
+  { left: '19%', size: 12, opacity: 0.36, dur: '15.5s', delay: '-8.5s', sway: '20px', kind: 'crystal', alt: true },
+  { left: '34%', size: 16, opacity: 0.42, dur: '14.5s', delay: '-4.2s', sway: '28px', kind: 'crystal' },
+  { left: '49%', size: 11, opacity: 0.34, dur: '16.5s', delay: '-11s', sway: '22px', kind: 'crystal', alt: true },
+  { left: '64%', size: 15, opacity: 0.4, dur: '13.8s', delay: '-6s', sway: '24px', kind: 'crystal' },
+  { left: '78%', size: 17, opacity: 0.42, dur: '15s', delay: '-13s', sway: '30px', kind: 'crystal', alt: true },
+  { left: '91%', size: 13, opacity: 0.38, dur: '14.2s', delay: '-3.5s', sway: '22px', kind: 'crystal' },
+  // Midground delicate crystals
+  { left: '12%', size: 8, opacity: 0.28, dur: '18s', delay: '-10s', sway: '18px', kind: 'crystal', alt: true },
+  { left: '26%', size: 9, opacity: 0.32, dur: '17s', delay: '-1.5s', sway: '16px', kind: 'crystal' },
+  { left: '41%', size: 7, opacity: 0.26, dur: '19.5s', delay: '-14.5s', sway: '20px', kind: 'crystal', alt: true },
+  { left: '56%', size: 10, opacity: 0.34, dur: '16s', delay: '-7.2s', sway: '18px', kind: 'crystal' },
+  { left: '71%', size: 8, opacity: 0.3, dur: '18.8s', delay: '-12.4s', sway: '16px', kind: 'crystal', alt: true },
+  { left: '84%', size: 9, opacity: 0.32, dur: '17.4s', delay: '-5.8s', sway: '22px', kind: 'crystal' },
+  { left: '96%', size: 7, opacity: 0.26, dur: '20s', delay: '-9.2s', sway: '14px', kind: 'crystal', alt: true },
+  // Background soft snow dust
+  { left: '3%', size: 3.5, opacity: 0.3, dur: '21s', delay: '-3s', sway: '14px', kind: 'dot', alt: true },
+  { left: '15%', size: 4, opacity: 0.34, dur: '19s', delay: '-12s', sway: '12px', kind: 'dot' },
+  { left: '23%', size: 2.5, opacity: 0.24, dur: '23s', delay: '-6.5s', sway: '16px', kind: 'dot', alt: true },
+  { left: '31%', size: 4.5, opacity: 0.32, dur: '18.5s', delay: '-15s', sway: '14px', kind: 'dot' },
+  { left: '38%', size: 3, opacity: 0.28, dur: '22s', delay: '-2.8s', sway: '18px', kind: 'dot', alt: true },
+  { left: '45%', size: 3.5, opacity: 0.3, dur: '20.5s', delay: '-9.5s', sway: '12px', kind: 'dot' },
+  { left: '53%', size: 2.5, opacity: 0.25, dur: '24s', delay: '-16.2s', sway: '16px', kind: 'dot', alt: true },
+  { left: '60%', size: 4, opacity: 0.34, dur: '19.2s', delay: '-4.8s', sway: '14px', kind: 'dot' },
+  { left: '68%', size: 3, opacity: 0.26, dur: '21.5s', delay: '-13.8s', sway: '18px', kind: 'dot', alt: true },
+  { left: '74%', size: 4.5, opacity: 0.3, dur: '18.2s', delay: '-7.8s', sway: '14px', kind: 'dot' },
+  { left: '88%', size: 3, opacity: 0.28, dur: '22.5s', delay: '-1.2s', sway: '15px', kind: 'dot', alt: true },
+  { left: '94%', size: 3.5, opacity: 0.3, dur: '20s', delay: '-10.6s', sway: '12px', kind: 'dot' },
+];
 
 const AUTUMN_LEAVES = [
   { left: '8%', top: '12%', size: 16, opacity: 0.34, dur: '24s', delay: '-3s', rot: '-24deg', variant: 0, color: '#F08A3C' },
@@ -46,18 +76,21 @@ const AUTUMN_LEAVES = [
 ] as const;
 
 const SUMMER_MOTES = [
-  { left: '10%', top: '22%', size: 4, opacity: 0.34, dur: '16s', delay: '-3s' },
-  { left: '24%', top: '12%', size: 3, opacity: 0.28, dur: '20s', delay: '-8s' },
-  { left: '39%', top: '26%', size: 5, opacity: 0.3, dur: '18s', delay: '-5s' },
-  { left: '54%', top: '15%', size: 3, opacity: 0.32, dur: '22s', delay: '-11s' },
-  { left: '68%', top: '24%', size: 4, opacity: 0.36, dur: '19s', delay: '-6s' },
-  { left: '81%', top: '14%', size: 5, opacity: 0.28, dur: '23s', delay: '-9s' },
-  { left: '91%', top: '28%', size: 3, opacity: 0.26, dur: '17s', delay: '-1s' },
+  { left: '10%', top: '22%', size: 4, opacity: 0.38, dur: '12s', delay: '-3s' },
+  { left: '24%', top: '14%', size: 3, opacity: 0.3, dur: '15s', delay: '-8s' },
+  { left: '39%', top: '28%', size: 5, opacity: 0.32, dur: '13.5s', delay: '-5s' },
+  { left: '54%', top: '16%', size: 3.5, opacity: 0.34, dur: '16s', delay: '-11s' },
+  { left: '68%', top: '24%', size: 4, opacity: 0.38, dur: '14s', delay: '-6s' },
+  { left: '81%', top: '14%', size: 5, opacity: 0.3, dur: '17s', delay: '-9s' },
+  { left: '91%', top: '26%', size: 3, opacity: 0.28, dur: '13s', delay: '-1s' },
+  { left: '46%', top: '34%', size: 2.5, opacity: 0.26, dur: '14.5s', delay: '-4s' },
 ] as const;
 
 const OUTER_STYLE = { contain: 'strict' as const };
-const PALM_PATH =
-  'M98 158 Q96 105 90 68 Q62 56 34 64 Q58 46 86 52 Q64 32 42 22 Q70 22 92 44 Q88 18 82 4 Q98 18 100 44 Q122 20 150 18 Q128 32 106 50 Q138 42 164 56 Q134 56 106 66 Q128 84 142 106 Q116 86 102 74 Q106 112 108 158 Z';
+const PALM_FADE_STYLE: CSSProperties = {
+  maskImage: 'linear-gradient(to bottom, rgba(0,0,0,1) 66%, rgba(0,0,0,0) 100%)',
+  WebkitMaskImage: 'linear-gradient(to bottom, rgba(0,0,0,1) 66%, rgba(0,0,0,0) 100%)',
+};
 
 const MinimalSnowflake = memo(function MinimalSnowflake({ size }: { size: number }) {
   return (
@@ -92,29 +125,121 @@ const MinimalLeaf = memo(function MinimalLeaf({ size, variant }: { size: number;
   );
 });
 
+const WindPalm = memo(function WindPalm({
+  className,
+  animate,
+  gentle = false,
+  delayOffset = '0s',
+}: {
+  className: string;
+  animate: boolean;
+  gentle?: boolean;
+  delayOffset?: string;
+}) {
+  const trunkClass = animate
+    ? gentle
+      ? 'seasonal-palm-sway-gentle'
+      : 'seasonal-palm-sway'
+    : undefined;
+  const frondA = animate ? 'seasonal-frond-a' : undefined;
+  const frondB = animate ? 'seasonal-frond-b' : undefined;
+  const frondC = animate ? 'seasonal-frond-c' : undefined;
+
+  return (
+    <svg
+      className={className}
+      style={PALM_FADE_STYLE}
+      viewBox="0 0 200 185"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <g
+        className={trunkClass}
+        style={animate ? { animationDelay: delayOffset } : undefined}
+      >
+        {/* Curved palm trunk anchored near bottom-center */}
+        <path d="M108 184 Q102 124 96 63 L105 63 Q114 122 124 184 Z" opacity="0.92" />
+        {/* Subtle trunk rings for silhouette depth */}
+        <path
+          d="M100 90 Q105 88 109 90 M103 112 Q108 110 113 112 M106 136 Q112 134 118 136 M110 160 Q116 158 122 160"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.2"
+          opacity="0.32"
+        />
+
+        {/* Upper crown left frond */}
+        <g className={frondA} style={animate ? { animationDelay: '-0.8s' } : undefined}>
+          <path d="M100 62 Q78 28 38 20 Q56 30 68 38 Q48 34 36 32 Q58 42 76 48 Q88 54 100 62 Z" />
+          <path d="M100 62 Q68 48 44 48 Q56 54 66 56 Q52 60 44 64 Q72 60 100 62 Z" opacity="0.88" />
+        </g>
+
+        {/* High center-left & top fronds */}
+        <g className={frondB} style={animate ? { animationDelay: '-2.1s' } : undefined}>
+          <path d="M100 62 Q86 24 68 6 Q76 22 80 34 Q68 20 58 14 Q76 32 88 48 Q95 56 100 62 Z" />
+          <path d="M100 62 Q106 24 118 4 Q112 22 108 36 Q120 20 130 12 Q114 32 105 50 Z" opacity="0.94" />
+        </g>
+
+        {/* Right arching fronds — catch wind gusts first */}
+        <g className={frondC} style={animate ? { animationDelay: '-0.2s' } : undefined}>
+          <path d="M100 62 Q128 30 168 22 Q148 34 134 42 Q154 38 168 38 Q144 48 124 54 Q110 58 100 62 Z" />
+          <path d="M100 62 Q138 52 174 68 Q154 64 138 64 Q156 74 166 84 Q138 72 118 68 Q106 64 100 62 Z" opacity="0.9" />
+        </g>
+
+        {/* Lower drooping left frond */}
+        <g className={frondB} style={animate ? { animationDelay: '-3.4s' } : undefined}>
+          <path d="M100 62 Q68 64 42 86 Q56 78 68 74 Q54 88 48 102 Q72 82 88 72 Q96 66 100 62 Z" opacity="0.86" />
+        </g>
+
+        {/* Lower drooping right frond */}
+        <g className={frondA} style={animate ? { animationDelay: '-1.6s' } : undefined}>
+          <path d="M100 62 Q126 76 146 112 Q132 96 120 86 Q128 106 130 122 Q116 96 104 76 Z" opacity="0.82" />
+        </g>
+
+        {/* Coconuts cluster at crown */}
+        <circle cx="96" cy="64" r="3.4" opacity="0.95" />
+        <circle cx="103" cy="65" r="3.2" opacity="0.9" />
+        <circle cx="99.5" cy="68.5" r="2.9" opacity="0.85" />
+      </g>
+    </svg>
+  );
+});
+
 const WinterLayer = memo(function WinterLayer({ animate }: { animate: boolean }) {
-  const animClass = animate ? 'absolute seasonal-drift-slow' : 'absolute';
   return (
     <>
-      <div className="relative h-full w-full text-[#CFE9FF]">
-        {SNOWFLAKES.map((flake, idx) => (
-          <span
-            key={idx}
-            className={animClass}
-            style={{
-              left: flake.left,
-              top: flake.top,
-              opacity: flake.opacity,
-              animationDuration: animate ? flake.dur : undefined,
-              animationDelay: animate ? flake.delay : undefined,
-            }}
-          >
-            <MinimalSnowflake size={flake.size} />
-          </span>
-        ))}
+      <div className="relative h-full w-full text-[#D6ECFF]">
+        {SNOWFLAKES.map((flake, idx) => {
+          const animClass = animate
+            ? flake.alt
+              ? 'absolute -top-2 seasonal-snow-fall-alt'
+              : 'absolute -top-2 seasonal-snow-fall'
+            : 'absolute';
+          const style: CSSProperties & { '--flake-opacity': number; '--flake-sway': string } = {
+            left: flake.left,
+            top: animate ? undefined : `${(idx * 13) % 78}%`,
+            opacity: animate ? 0 : flake.opacity,
+            animationDuration: animate ? flake.dur : undefined,
+            animationDelay: animate ? flake.delay : undefined,
+            '--flake-opacity': flake.opacity,
+            '--flake-sway': flake.sway,
+          };
+          return (
+            <span key={idx} className={animClass} style={style}>
+              {flake.kind === 'crystal' ? (
+                <MinimalSnowflake size={flake.size} />
+              ) : (
+                <span
+                  className="block rounded-full bg-current"
+                  style={{ width: `${flake.size}px`, height: `${flake.size}px` }}
+                />
+              )}
+            </span>
+          );
+        })}
       </div>
       <svg
-        className="absolute right-0 bottom-0 h-24 w-[420px] opacity-[0.07] text-[#DDF0FF] transform-gpu"
+        className="absolute right-0 bottom-0 h-24 w-[420px] opacity-[0.08] text-[#DDF0FF] transform-gpu"
         viewBox="0 0 420 100"
         preserveAspectRatio="none"
         fill="currentColor"
@@ -173,27 +298,24 @@ const SummerLayer = memo(function SummerLayer({ animate }: { animate: boolean })
     : 'absolute rounded-full bg-current';
   return (
     <>
-      <svg
-        className="absolute right-[4%] top-4 h-52 w-52 opacity-[0.26] text-[#5CE1E6] transform-gpu"
-        viewBox="0 0 180 160"
-        fill="currentColor"
-      >
-        <path d={PALM_PATH} />
-      </svg>
-      <svg
-        className="hidden sm:block absolute left-[48%] top-2 h-44 w-44 opacity-[0.17] text-[#4FD1D9] -scale-x-100 transform-gpu"
-        viewBox="0 0 180 160"
-        fill="currentColor"
-      >
-        <path d={PALM_PATH} />
-      </svg>
-      <svg
-        className="hidden md:block absolute -left-8 top-8 h-40 w-40 opacity-[0.15] text-[#5CE1E6] transform-gpu"
-        viewBox="0 0 180 160"
-        fill="currentColor"
-      >
-        <path d={PALM_PATH} />
-      </svg>
+      {/* Hero coastal palm on the right with articulated wind-reactive fronds */}
+      <WindPalm
+        className="absolute right-[2%] top-6 h-60 w-60 sm:h-72 sm:w-72 opacity-[0.34] text-[#5CE1E6] transform-gpu"
+        animate={animate}
+      />
+      {/* Secondary distant palm swaying gently in the same sea breeze */}
+      <WindPalm
+        className="hidden sm:block absolute left-[46%] top-12 h-52 w-52 opacity-[0.16] text-[#4FD1D9] -scale-x-100 transform-gpu"
+        animate={animate}
+        gentle
+        delayOffset="-3.5s"
+      />
+      <WindPalm
+        className="hidden md:block absolute -left-8 top-16 h-48 w-48 opacity-[0.14] text-[#5CE1E6] transform-gpu"
+        animate={animate}
+        gentle
+        delayOffset="-6.2s"
+      />
       <div className="relative h-full w-full text-[#9EF3F6]">
         {SUMMER_MOTES.map((mote, idx) => (
           <span

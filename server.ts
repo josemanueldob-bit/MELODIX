@@ -1380,6 +1380,7 @@ const scFullBufferCache = new Map<
   { data: Buffer; contentType: string; savedAtMs: number; hits: number; lastAccessMs: number }
 >();
 const scIntroInFlight = new Map<string, Promise<{ data: Buffer; contentType: string; savedAtMs: number } | null>>();
+const scFullInFlight = new Map<string, Promise<{ data: Buffer; contentType: string; savedAtMs: number; hits: number; lastAccessMs: number } | null>>();
 const ytStreamCache = new Map<string, { payload: Record<string, unknown>; expiresAt: number }>();
 const ytStreamNegativeCache = createNegativeCache(3 * 60 * 1000, 400);
 const resolveStreamNegativeCache = createNegativeCache(5 * 60 * 1000, 600);
@@ -2410,6 +2411,14 @@ export async function startServer() {
   };
 
   const storeIntroChunk = (key: string, chunk: IntroAudioChunk) => {
+    const existing = introChunkCache.get(key);
+    if (
+      existing &&
+      Date.now() - existing.savedAtMs <= INTRO_CACHE_TTL_MS &&
+      existing.data.length > chunk.data.length
+    ) {
+      return;
+    }
     if (introChunkCache.has(key)) {
       introChunkCache.delete(key);
     } else if (introChunkCache.size >= INTRO_CACHE_MAX_ITEMS) {
@@ -2538,43 +2547,58 @@ export async function startServer() {
     }
 
     const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : '';
+    const isHeadRequest = req.method === 'HEAD';
     const startSecRaw = typeof req.query.startSec === 'string' ? Number(req.query.startSec) : 0;
     const requestedStartSec =
       Number.isFinite(startSecRaw) && startSecRaw > 0 ? Math.max(0, startSecRaw) : 0;
 
-    // Fast path: full track already buffered in RAM -> instant HTTP 206 Range seeking
-    const full = scFullBufferCache.get(scId);
-    if (full && requestedStartSec === 0 && Date.now() - full.savedAtMs < 60 * 60 * 1000) {
-      full.hits += 1;
-      full.lastAccessMs = Date.now();
-      const total = full.data.length;
+    const serveScFullEntry = (
+      entry: { data: Buffer; contentType: string; hits: number; lastAccessMs: number },
+    ) => {
+      entry.hits += 1;
+      entry.lastAccessMs = Date.now();
+      const total = entry.data.length;
       const rangeMatch = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
       if (rangeMatch) {
         const start = rangeMatch[1] ? Math.max(0, Number(rangeMatch[1])) : 0;
         const end = rangeMatch[2] ? Math.min(total - 1, Number(rangeMatch[2])) : total - 1;
-        if (start >= total || end < start) {
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start >= total || end < start) {
           res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
           return;
         }
         res.status(206);
-        res.setHeader('Content-Type', full.contentType);
+        res.setHeader('Content-Type', entry.contentType);
         res.setHeader('Accept-Ranges', 'bytes');
         res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
         res.setHeader('Content-Length', String(end - start + 1));
         res.setHeader('Cache-Control', 'public, max-age=3600');
         res.setHeader('X-MeloDix-Intro-Cache', 'HIT');
         res.setHeader('X-MeloDix-Seekable', 'full');
-        res.end(full.data.subarray(start, end + 1));
+        if (isHeadRequest) {
+          res.end();
+          return;
+        }
+        res.end(entry.data.subarray(start, end + 1));
         return;
       }
       res.status(200);
-      res.setHeader('Content-Type', full.contentType);
+      res.setHeader('Content-Type', entry.contentType);
       res.setHeader('Accept-Ranges', 'bytes');
       res.setHeader('Content-Length', String(total));
       res.setHeader('Cache-Control', 'public, max-age=3600');
       res.setHeader('X-MeloDix-Intro-Cache', 'HIT');
       res.setHeader('X-MeloDix-Seekable', 'full');
-      res.end(full.data);
+      if (isHeadRequest) {
+        res.end();
+        return;
+      }
+      res.end(entry.data);
+    };
+
+    // Fast path: full track already buffered in RAM -> instant HTTP 206 Range seeking
+    const full = scFullBufferCache.get(scId);
+    if (full && requestedStartSec === 0 && Date.now() - full.savedAtMs < 60 * 60 * 1000) {
+      serveScFullEntry(full);
       return;
     }
 
@@ -2596,6 +2620,7 @@ export async function startServer() {
         const upstreamHeaders: Record<string, string> = { 'User-Agent': USER_AGENT };
         if (rangeHeader) upstreamHeaders.Range = rangeHeader;
         const upstream = await fetch(playlist.segUrls[0], {
+          method: isHeadRequest ? 'HEAD' : 'GET',
           headers: upstreamHeaders,
           signal: abortController.signal,
           redirect: 'follow',
@@ -2611,6 +2636,10 @@ export async function startServer() {
         const cl = upstream.headers.get('content-length');
         if (cr) res.setHeader('Content-Range', cr);
         if (cl) res.setHeader('Content-Length', cl);
+        if (isHeadRequest) {
+          res.end();
+          return;
+        }
         if (upstream.body) {
           const reader = upstream.body.getReader();
           try {
@@ -2632,6 +2661,84 @@ export async function startServer() {
         }
         if (!res.writableEnded) res.end();
         return;
+      }
+
+      if (isHeadRequest) {
+        res.status(200);
+        res.setHeader('Content-Type', 'audio/mp4');
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('X-MeloDix-Seekable', 'segment');
+        res.end();
+        return;
+      }
+
+      // iOS Safari / WebKit sends `Range: bytes=0-1` (and follow-up Range requests) before playing audio.
+      // Buffer the full fMP4 into RAM in parallel batches so Safari gets exact HTTP 206 Content-Range
+      // and instant byte-range seeking with zero silence.
+      const rangeMatchForFmp4 =
+        requestedStartSec === 0 ? /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim()) : null;
+      if (rangeMatchForFmp4) {
+        const rangeStart = rangeMatchForFmp4[1] ? Number(rangeMatchForFmp4[1]) : 0;
+        const rangeEnd = rangeMatchForFmp4[2] ? Number(rangeMatchForFmp4[2]) : null;
+        const isTinyProbe = rangeStart === 0 && rangeEnd !== null && rangeEnd <= 65535;
+        const isMidStreamRange = rangeStart > 0;
+        if (isTinyProbe || isMidStreamRange) {
+          let fullPromise = scFullInFlight.get(scId);
+          if (!fullPromise) {
+            fullPromise = (async () => {
+              try {
+                const cachedInit = scInitCache.get(scId);
+                const initValid = Boolean(cachedInit && Date.now() - cachedInit.savedAtMs < 30 * 60 * 1000);
+                const fetchBuf = (url: string): Promise<Buffer | null> =>
+                  fetch(url, {
+                    headers: { 'User-Agent': USER_AGENT },
+                    signal: AbortSignal.timeout(12000),
+                  })
+                    .then((r) => (r.ok ? r.arrayBuffer() : null))
+                    .then((b) => (b ? Buffer.from(b) : null))
+                    .catch(() => null);
+
+                const initBuf = initValid ? cachedInit!.data : await fetchBuf(playlist.initUrl!);
+                if (!initBuf) return null;
+                if (!initValid) {
+                  if (scInitCache.size >= 64) {
+                    const oldest = scInitCache.keys().next().value;
+                    if (oldest) scInitCache.delete(oldest);
+                  }
+                  scInitCache.set(scId, { data: initBuf, savedAtMs: Date.now() });
+                }
+
+                const parts: Buffer[] = [initBuf];
+                let totalLen = initBuf.length;
+                const BATCH = 6;
+                for (let i = 0; i < playlist.segUrls.length; i += BATCH) {
+                  const batchUrls = playlist.segUrls.slice(i, i + BATCH);
+                  const batchBufs = await Promise.all(batchUrls.map((u) => fetchBuf(u)));
+                  for (const buf of batchBufs) {
+                    if (!buf) return null;
+                    parts.push(buf);
+                    totalLen += buf.length;
+                    if (totalLen >= 18 * 1024 * 1024) return null;
+                  }
+                }
+                const combined = Buffer.concat(parts, totalLen);
+                storeScFullBuffer(scId, combined, 'audio/mp4');
+                return scFullBufferCache.get(scId) ?? null;
+              } catch {
+                return null;
+              } finally {
+                scFullInFlight.delete(scId);
+              }
+            })();
+            scFullInFlight.set(scId, fullPromise);
+          }
+
+          const resolvedFull = await fullPromise;
+          if (resolvedFull && !abortController.signal.aborted && !res.writableEnded && !res.destroyed) {
+            serveScFullEntry(resolvedFull);
+            return;
+          }
+        }
       }
 
       // Unencrypted fMP4 AAC HLS path: instant segment-level seeking via ?startSec=N
@@ -2764,6 +2871,7 @@ export async function startServer() {
       return;
     }
     const targetUrl = parsed.toString();
+    const isHeadRequest = req.method === 'HEAD';
     const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : '';
     let reqStart = 0;
     let reqEnd: number | null = null;
@@ -2774,6 +2882,7 @@ export async function startServer() {
       if (!Number.isFinite(reqStart) || reqStart < 0) reqStart = 0;
       if (reqEnd !== null && (!Number.isFinite(reqEnd) || reqEnd < reqStart)) reqEnd = null;
     }
+    const hasValidRange = Boolean(rangeMatch);
 
     const abortController = new AbortController();
     const onClose = () => {
@@ -2814,63 +2923,80 @@ export async function startServer() {
         const contentLength = Math.max(0, effectiveEnd - reqStart + 1);
         const cachedEnd = Math.min(effectiveEnd + 1, cached.data.length);
 
-        res.status(rangeHeader ? 206 : 200);
+        res.status(hasValidRange ? 206 : 200);
         res.setHeader('Content-Type', cached.contentType);
         res.setHeader('Accept-Ranges', 'bytes');
         res.setHeader('Content-Length', String(contentLength));
         res.setHeader('Cache-Control', 'public, max-age=3600');
         res.setHeader('X-MeloDix-Intro-Cache', 'HIT');
-        if (rangeHeader) {
+        if (hasValidRange) {
           res.setHeader('Content-Range', `bytes ${reqStart}-${effectiveEnd}/${totalSize}`);
+        }
+        if (isHeadRequest) {
+          res.end();
+          return;
         }
         // Serve first ~10 seconds straight from RAM in <2ms
         res.write(cached.data.subarray(reqStart, cachedEnd));
 
         // Seamlessly continue streaming the rest of the song from the provider on the exact same response
         if (effectiveEnd >= cached.data.length && !abortController.signal.aborted) {
-          const tailRes = await fetch(targetUrl, {
-            headers: {
-              Range: `bytes=${cached.data.length}-${effectiveEnd}`,
-              'User-Agent': 'Mozilla/5.0',
-            },
-            signal: abortController.signal,
-            redirect: 'follow',
-          });
+          const fetchTail = () =>
+            fetch(targetUrl, {
+              headers: {
+                Range: `bytes=${cached.data.length}-${effectiveEnd}`,
+                'User-Agent': 'Mozilla/5.0',
+              },
+              signal: abortController.signal,
+              redirect: 'follow',
+            });
+          let tailRes = await fetchTail().catch(() => null);
           if (
-            tailRes.body &&
-            isAllowedAudioRedirectUrl(tailRes.url || targetUrl, parsed)
+            (!tailRes || (!tailRes.ok && tailRes.status !== 206)) &&
+            !abortController.signal.aborted
           ) {
-            if (tailRes.status === 206) {
-              await pipeReadable(tailRes.body);
-            } else if (tailRes.status === 200) {
-              // Upstream ignored Range: skip the already-sent intro bytes instead of duplicating them
-              let toSkip = cached.data.length;
-              const reader = tailRes.body.getReader();
-              try {
-                while (!abortController.signal.aborted) {
-                  const { done, value } = await reader.read();
-                  if (done) break;
-                  if (!value || value.byteLength === 0) continue;
-                  let buf = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
-                  if (toSkip > 0) {
-                    if (buf.length <= toSkip) {
-                      toSkip -= buf.length;
-                      continue;
-                    }
-                    buf = buf.subarray(toSkip);
-                    toSkip = 0;
+            tailRes = await fetchTail().catch(() => null);
+          }
+          if (
+            !tailRes ||
+            (!tailRes.ok && tailRes.status !== 206) ||
+            !tailRes.body ||
+            !isAllowedAudioRedirectUrl(tailRes.url || targetUrl, parsed)
+          ) {
+            // Destroy instead of res.end() so clients detect truncation rather than ending the track at ~0:10
+            if (!res.writableEnded) res.destroy();
+            return;
+          }
+          if (tailRes.status === 206) {
+            await pipeReadable(tailRes.body);
+          } else if (tailRes.status === 200) {
+            // Upstream ignored Range: skip the already-sent intro bytes instead of duplicating them
+            let toSkip = cached.data.length;
+            const reader = tailRes.body.getReader();
+            try {
+              while (!abortController.signal.aborted) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (!value || value.byteLength === 0) continue;
+                let buf = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+                if (toSkip > 0) {
+                  if (buf.length <= toSkip) {
+                    toSkip -= buf.length;
+                    continue;
                   }
-                  if (!res.write(buf)) {
-                    await new Promise<void>((resolve) => {
-                      const doneDrain = () => resolve();
-                      res.once('drain', doneDrain);
-                      res.once('close', doneDrain);
-                    });
-                  }
+                  buf = buf.subarray(toSkip);
+                  toSkip = 0;
                 }
-              } finally {
-                reader.releaseLock();
+                if (!res.write(buf)) {
+                  await new Promise<void>((resolve) => {
+                    const doneDrain = () => resolve();
+                    res.once('drain', doneDrain);
+                    res.once('close', doneDrain);
+                  });
+                }
               }
+            } finally {
+              reader.releaseLock();
             }
           }
         }
@@ -2880,8 +3006,9 @@ export async function startServer() {
 
       // Cache miss or seek past intro — stream directly from provider and capture first 10s if starting at 0
       const upstreamHeaders: Record<string, string> = { 'User-Agent': 'Mozilla/5.0' };
-      if (rangeHeader) upstreamHeaders.Range = rangeHeader;
+      if (hasValidRange) upstreamHeaders.Range = rangeHeader;
       const upstream = await fetch(targetUrl, {
+        method: isHeadRequest ? 'HEAD' : 'GET',
         headers: upstreamHeaders,
         signal: abortController.signal,
         redirect: 'follow',
@@ -2905,9 +3032,15 @@ export async function startServer() {
       res.setHeader('X-MeloDix-Intro-Cache', 'MISS');
       if (contentRange) res.setHeader('Content-Range', contentRange);
       if (contentLength) res.setHeader('Content-Length', contentLength);
+      if (isHeadRequest) {
+        res.end();
+        return;
+      }
 
       const shouldCaptureIntro =
-        reqStart === 0 && (upstream.status === 200 || (upstream.status === 206 && Boolean(contentRange?.startsWith('bytes 0-'))));
+        reqStart === 0 &&
+        (reqEnd === null || reqEnd >= 16383) &&
+        (upstream.status === 200 || (upstream.status === 206 && Boolean(contentRange?.startsWith('bytes 0-'))));
       const captureParts: Buffer[] = [];
       let captureBytes = 0;
 
@@ -2935,12 +3068,15 @@ export async function startServer() {
           const cl = Number(contentLength);
           if (Number.isFinite(cl) && cl >= captureBytes) totalSize = cl;
         }
-        storeIntroChunk(targetUrl, {
-          data: Buffer.concat(captureParts, captureBytes),
-          contentType,
-          totalSize: Math.max(totalSize, captureBytes),
-          savedAtMs: Date.now(),
-        });
+        // Only cache a real intro chunk (or full tiny file), never a 2-byte Range probe
+        if (captureBytes >= 16384 || captureBytes === totalSize) {
+          storeIntroChunk(targetUrl, {
+            data: Buffer.concat(captureParts, captureBytes),
+            contentType,
+            totalSize: Math.max(totalSize, captureBytes),
+            savedAtMs: Date.now(),
+          });
+        }
       }
 
       if (!res.writableEnded) res.end();
@@ -6140,7 +6276,7 @@ export async function startServer() {
             url.searchParams.set('artist_name', track.artist);
             const lrRes = await fetch(url.toString(), {
               signal: AbortSignal.timeout(1600),
-              headers: { 'User-Agent': 'MeloDix/2.4.0 (LyricsSearch)' },
+              headers: { 'User-Agent': 'MeloDix/2.4.1 (LyricsSearch)' },
             });
             if (lrRes.ok) {
               const lrData = (await lrRes.json()) as { plainLyrics?: string; syncedLyrics?: string };
@@ -7544,7 +7680,7 @@ export async function startServer() {
             checkedAt: Date.now(),
             available: Boolean(apkAsset?.browser_download_url),
             downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-            version: release.tag_name || 'v2.4.0',
+            version: release.tag_name || 'v2.4.1',
             sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
             releasesPageUrl: release.html_url || releasesPageUrl,
             actionsPageUrl,

@@ -228,6 +228,8 @@ export class SonataAudioEngine {
             !this.remoteAudioEl.ended &&
             this.remoteAudioEl.readyState >= 1
           ) {
+            this.remoteAudioEl.muted = this.muted;
+            this.remoteAudioEl.playbackRate = this.playbackRate;
             void this.remoteAudioEl.play().catch(() => {});
           } else if (
             this.activeMode === 'local' &&
@@ -236,6 +238,8 @@ export class SonataAudioEngine {
             !this.audioEl.ended &&
             this.audioEl.readyState >= 1
           ) {
+            this.audioEl.muted = this.muted;
+            this.audioEl.playbackRate = this.playbackRate;
             void this.audioEl.play().catch(() => {});
           }
           if (this.activeMode !== 'native') {
@@ -267,8 +271,19 @@ export class SonataAudioEngine {
             this.remoteRetryCount = 0;
             const restoreAt = Math.max(savedPos, this.currentTimeSec || 0);
             try {
+              const rawSrc = el.getAttribute('data-mx-src') || el.src;
+              const scId = this.parseScStreamId(rawSrc);
+              if (scId && this.scSeekOffsetSec > 0 && restoreAt > 2) {
+                const resumeSec = Math.floor(restoreAt);
+                this.scSeekOffsetSec = resumeSec;
+                const nextUrl = `/api/music/sc-stream?id=${scId}&startSec=${resumeSec}`;
+                el.setAttribute('data-mx-src', nextUrl);
+                el.src = nextUrl;
+              }
+              el.muted = this.muted;
+              el.playbackRate = this.playbackRate;
               el.load();
-              if (restoreAt > 0.5) {
+              if (!scId && restoreAt > 0.5) {
                 const onMeta = () => {
                   try {
                     el.currentTime = restoreAt;
@@ -345,6 +360,9 @@ export class SonataAudioEngine {
       this.pendingUpgradeCleanup = null;
       cleanup();
     }
+    if (this.remoteAudioEl) {
+      this.remoteAudioEl.muted = this.muted;
+    }
     this.pendingUpgradeTrackId = null;
   }
 
@@ -366,6 +384,13 @@ export class SonataAudioEngine {
 
     const isHiddenNow = typeof document !== 'undefined' && document.hidden;
     const seamlessForeground = Boolean(opts?.seamlessForeground && !isHiddenNow);
+
+    // On mobile web browsers and native APK, never hijack an already-playing foreground
+    // YouTube track with an un-gestured <audio>.load() / .play() swap — browsers may mute
+    // or block it without a fresh tap. Keep preloading bytes for instant handoff instead.
+    if (seamlessForeground && (this.isMobileWeb() || hasNativeAudioPlayer())) {
+      return false;
+    }
 
     if (hasNativeAudioPlayer()) {
       // ExoPlayer cannot play relative /api/music/* proxy paths
@@ -552,7 +577,7 @@ export class SonataAudioEngine {
         );
       };
 
-      el.muted = true;
+      el.muted = this.muted;
       el.preload = 'auto';
       if (el.getAttribute('data-mx-src') !== playbackUrl) {
         el.setAttribute('data-mx-src', playbackUrl);
@@ -1124,6 +1149,8 @@ export class SonataAudioEngine {
           el.setAttribute('data-mx-src', retryUrl);
           el.src = retryUrl;
         }
+        el.muted = this.muted;
+        el.playbackRate = this.playbackRate;
         el.load();
         if (!scId && resumeAt > 0.5) {
           const restorePos = () => {
@@ -1143,20 +1170,24 @@ export class SonataAudioEngine {
           if (this.activeMode !== 'remote' || !this.isPlaying || this.currentTrack?.id !== track.id) {
             return;
           }
+          this.clearRemoteStallTimer();
+          this.setBuffering(false);
           if (typeof document !== 'undefined' && document.hidden) {
-            this.clearRemoteStallTimer();
-            this.setBuffering(false);
             if (!this.retryRemotePlayback(track, el)) {
               this.callbacks.onRemoteStallFallback?.(track);
             }
+            return;
           }
+          this.triggerRemoteFallback(track);
         });
       } catch {
+        this.clearRemoteStallTimer();
+        this.setBuffering(false);
         if (typeof document !== 'undefined' && document.hidden) {
-          this.clearRemoteStallTimer();
-          this.setBuffering(false);
           this.callbacks.onRemoteStallFallback?.(track);
+          return;
         }
+        this.triggerRemoteFallback(track);
       }
     }, delayMs);
     return true;
@@ -1198,6 +1229,7 @@ export class SonataAudioEngine {
         this.attachRemoteListeners(el);
         this.remoteAudioEl = el;
       }
+      this.remoteAudioEl.muted = this.muted;
       this.remoteAudioEl.volume = this.muted
         ? 0
         : this.volume * this.crossfadeGainScale * this.sleepFadeScale;
@@ -1461,9 +1493,11 @@ export class SonataAudioEngine {
       return;
     }
 
-    // While the active track is still buffering, only send a lightweight server RAM warm hint
-    // so standby <audio> loading never steals bandwidth from the song the user just tapped.
-    if (this.isBuffering) {
+    // On mobile browsers (iOS Safari / Android Chrome), keep playback pinned to the single
+    // user-gesture-unlocked <audio> element instead of creating a second standby deck that
+    // could hit NotAllowedError during background auto-advance. Warm server RAM instead.
+    if (this.isMobileWeb() || this.isBuffering) {
+      this.clearStandbyRemote();
       this.preloadTrack(track);
       return;
     }
@@ -1649,7 +1683,8 @@ export class SonataAudioEngine {
     const incomingPlaybackUrl =
       willUseRemote && mediaUrl ? this.toPlaybackStreamUrl(mediaUrl) : null;
     const canSwapStandby = Boolean(
-      willUseRemote &&
+      !this.isMobileWeb() &&
+        willUseRemote &&
         incomingPlaybackUrl &&
         this.standbyRemoteAudioEl &&
         this.standbyRemoteUrl === incomingPlaybackUrl &&
@@ -1707,6 +1742,7 @@ export class SonataAudioEngine {
           const connected = shouldUseRemoteDsp
             ? this.tryConnectRemoteElementToWebAudio(promoted, playbackUrl)
             : this.remoteSourceNodes.has(promoted);
+          promoted.muted = this.muted;
           promoted.volume = connected
             ? 1
             : this.muted
@@ -1749,10 +1785,13 @@ export class SonataAudioEngine {
           }
           const el = this.ensureAudioElement(isRemote);
           if (el) {
+            el.muted = this.muted;
             const urlChanged = el.getAttribute('data-mx-src') !== playbackUrl;
             if (urlChanged) {
               el.setAttribute('data-mx-src', playbackUrl);
               el.src = playbackUrl;
+            } else if (el.error) {
+              el.load();
             }
             if (isRemote && shouldUseRemoteDsp) {
               this.tryConnectRemoteElementToWebAudio(el, playbackUrl);
@@ -1850,6 +1889,7 @@ export class SonataAudioEngine {
 
     if (this.activeMode === 'remote' && this.remoteAudioEl) {
       const playingTrack = this.currentTrack;
+      this.remoteAudioEl.muted = this.muted;
       this.remoteAudioEl.playbackRate = this.playbackRate;
       if (this.remoteAudioEl.readyState < 3) {
         this.setBuffering(true);
@@ -1872,6 +1912,7 @@ export class SonataAudioEngine {
       });
     } else if (this.activeMode === 'local' && this.audioEl) {
       this.setBuffering(false);
+      this.audioEl.muted = this.muted;
       this.audioEl.playbackRate = this.playbackRate;
       void this.audioEl.play().catch(() => {});
     } else if (this.activeMode === 'youtube') {
@@ -1959,6 +2000,7 @@ export class SonataAudioEngine {
         try {
           el.setAttribute('data-mx-src', nextUrl);
           el.src = nextUrl;
+          el.muted = this.muted;
           el.playbackRate = this.playbackRate;
           if (wasPlaying) {
             this.setBuffering(true);
@@ -1988,7 +2030,18 @@ export class SonataAudioEngine {
         const localTarget = this.isAbsoluteSeekableTimeline(el)
           ? clamped
           : Math.max(0, clamped - this.scSeekOffsetSec);
-        el.currentTime = localTarget;
+        const applyLocalSeek = () => {
+          try {
+            el.currentTime = localTarget;
+          } catch {
+            // Ignore seek errors before media metadata is ready
+          }
+        };
+        if (el.readyState >= 1) {
+          applyLocalSeek();
+        } else {
+          el.addEventListener('loadedmetadata', applyLocalSeek, { once: true });
+        }
       }
     } else if (this.activeMode === 'local' && this.audioEl) {
       this.audioEl.currentTime = clamped;
@@ -2060,12 +2113,15 @@ export class SonataAudioEngine {
       this.masterGain.gain.setTargetAtTime(baseEffective, this.ctx.currentTime, 0.02);
     }
     if (this.audioEl && !this.mediaSource) {
+      this.audioEl.muted = this.muted;
       this.audioEl.volume = remoteEffective;
     }
     if (this.remoteAudioEl) {
+      this.remoteAudioEl.muted = this.muted;
       this.remoteAudioEl.volume = this.remoteSourceNodes.has(this.remoteAudioEl) ? 1 : remoteEffective;
     }
     if (this.standbyRemoteAudioEl) {
+      this.standbyRemoteAudioEl.muted = this.muted;
       this.standbyRemoteAudioEl.volume = this.remoteSourceNodes.has(this.standbyRemoteAudioEl) ? 1 : baseEffective;
     }
     if (this.ytPlayer && this.ytReady) {
