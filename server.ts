@@ -3674,7 +3674,9 @@ export async function startServer() {
     const cleanSaavnQuery = buildCleanStreamQuery(title, artist) || `${title} ${artist}`;
     const shortArtistQuery = `${normalizeMatchText(title)} ${extractPrimaryArtistToken(artist)}`.trim();
     const queryText = collab ? `${cleanSaavnQuery} ${collab.split(',')[0]}` : cleanSaavnQuery;
-    const task = (async (): Promise<ResolvedStreamMedia | null> => {
+    let timedOut = false;
+    const runTask = () =>
+      resolveConcurrencyLimiter.run(async (): Promise<ResolvedStreamMedia | null> => {
       try {
         const pickExactYt = (list: ApiTrack[]) => {
           const allowed = excludeIds.size > 0 ? list.filter((c) => !c.ytVideoId || !excludeIds.has(c.ytVideoId)) : list;
@@ -3768,7 +3770,8 @@ export async function startServer() {
           const cleanTitleOnly = stripTitleDecorations(title) || title;
           const cleanQuery = `${cleanTitleOnly} ${extractPrimaryArtistToken(artist) || artist}`.trim();
 
-          const saavnTask = isServerProviderCooling('saavn')
+          let saavnFailed = isServerProviderCooling('saavn');
+          const saavnTask = saavnFailed
             ? Promise.resolve<ResolvedStreamMedia | null>(null)
             : searchSaavn(cleanSaavnQuery, 2400)
                 .then((list) => {
@@ -3778,11 +3781,13 @@ export async function startServer() {
                   return buildResolved(undefined, hit);
                 })
                 .catch(() => {
+                  saavnFailed = true;
                   recordServerProviderResult('saavn', false);
                   return null;
                 });
 
-          const scTask = isServerProviderCooling('sc')
+          let scFailed = isServerProviderCooling('sc');
+          const scTask = scFailed
             ? Promise.resolve<ResolvedStreamMedia | null>(null)
             : searchSoundCloudDirectTrack(
                 cleanTitleOnly,
@@ -3808,11 +3813,13 @@ export async function startServer() {
                   } as ResolvedStreamMedia;
                 })
                 .catch(() => {
+                  scFailed = true;
                   recordServerProviderResult('sc', false);
                   return null;
                 });
 
-          const audTask = isServerProviderCooling('audius')
+          let audFailed = isServerProviderCooling('audius');
+          const audTask = audFailed
             ? Promise.resolve<ResolvedStreamMedia | null>(null)
             : searchAudius(cleanQuery || shortArtistQuery || cleanSaavnQuery, 2400, 15)
                 .then((audCandidates) => {
@@ -3839,18 +3846,20 @@ export async function startServer() {
                   } as ResolvedStreamMedia;
                 })
                 .catch(() => {
+                  audFailed = true;
                   recordServerProviderResult('audius', false);
                   return null;
                 });
 
-          // Fast winner racing: return Saavn immediately, SC after a tiny 180ms grace for Saavn,
-          // or Audius after 250ms grace — instead of stalling on the slowest provider up to 3.4s.
+          // Fast winner racing with hard 880ms ceiling: return Saavn immediately, SC after 90ms grace,
+          // Audius after 120ms grace, and keep slower providers warming cache in the background.
           const winner = await new Promise<ResolvedStreamMedia | null>((resolve) => {
             let settled = false;
             let remaining = 3;
             let saavnDone = false;
             let scDone = false;
             let graceTimer: ReturnType<typeof setTimeout> | null = null;
+            let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
             let bestFallback: ResolvedStreamMedia | null = null;
             const finish = (val: ResolvedStreamMedia | null) => {
               if (settled) return;
@@ -3858,6 +3867,10 @@ export async function startServer() {
               if (graceTimer) {
                 clearTimeout(graceTimer);
                 graceTimer = null;
+              }
+              if (deadlineTimer) {
+                clearTimeout(deadlineTimer);
+                deadlineTimer = null;
               }
               resolve(val);
             };
@@ -3868,6 +3881,11 @@ export async function startServer() {
                 if (bestFallback) finish(bestFallback);
               }, ms);
             };
+            deadlineTimer = setTimeout(() => {
+              deadlineTimer = null;
+              if (!bestFallback) timedOut = true;
+              finish(bestFallback);
+            }, 850);
 
             void saavnTask.then((res) => {
               saavnDone = true;
@@ -3891,7 +3909,7 @@ export async function startServer() {
                   return;
                 }
                 bestFallback = res;
-                scheduleGrace(180);
+                scheduleGrace(90);
               }
               remaining -= 1;
               if (remaining === 0) finish(bestFallback);
@@ -3904,16 +3922,23 @@ export async function startServer() {
                   return;
                 }
                 bestFallback = res;
-                scheduleGrace(250);
+                scheduleGrace(120);
               }
               remaining -= 1;
               if (remaining === 0) finish(bestFallback);
             });
           });
 
-          // Let Saavn enrich the cache in the background if a fallback won first
-          void saavnTask.then((res) => {
-            if (res?.streamUrl) storeCache(res);
+          // Let slower providers finish populating cache in the background for instant future plays;
+          // only mark negative cache when all direct providers settled cleanly with zero hits.
+          void Promise.all([saavnTask, scTask, audTask]).then(([saavnRes, scRes, audRes]) => {
+            const best = saavnRes ?? scRes ?? audRes;
+            if (best?.streamUrl) {
+              storeCache(best);
+              resolveStreamNegativeCache.delete(cacheKey);
+            } else if (!saavnFailed && !scFailed && !audFailed) {
+              resolveStreamNegativeCache.mark(cacheKey);
+            }
           });
           if (winner) {
             storeCache(winner);
@@ -3981,7 +4006,7 @@ export async function startServer() {
                   resolve(dedupeTracks([list]));
                 })
                 .catch(() => resolve([]));
-            }, 900);
+            }, isYtSearchCoolingDown() ? 0 : 380);
             void ytMusicPromise.then((list) => {
               if (list.length > 0) {
                 clearTimeout(hedge);
@@ -4007,17 +4032,19 @@ export async function startServer() {
           return fast;
         }
 
-        const saavnPromise = (async () => {
-          let found = await searchSaavn(cleanSaavnQuery, 1200)
-            .then((list) => pickExactSaavn(list))
-            .catch(() => undefined);
-          if (!found && shortArtistQuery && shortArtistQuery !== cleanSaavnQuery) {
-            found = await searchSaavn(shortArtistQuery, 1200)
-              .then((list) => pickExactSaavn(list))
-              .catch(() => undefined);
-          }
-          return found;
-        })();
+        let saavnDirectFailed = isServerProviderCooling('saavn');
+        const saavnPromise = saavnDirectFailed
+          ? Promise.resolve<ApiTrack | undefined>(undefined)
+          : searchSaavn(cleanSaavnQuery, 950)
+              .then((list) => {
+                recordServerProviderResult('saavn', true);
+                return pickExactSaavn(list);
+              })
+              .catch(() => {
+                saavnDirectFailed = true;
+                recordServerProviderResult('saavn', false);
+                return undefined;
+              });
 
         // Race Saavn, YouTube Music, SoundCloud, and Audius simultaneously so mobile/web never
         // stalls 4-5s or returns 404 when YouTube Music is empty or slow.
@@ -4089,9 +4116,9 @@ export async function startServer() {
               });
 
         // Return immediately if Saavn or YT Music yields an exact match; if SC/Audius arrives first,
-        // give Saavn/YT a tiny 280ms/350ms grace window and then start audio immediately (~450-800ms).
+        // wait at most 90ms/120ms for Saavn/YT, and enforce a hard 880ms ceiling so no cold resolve exceeds 1s.
+        const raceStartedAt = Date.now();
         let rawHedgeWebPool: ApiTrack[] = [];
-        let hedgeRan = false;
         const earlyWinner = await new Promise<
           | { kind: 'saavn'; match: ApiTrack }
           | { kind: 'yt'; list: ApiTrack[] }
@@ -4102,6 +4129,7 @@ export async function startServer() {
           let remaining = 4;
           let graceTimer: ReturnType<typeof setTimeout> | null = null;
           let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+          let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
           let bestDirect: ResolvedStreamMedia | null = null;
           let saavnDone = false;
           let ytDone = false;
@@ -4114,6 +4142,10 @@ export async function startServer() {
             if (hedgeTimer) {
               clearTimeout(hedgeTimer);
               hedgeTimer = null;
+            }
+            if (deadlineTimer) {
+              clearTimeout(deadlineTimer);
+              deadlineTimer = null;
             }
           };
 
@@ -4138,11 +4170,16 @@ export async function startServer() {
             }, ms);
           };
 
+          deadlineTimer = setTimeout(() => {
+            deadlineTimer = null;
+            if (!bestDirect) timedOut = true;
+            finish(bestDirect ? { kind: 'direct', resolved: bestDirect } : null);
+          }, 850);
+
           hedgeTimer = setTimeout(() => {
             hedgeTimer = null;
             if (settled || ytResolved || bestDirect) return;
-            hedgeRan = true;
-            void searchYouTubeWeb(queryText, 10, 1600)
+            void searchYouTubeWeb(queryText, 10, 500)
               .then((list) => {
                 rawHedgeWebPool = list;
                 const deduped = dedupeTracks([list]);
@@ -4151,7 +4188,7 @@ export async function startServer() {
                 }
               })
               .catch(() => {});
-          }, 700);
+          }, 380);
 
           void saavnPromise.then((saavnMatch) => {
             saavnDone = true;
@@ -4192,7 +4229,7 @@ export async function startServer() {
                 finish({ kind: 'direct', resolved: scHit });
                 return;
               }
-              scheduleDirectGrace(280);
+              scheduleDirectGrace(90);
             }
             remaining -= 1;
             if (remaining === 0) {
@@ -4207,7 +4244,7 @@ export async function startServer() {
                 finish({ kind: 'direct', resolved: audHit });
                 return;
               }
-              scheduleDirectGrace(350);
+              scheduleDirectGrace(120);
             }
             remaining -= 1;
             if (remaining === 0) {
@@ -4233,7 +4270,13 @@ export async function startServer() {
             const directHit = scHit ?? audHit;
             if (directHit?.streamUrl && !full?.streamUrl) {
               storeCache(directHit);
-            } else if (!full?.streamUrl && !directHit?.streamUrl && !scDirectFailed && !audDirectFailed) {
+            } else if (
+              !full?.streamUrl &&
+              !directHit?.streamUrl &&
+              !saavnDirectFailed &&
+              !scDirectFailed &&
+              !audDirectFailed
+            ) {
               resolveStreamNegativeCache.mark(cacheKey);
             }
           },
@@ -4251,11 +4294,17 @@ export async function startServer() {
         }
 
         if (earlyWinner?.kind === 'yt') {
-          // Short 120ms grace window so instant/cached Saavn wins without stalling first-second start
-          const saavnGrace = await Promise.race([
-            saavnPromise,
-            new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 120)),
-          ]);
+          // Bounded Saavn grace so fast cached Saavn wins without ever pushing cold latency over ~900ms
+          const remainingBudgetMs = Math.min(60, Math.max(0, 850 - (Date.now() - raceStartedAt)));
+          const saavnGrace =
+            remainingBudgetMs > 10
+              ? await Promise.race([
+                  saavnPromise,
+                  new Promise<undefined>((resolve) =>
+                    setTimeout(() => resolve(undefined), remainingBudgetMs),
+                  ),
+                ])
+              : undefined;
           const chosen = pickExactYt(earlyWinner.list);
           const alts = collectAltYtVideoIds({
             targetTitle: title,
@@ -4270,34 +4319,19 @@ export async function startServer() {
           return fast;
         }
 
-        // Neither fast branch returned results — avoid duplicating YouTube Web search if hedge already ran
-        const ytWeb = hedgeRan
-          ? rawHedgeWebPool
-          : await searchYouTubeWeb(queryText, 10, 1600).catch(() => [] as ApiTrack[]);
-        const fallbackCandidates = dedupeTracks([ytWeb]);
-        const chosenFallback = pickExactYt(fallbackCandidates);
-        const fallbackAlts = collectAltYtVideoIds({
-          targetTitle: title,
-          targetArtist: artist,
-          targetDurationSec: targetDurationSec ?? chosenFallback?.durationSec,
-          candidates: ytWeb,
-          excludeIds: new Set([...excludeIds, ...(chosenFallback?.ytVideoId ? [chosenFallback.ytVideoId] : [])]),
-          limit: 5,
-        });
-        const fallbackDirect = (await scDirectPromise) ?? (await audDirectPromise);
-        const fallback = buildResolved(chosenFallback, await saavnPromise, fallbackAlts) ?? fallbackDirect;
-        storeCache(fallback);
-        return fallback;
+        // Hit the 880ms deadline with no match yet — return quickly while background enrichment finishes into RAM cache
+        return null;
       } finally {
         resolvedMediaInFlight.delete(cacheKey);
       }
-    })();
+      });
 
+    const task = runTask();
     resolvedMediaInFlight.set(cacheKey, task);
     try {
-      const resolved = await resolveConcurrencyLimiter.run(() => task);
+      const resolved = await task;
       if (!resolved) {
-        if (preferStream) {
+        if (preferStream && !timedOut) {
           resolveStreamNegativeCache.mark(cacheKey);
         }
         res.status(404).json({ error: 'No se encontró una fuente reproducible para esta canción.' });
@@ -6374,7 +6408,7 @@ export async function startServer() {
             url.searchParams.set('artist_name', track.artist);
             const lrRes = await fetch(url.toString(), {
               signal: AbortSignal.timeout(1600),
-              headers: { 'User-Agent': 'MeloDix/2.4.1 (LyricsSearch)' },
+              headers: { 'User-Agent': 'MeloDix/2.4.2 (LyricsSearch)' },
             });
             if (lrRes.ok) {
               const lrData = (await lrRes.json()) as { plainLyrics?: string; syncedLyrics?: string };
@@ -7778,7 +7812,7 @@ export async function startServer() {
             checkedAt: Date.now(),
             available: Boolean(apkAsset?.browser_download_url),
             downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-            version: release.tag_name || 'v2.4.1',
+            version: release.tag_name || 'v2.4.2',
             sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
             releasesPageUrl: release.html_url || releasesPageUrl,
             actionsPageUrl,

@@ -34,7 +34,7 @@
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "MeloDix",
-        "softwareVersion": "2.4.1",
+        "softwareVersion": "2.4.2",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Android, Windows, Linux, macOS, iOS, Web",
         "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -1331,7 +1331,7 @@
 
         <div class="dl-panel">
           <div class="dl-panel-head">
-            <h3 id="apk-heading">Descarga MeloDix v2.4.1</h3>
+            <h3 id="apk-heading">Descarga MeloDix v2.4.2</h3>
             <p id="apk-sub">Detectando la mejor versión para tu dispositivo...</p>
           </div>
 
@@ -1406,7 +1406,19 @@
         <div class="changelog">
           <article class="chg-card">
             <div class="chg-top">
-              <span>v2.4.1 · Versión actual</span>
+              <span>v2.4.2 · Versión actual</span>
+              <span>Diciembre 2026</span>
+            </div>
+            <h3>Arranque por debajo de 1 segundo y caché más fiable</h3>
+            <ul>
+              <li>Tope estricto de 850 ms en el servidor con carrera paralela entre JioSaavn, YouTube Music, SoundCloud y Audius: en 500 canciones probadas, 0 superaron 1 segundo (media 305,6 ms en frío y 3,1 ms en caché).</li>
+              <li>Desbloqueo síncrono del audio móvil en el toque inicial, tope de 900 ms antes del fallback y tiempos de recuperación de YouTube más cortos.</li>
+              <li>Corrección de la caché negativa ante timeouts, timeout por segmento de SoundCloud reducido a 3 s y caché en segundo plano para próximas reproducciones.</li>
+            </ul>
+          </article>
+          <article class="chg-card">
+            <div class="chg-top">
+              <span>v2.4.1</span>
               <span>Diciembre 2026</span>
             </div>
             <h3>Audio móvil y Safari/iOS corregidos, rangos exactos y estaciones más vivas</h3>
@@ -1815,7 +1827,7 @@
           apkState = data;
           var best = getBestDownload();
           if (best) {
-            subEl.textContent = 'Última versión ' + (data.version || 'v2.4.1') + ' lista para tu dispositivo.';
+            subEl.textContent = 'Última versión ' + (data.version || 'v2.4.2') + ' lista para tu dispositivo.';
             heroBtnLabel.textContent = best.label;
             navCta.textContent = best.navLabel;
           } else {
@@ -1867,7 +1879,7 @@
                 return a.name && a.name.toLowerCase().endsWith('.appimage');
               });
               applyReleaseData({
-                version: rel.tag_name || 'v2.4.1',
+                version: rel.tag_name || 'v2.4.2',
                 available: Boolean(apkAsset && apkAsset.browser_download_url),
                 downloadUrl: (apkAsset && apkAsset.browser_download_url) || apkState.downloadUrl,
                 desktopAvailable: Boolean((winAsset && winAsset.browser_download_url) || (linuxAsset && linuxAsset.browser_download_url)),

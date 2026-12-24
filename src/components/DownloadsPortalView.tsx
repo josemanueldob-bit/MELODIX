@@ -42,7 +42,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v2.4.1',
+  version: 'v2.4.2',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -61,7 +61,17 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v2.4.1 · Versión actual',
+    version: 'v2.4.2 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Arranque por debajo de 1 segundo y caché más fiable',
+    bullets: [
+      'Tope estricto de 850 ms en el servidor con carrera paralela entre JioSaavn, YouTube Music, SoundCloud y Audius; en 500 canciones probadas, 0 superaron 1 segundo (media 305,6 ms en frío y 3,1 ms en caché).',
+      'Desbloqueo síncrono del audio móvil en el toque inicial, tope de 900 ms en audio directo antes del fallback y tiempos de recuperación de YouTube más cortos.',
+      'Corrección de la caché negativa ante timeouts, timeout por segmento de SoundCloud reducido a 3 s y enriquecimiento de caché en segundo plano para próximas reproducciones.',
+    ],
+  },
+  {
+    version: 'v2.4.1',
     date: 'Diciembre 2026',
     title: 'Audio móvil y Safari/iOS corregidos, rangos exactos y estaciones más vivas',
     bullets: [

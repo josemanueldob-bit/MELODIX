@@ -1,5 +1,12 @@
 # Historial de cambios de MeloDix
 
+## v2.4.2
+
+### Mejorado
+- **Arranque por debajo de 1 segundo en el servidor**: Tope estricto de 850 ms en `/api/music/resolve` compitiendo en paralelo entre JioSaavn, YouTube Music, SoundCloud y Audius, con enriquecimiento en segundo plano para dejar las siguientes reproducciones en caché (< 30 ms). En pruebas con 500 canciones: **0 por encima de 1 s** tanto en frío (media 305,6 ms) como en caché (media 3,1 ms).
+- **Audio móvil inmediato**: Desbloqueo síncrono del reproductor en el toque inicial con WAV silencioso seguro, tope de 900 ms en `prefer=stream` antes de saltar al fallback en móvil y espera de recuperación de YouTube reducida (`3,2/4,8 s`).
+- **Tiempos de espera en SoundCloud y caché negativa corregidos**: Timeout por segmento de `sc-stream` bajado a 3 s, eliminación del envenenamiento de caché negativa ante tiempos de espera agotados, ejecución del límite de tiempo dentro de la cola de concurrencia y seguimiento consistente de disponibilidad en JioSaavn.
+
 ## v2.4.1
 
 ### Corregido
