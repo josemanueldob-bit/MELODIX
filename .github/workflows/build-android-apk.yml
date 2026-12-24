@@ -1423,7 +1423,7 @@ jobs:
                       private long lastWatchdogPosMs = -1L;
                       private long lastWatchdogAdvanceMs = 0L;
                       private static final long STALL_WATCHDOG_CHECK_MS = 1000L;
-                      private static final long STALL_WATCHDOG_TIMEOUT_MS = 6000L;
+                      private static final long STALL_WATCHDOG_TIMEOUT_MS = 12000L;
 
                       private final Runnable stallWatchdogRunnable = new Runnable() {
                           @Override
@@ -1437,7 +1437,7 @@ jobs:
                                   lastWatchdogPosMs = pos;
                                   lastWatchdogAdvanceMs = now;
                               } else if (now - lastWatchdogAdvanceMs >= STALL_WATCHDOG_TIMEOUT_MS) {
-                                  if (currentStreamUrl != null && !currentStreamUrl.isEmpty() && nativeStreamRetryCount < 1) {
+                                  if (currentStreamUrl != null && !currentStreamUrl.isEmpty() && nativeStreamRetryCount < 2) {
                                       nativeStreamRetryCount++;
                                       lastWatchdogAdvanceMs = now;
                                       mainHandler.removeCallbacks(nativeRetryRunnable);
@@ -1816,8 +1816,8 @@ jobs:
                           if (httpFactory == null) {
                               httpFactory = new DefaultHttpDataSource.Factory()
                                   .setAllowCrossProtocolRedirects(true)
-                                  .setConnectTimeoutMs(6500)
-                                  .setReadTimeoutMs(14000)
+                                  .setConnectTimeoutMs(10000)
+                                  .setReadTimeoutMs(22000)
                                   .setUserAgent(resolvedUa);
                               HTTP_FACTORY_CACHE.put(resolvedUa, httpFactory);
                           }
@@ -1844,8 +1844,8 @@ jobs:
                               return exoPlayer;
                           }
                           DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                              .setBufferDurationsMs(12000, 90000, 350, 1200)
-                              .setBackBuffer(15000, true)
+                              .setBufferDurationsMs(20000, 120000, 350, 2500)
+                              .setBackBuffer(30000, true)
                               .setPrioritizeTimeOverSizeThresholds(true)
                               .build();
 
@@ -1997,7 +1997,7 @@ jobs:
                                       && !currentStreamUrl.isEmpty()
                                       && nativeStreamRetryCount < MAX_NATIVE_RETRIES) {
                                       nativeStreamRetryCount++;
-                                      long delayMs = nativeStreamRetryCount == 1 ? 700L : (nativeStreamRetryCount == 2 ? 1800L : 3500L);
+                                      long delayMs = nativeStreamRetryCount == 1 ? 800L : (nativeStreamRetryCount == 2 ? 2200L : 4500L);
                                       transitioningToNext = true;
                                       transitioningActive = true;
                                       updateWakeLock(true);

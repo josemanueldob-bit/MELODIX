@@ -3729,6 +3729,7 @@ export default function App() {
               prefer: 'stream',
               quality: net.effectiveQuality,
               bitrate: net.recommendedBitrateKbps,
+              signal: net.isWeakSignal ? 'weak' : undefined,
             });
             const fbRes = await fetch(fbUrl).catch(() => null);
             const fbData = fbRes && fbRes.ok ? await fbRes.json().catch(() => null) : null;
@@ -3745,6 +3746,7 @@ export default function App() {
               prefer: !native && isHiddenDocument() ? 'stream' : undefined,
               quality: net.effectiveQuality,
               bitrate: net.recommendedBitrateKbps,
+              signal: net.isWeakSignal ? 'weak' : undefined,
             });
             const res = await fetch(resolveUrl);
             if (!res.ok) return null;
@@ -3964,6 +3966,7 @@ export default function App() {
             prefer: 'stream',
             quality: bgNet.effectiveQuality,
             bitrate: bgNet.recommendedBitrateKbps,
+            signal: bgNet.isWeakSignal ? 'weak' : undefined,
           });
           const controller = new AbortController();
           let settled = false;
@@ -4030,6 +4033,7 @@ export default function App() {
             prefer: 'stream',
             quality: mobileNet.effectiveQuality,
             bitrate: mobileNet.recommendedBitrateKbps,
+            signal: mobileNet.isWeakSignal ? 'weak' : undefined,
           });
           const controller = new AbortController();
           let settled = false;
@@ -4042,7 +4046,7 @@ export default function App() {
             engineRef.current?.loadTrack(effectiveTrack, autoPlay);
             prefetchTrack(effectiveTrack);
           };
-          const raceTimer = window.setTimeout(fallbackToYt, 900);
+          const raceTimer = window.setTimeout(fallbackToYt, mobileNet.isWeakSignal ? 2600 : 900);
           void fetch(resolveUrl, { signal: controller.signal })
             .then((res) => (res.ok ? res.json() : null))
             .then((resolved: ResolvedStreamPayload | null) => {
@@ -4218,7 +4222,9 @@ export default function App() {
     // - On cellular (without Data Saver), cache audio bytes for the next 1 track to protect data.
     const allowBytes = shouldAllowTempPreload();
     const net = getNetworkQualityInfo();
-    const bytePreloadCount = !allowBytes ? 0 : net.isSlowOrMetered ? 1 : 3;
+    // On cellular / weak highway signal (without Data Saver), preload 2 light tracks ahead (96/160 kbps)
+    // so tunnels and tower handovers keep playing without silence.
+    const bytePreloadCount = !allowBytes ? 0 : net.isSlowOrMetered ? 2 : 3;
 
     const gaplessNext = repeatMode === 'one' ? null : (upcoming[0] ?? null);
     nextQueuedTrackIdRef.current = gaplessNext?.id ?? null;

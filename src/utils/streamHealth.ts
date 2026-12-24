@@ -159,6 +159,7 @@ export function getNetworkQualityInfo(pref: AudioQualityPref = loadAudioQualityP
   effectiveQuality: 'high' | 'data';
   recommendedBitrateKbps: 96 | 160 | 320;
   isSlowOrMetered: boolean;
+  isWeakSignal: boolean;
   saveData: boolean;
   online: boolean;
   label: string;
@@ -175,9 +176,9 @@ export function getNetworkQualityInfo(pref: AudioQualityPref = loadAudioQualityP
   const highLatency = hasRecentHighLatency();
   const bufferPressure = getBufferPressureLevel();
   const isVeryWeakSignal =
-    eff === 'slow-2g' || eff === '2g' || (downlink > 0 && downlink < 1.2) || rtt >= 450 || bufferPressure >= 2;
+    eff === 'slow-2g' || eff === '2g' || (downlink > 0 && downlink < 1.6) || rtt >= 350 || bufferPressure >= 2;
   const isWeakSignal =
-    isVeryWeakSignal || eff === '3g' || (downlink > 0 && downlink < 2.2) || rtt >= 280 || bufferPressure >= 1;
+    isVeryWeakSignal || eff === '3g' || (downlink > 0 && downlink < 2.6) || rtt >= 250 || bufferPressure >= 1;
   const isSlow = isWeakSignal || highLatency;
   const isSlowOrMetered = saveData || isSlow || isCellular;
 
@@ -186,6 +187,7 @@ export function getNetworkQualityInfo(pref: AudioQualityPref = loadAudioQualityP
       effectiveQuality: 'high',
       recommendedBitrateKbps: 320,
       isSlowOrMetered,
+      isWeakSignal,
       saveData,
       online,
       label: 'Alta (320 kbps)',
@@ -197,6 +199,7 @@ export function getNetworkQualityInfo(pref: AudioQualityPref = loadAudioQualityP
       effectiveQuality: 'data',
       recommendedBitrateKbps: bitrate,
       isSlowOrMetered: true,
+      isWeakSignal,
       saveData,
       online,
       label: bitrate === 96 ? 'Ahorro de datos · Señal muy débil (96 kbps)' : 'Ahorro de datos (160 kbps)',
@@ -204,7 +207,7 @@ export function getNetworkQualityInfo(pref: AudioQualityPref = loadAudioQualityP
   }
 
   // 'auto': 320 kbps on Wi-Fi / good signal, 160 kbps on cellular / weak signal / buffer pressure / Data Saver,
-  // 96 kbps on very weak signal or repeated stalls so audio keeps playing smoothly.
+  // 96 kbps on very weak signal (2–3 bars / highway) or repeated stalls so audio keeps playing smoothly.
   const effectiveQuality: 'high' | 'data' = isSlowOrMetered ? 'data' : 'high';
   const recommendedBitrateKbps: 96 | 160 | 320 =
     effectiveQuality === 'high' ? 320 : isVeryWeakSignal ? 96 : 160;
@@ -213,13 +216,14 @@ export function getNetworkQualityInfo(pref: AudioQualityPref = loadAudioQualityP
     effectiveQuality,
     recommendedBitrateKbps,
     isSlowOrMetered,
+    isWeakSignal,
     saveData,
     online,
     label:
       recommendedBitrateKbps === 320
         ? 'Automática · Alta (Wi-Fi)'
         : recommendedBitrateKbps === 96
-          ? 'Automática · Señal muy débil (96 kbps)'
+          ? 'Automática · Señal débil (96 kbps)'
           : bufferPressure >= 1
             ? 'Automática · Evitando cortes (160 kbps)'
             : saveData
@@ -304,9 +308,7 @@ export function shouldAllowTempPreload(pref: AudioQualityPref = loadAudioQuality
   const info = getNetworkQualityInfo(pref);
   if (!info.online) return false;
   if (info.saveData) return false;
-  const conn = getNetworkConnection();
-  const eff = (conn?.effectiveType || '').toLowerCase();
-  if (eff === 'slow-2g' || eff === '2g') return false;
+  // Keep lightweight (96/160 kbps) upcoming preload active even on 2G/3G so tunnels and highway drops don't cut playback.
   return true;
 }
 

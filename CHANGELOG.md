@@ -11,6 +11,7 @@
 - **Recuperación automática ante audio congelado en Android**: Nuevo vigilante nativo de 6 segundos que reintenta la pista saltando la caché local si el tiempo no avanza y avisa a la app para cambiar de fuente al instante si sigue bloqueada.
 
 ### Mejorado
+- **Modo carretera / poca cobertura (2–3 rayas)**: Calidad automática baja antes a **96 kbps** (~12 KB/s) cuando flaquea la señal o hay microcortes; tiempos de resolución adaptativos (sigue siendo **< 1 s** con buena señal, y da hasta **2,2–2,6 s** cuando la cobertura es débil para no cortar la búsqueda antes de tiempo); precarga ligera de **2 canciones por delante** también en datos móviles/2G–3G (con 28 s de margen de descarga); y en Android ExoPlayer buffer adelantado de hasta **2 minutos**, 2,5 s de colchón tras cada microcorte, timeouts HTTP ampliados (`10/22 s`) y vigilante/reintentos reforzados para aguantar túneles y cambios de antena.
 - **Arranque mucho más rápido en el APK y en el servidor**: Tope global de 950 ms dentro del resolvedor nativo del dispositivo (eliminando esperas en cadena entre proveedores), carrera simultánea de los 5 clientes de YouTube en lugar de dos tandas y salto completo de búsqueda cuando ya existe `ytVideoId`, `scTrackId` o `audiusId` (en pruebas reales: *Vívelo* de SFDK baja de 420 ms a 4 ms en servidor y de 450 ms a 90 ms en APK; < 1 ms con Audius).
 
 ## v2.4.2

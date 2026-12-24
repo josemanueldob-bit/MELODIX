@@ -1988,6 +1988,10 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     const preferCodec: 'opus' | 'aac' = url.searchParams.get('codec') === 'aac' ? 'aac' : 'opus';
     const targetBitrate: 96 | 160 | 320 =
       rawBitrate === 96 ? 96 : rawBitrate === 160 ? 160 : qualityMode === 'data' ? 160 : 320;
+    const isWeakSignal =
+      url.searchParams.get('signal') === 'weak' || (qualityMode === 'data' && targetBitrate === 96);
+    const providerTimeoutMs = isWeakSignal ? 2200 : 1100;
+    const resolveDeadlineMs = isWeakSignal ? 2600 : 950;
     const adaptQuality = (payload: Record<string, unknown>) => {
       const sUrl = typeof payload.streamUrl === 'string' ? payload.streamUrl : '';
       if (qualityMode !== 'data' || !sUrl || !/saavncdn\.com|jiosaavn/i.test(sUrl)) return payload;
@@ -2061,19 +2065,21 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
               }
             : null;
 
-        // Race direct JioSaavn, SoundCloud CDN, Audius, and YouTube Innertube in parallel with short timeouts
+        // Race direct JioSaavn, SoundCloud CDN, Audius, and YouTube Innertube in parallel with signal-adaptive timeouts
         const saavnPromise = preferYt
           ? Promise.resolve(null)
-          : findExactSaavnStream(title, artist, 1100, force, targetDurationSec).then(toPayload);
+          : findExactSaavnStream(title, artist, providerTimeoutMs, force, targetDurationSec).then(toPayload);
 
         // Skip SoundCloud search completely when the shared track directory already knows scTrackId
         const scPromise = preferYt
           ? Promise.resolve(null)
           : (knownScTrackId
-              ? resolveSoundCloudTrackById(knownScTrackId, 1100).then(
-                  (direct) => direct ?? findExactSoundCloudDirectStream(title, artist, targetDurationSec, 1100),
+              ? resolveSoundCloudTrackById(knownScTrackId, providerTimeoutMs).then(
+                  (direct) =>
+                    direct ??
+                    findExactSoundCloudDirectStream(title, artist, targetDurationSec, providerTimeoutMs),
                 )
-              : findExactSoundCloudDirectStream(title, artist, targetDurationSec, 1100)
+              : findExactSoundCloudDirectStream(title, artist, targetDurationSec, providerTimeoutMs)
             ).then(toPayload);
 
         const audPromise = preferYt
@@ -2087,7 +2093,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
                 formatLabel: 'MP3 · Completa',
                 sampleRateLabel: 'Streaming · Completa',
               })
-            : searchAudiusDirect(queryText, 1100, 12).then((list) => {
+            : searchAudiusDirect(queryText, providerTimeoutMs, 12).then((list) => {
                 const valid = list.filter((cand) => {
                   if (!cand.streamUrl || isDisallowedScTitleLocal(cand.title, title)) return false;
                   if (targetDurationSec && targetDurationSec > 60) {
@@ -2134,7 +2140,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
                   }
                 : { ytVideoId: knownYtVideoId },
             )
-          : searchYouTubeMusic(queryText, 8, 'songs', 1100)
+          : searchYouTubeMusic(queryText, 8, 'songs', providerTimeoutMs)
               .catch(() => [])
               .then(async (ytSongs) => {
                 // Strictly require an exact title/artist/duration/variant match — never substitute ytSongs[0]
@@ -2173,7 +2179,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
           });
         };
 
-        // Return the first playable direct stream within a hard 950ms ceiling (preferring progressive by 120ms);
+        // Return the first playable direct stream within a signal-adaptive ceiling (950ms normal, 2600ms weak signal);
         // slower branches continue populating resolveApiCache in the background for instant future plays.
         const fastWinner = await Promise.race([
           firstProgressiveOrFast<Record<string, unknown>>(
@@ -2186,7 +2192,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
             (r) => (typeof r.streamUrl === 'string' ? r.streamUrl : undefined),
             120,
           ),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 950)),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), resolveDeadlineMs)),
         ]);
 
         // Enrich cache in the background when all providers settle

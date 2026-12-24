@@ -3584,6 +3584,9 @@ export async function startServer() {
     const preferAltYt = preferRaw === 'alt-yt';
     const preferStream = preferRaw === 'stream';
     const forceResolve = req.query.force === '1';
+    const weakSignal =
+      req.query.signal === 'weak' || (qualityMode === 'data' && Number(req.query.bitrate) === 96);
+    const resolveDeadlineMs = weakSignal ? 2200 : 850;
     const scTrackIdRaw = typeof req.query.scTrackId === 'string' ? req.query.scTrackId.trim() : '';
     const knownScTrackId = /^[0-9]{4,16}$/.test(scTrackIdRaw) ? scTrackIdRaw : '';
     const audiusIdRaw = typeof req.query.audiusId === 'string' ? req.query.audiusId.trim() : '';
@@ -3943,7 +3946,7 @@ export async function startServer() {
               deadlineTimer = null;
               if (!bestFallback) timedOut = true;
               finish(bestFallback);
-            }, 850);
+            }, resolveDeadlineMs);
 
             void saavnTask.then((res) => {
               saavnDone = true;
@@ -4232,7 +4235,7 @@ export async function startServer() {
             deadlineTimer = null;
             if (!bestDirect) timedOut = true;
             finish(bestDirect ? { kind: 'direct', resolved: bestDirect } : null);
-          }, 850);
+          }, resolveDeadlineMs);
 
           hedgeTimer = setTimeout(() => {
             hedgeTimer = null;

@@ -236,7 +236,7 @@ export async function cacheTempAudioTrack(
     const { effectiveQuality, recommendedBitrateKbps } = getNetworkQualityInfo();
     const targetUrl = pickStreamUrlForQuality(track.streamUrl, effectiveQuality, recommendedBitrateKbps);
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 14000);
+    const timer = window.setTimeout(() => controller.abort(), 28000);
     let res: Response;
     try {
       res = await fetch(targetUrl, { signal: controller.signal, mode: 'cors' });

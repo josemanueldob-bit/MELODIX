@@ -42,6 +42,7 @@ export function buildDirectStreamResolveUrl(
     bitrate?: number;
     force?: boolean;
     codec?: string;
+    signal?: 'weak';
   } = {},
 ): string {
   const params = new URLSearchParams({
@@ -55,6 +56,7 @@ export function buildDirectStreamResolveUrl(
   }
   if (opts.force) params.set('force', '1');
   if (opts.codec) params.set('codec', opts.codec);
+  if (opts.signal === 'weak') params.set('signal', 'weak');
   if (track.ytVideoId && /^[A-Za-z0-9_-]{11}$/.test(track.ytVideoId)) {
     params.set('ytVideoId', track.ytVideoId);
   }
