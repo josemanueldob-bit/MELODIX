@@ -1,5 +1,18 @@
 # Historial de cambios de MeloDix
 
+## v2.4.3
+
+### Novedades
+- **Agenda compartida de identificadores permanentes (`/trackDirectory`)**: Las cuentas verificadas comparten automáticamente los IDs permanentes de cada canción (YouTube, SoundCloud, JioSaavn y Audius — nunca archivos de audio ni enlaces caducables) para saltarse la búsqueda en todos los dispositivos y usuarios. Caché local de 14 días y consulta a Firestore limitada a 300 ms para no frenar nunca la reproducción.
+
+### Corregido
+- **SoundCloud restaurado en el APK de Android**: La obtención de `client_id` enviaba cabecera móvil y recibía HTML sin scripts; ahora usa cabecera de escritorio para resolver SoundCloud correctamente desde el móvil.
+- **Desincronización entre notificación de Android y pantalla de la app**: La notificación dejaba de mostrar progreso ficticio cuando ExoPlayer aún estaba cargando o atascado (ahora reporta `STATE_BUFFERING` con velocidad `0` hasta que suena audio real), el temporizador de progreso vuelve a activarse siempre al entrar en `STATE_READY` y sigue activo para que la barra dentro de la app no se quede en `0:00`.
+- **Recuperación automática ante audio congelado en Android**: Nuevo vigilante nativo de 6 segundos que reintenta la pista saltando la caché local si el tiempo no avanza y avisa a la app para cambiar de fuente al instante si sigue bloqueada.
+
+### Mejorado
+- **Arranque mucho más rápido en el APK y en el servidor**: Tope global de 950 ms dentro del resolvedor nativo del dispositivo (eliminando esperas en cadena entre proveedores), carrera simultánea de los 5 clientes de YouTube en lugar de dos tandas y salto completo de búsqueda cuando ya existe `ytVideoId`, `scTrackId` o `audiusId` (en pruebas reales: *Vívelo* de SFDK baja de 420 ms a 4 ms en servidor y de 450 ms a 90 ms en APK; < 1 ms con Audius).
+
 ## v2.4.2
 
 ### Mejorado

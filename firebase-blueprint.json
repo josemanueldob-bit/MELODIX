@@ -332,6 +332,29 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["trackKey", "offsetSec", "title", "artist", "updatedAt"]
+    },
+    "TrackDirectoryEntry": {
+      "title": "TrackDirectoryEntry",
+      "description": "Directorio compartido de identificadores permanentes de fuentes de audio (sin enlaces caducables ni archivos de audio) para evitar búsquedas repetidas entre usuarios y dispositivos",
+      "type": "object",
+      "properties": {
+        "trackKey": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "artist": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "ytVideoId": { "type": "string", "minLength": 11, "maxLength": 11, "pattern": "^[A-Za-z0-9_\\-]{11}$" },
+        "altYtVideoIds": {
+          "type": "array",
+          "maxItems": 5,
+          "items": { "type": "string", "minLength": 11, "maxLength": 11, "pattern": "^[A-Za-z0-9_\\-]{11}$" }
+        },
+        "scTrackId": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[0-9]{4,16}$" },
+        "saavnId": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[A-Za-z0-9_\\-]{4,32}$" },
+        "audiusId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[A-Za-z0-9_\\-]{3,32}$" },
+        "durationSec": { "type": "number", "minimum": 45, "maximum": 3600 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trackKey", "title", "artist", "updatedByUid", "updatedAt"]
     }
   },
   "firestore": {
@@ -353,6 +376,7 @@
     "/togetherRooms/{roomId}/participants/{participantUid}": { "schema": { "$ref": "#/entities/TogetherParticipant" }, "description": "Participantes conectados" },
     "/togetherRooms/{roomId}/queue/{itemId}": { "schema": { "$ref": "#/entities/TogetherQueueItem" }, "description": "Cola compartida de la sala" },
     "/togetherRooms/{roomId}/reactions/{reactionId}": { "schema": { "$ref": "#/entities/TogetherReaction" }, "description": "Reacciones en vivo" },
-    "/lyricOffsets/{trackKey}": { "schema": { "$ref": "#/entities/LyricOffset" }, "description": "Desfases globales de sincronización de letras (solo admins escriben, lectura individual por canción)" }
+    "/lyricOffsets/{trackKey}": { "schema": { "$ref": "#/entities/LyricOffset" }, "description": "Desfases globales de sincronización de letras (solo admins escriben, lectura individual por canción)" },
+    "/trackDirectory/{trackKey}": { "schema": { "$ref": "#/entities/TrackDirectoryEntry" }, "description": "Agenda compartida de IDs permanentes por canción (lectura individual, escritura solo usuarios verificados, sin URLs caducables)" }
   }
 }

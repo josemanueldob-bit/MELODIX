@@ -1944,6 +1944,9 @@ function mapCatalogTrackToApiTrack(
 interface ResolvedStreamMedia {
   ytVideoId?: string;
   altYtVideoIds?: string[];
+  scTrackId?: string;
+  saavnId?: string;
+  audiusId?: string;
   streamUrl?: string;
   durationSec?: number;
   formatLabel?: string;
@@ -3580,17 +3583,42 @@ export async function startServer() {
     const preferYt = preferRaw === 'yt';
     const preferAltYt = preferRaw === 'alt-yt';
     const preferStream = preferRaw === 'stream';
-    const adaptResolvedForQuality = <T extends { streamUrl?: string; formatLabel?: string }>(payload: T): T => {
-      if (!payload?.streamUrl || !/saavncdn\.com|jiosaavn/i.test(payload.streamUrl)) return payload;
+    const forceResolve = req.query.force === '1';
+    const scTrackIdRaw = typeof req.query.scTrackId === 'string' ? req.query.scTrackId.trim() : '';
+    const knownScTrackId = /^[0-9]{4,16}$/.test(scTrackIdRaw) ? scTrackIdRaw : '';
+    const audiusIdRaw = typeof req.query.audiusId === 'string' ? req.query.audiusId.trim() : '';
+    const knownAudiusId = /^[A-Za-z0-9_-]{3,32}$/.test(audiusIdRaw) ? audiusIdRaw : '';
+    const attachPermanentIds = <T extends ResolvedStreamMedia>(payload: T): T => {
+      if (!payload?.streamUrl) return payload;
+      let scTrackId = payload.scTrackId;
+      let audiusId = payload.audiusId;
+      if (!scTrackId && /\/api\/music\/sc-stream/i.test(payload.streamUrl)) {
+        const m = /[?&]id=([0-9]{4,16})(?:&|$)/.exec(payload.streamUrl);
+        if (m) scTrackId = m[1];
+      }
+      if (!audiusId) {
+        const m = /audius\.co\/v1\/tracks\/([A-Za-z0-9_-]{3,32})\/stream/i.exec(payload.streamUrl);
+        if (m) audiusId = m[1];
+      }
+      if (scTrackId === payload.scTrackId && audiusId === payload.audiusId) return payload;
+      return {
+        ...payload,
+        ...(scTrackId ? { scTrackId } : {}),
+        ...(audiusId ? { audiusId } : {}),
+      };
+    };
+    const adaptResolvedForQuality = <T extends ResolvedStreamMedia>(payload: T): T => {
+      const withIds = attachPermanentIds(payload);
+      if (!withIds?.streamUrl || !/saavncdn\.com|jiosaavn/i.test(withIds.streamUrl)) return withIds;
       if (qualityMode === 'data') {
-        const lightUrl = payload.streamUrl.replace(/_320(\.(?:mp4|m4a))(\?|$)/i, '_160$1$2');
+        const lightUrl = withIds.streamUrl.replace(/_320(\.(?:mp4|m4a))(\?|$)/i, '_160$1$2');
         return {
-          ...payload,
+          ...withIds,
           streamUrl: lightUrl,
-          formatLabel: lightUrl !== payload.streamUrl ? 'Audio Ligero · 160 kbps' : payload.formatLabel,
+          formatLabel: lightUrl !== withIds.streamUrl ? 'Audio Ligero · 160 kbps' : withIds.formatLabel,
         };
       }
-      return payload;
+      return withIds;
     };
     const durationHintRaw = Number(req.query.duration);
     const targetDurationSec =
@@ -3613,6 +3641,36 @@ export async function startServer() {
 
     const cacheKey = `${normalizeCatalogText(artist)}::${normalizeCatalogText(title)}`;
     const cached = resolvedMediaCache.get(cacheKey);
+
+    // Direct permanent-ID fast path: skips all external search when the shared track directory already knows the ID
+    if (!forceResolve && !preferYt && !preferAltYt && (knownScTrackId || knownAudiusId)) {
+      const directPayload: ResolvedStreamMedia = knownScTrackId
+        ? {
+            ytVideoId: cached?.ytVideoId,
+            altYtVideoIds: cached?.altYtVideoIds,
+            scTrackId: knownScTrackId,
+            streamUrl: `/api/music/sc-stream?id=${knownScTrackId}`,
+            durationSec: targetDurationSec ?? cached?.durationSec,
+            formatLabel: 'MP3 · Completa',
+            sampleRateLabel: 'Streaming · Completa',
+          }
+        : {
+            ytVideoId: cached?.ytVideoId,
+            altYtVideoIds: cached?.altYtVideoIds,
+            audiusId: knownAudiusId,
+            streamUrl: `https://api.audius.co/v1/tracks/${encodeURIComponent(knownAudiusId)}/stream?app_name=MeloDix`,
+            durationSec: targetDurationSec ?? cached?.durationSec,
+            formatLabel: 'MP3 · Completa',
+            sampleRateLabel: 'Streaming · Completa',
+          };
+      if (!cached?.streamUrl) {
+        resolvedMediaCache.set(cacheKey, directPayload);
+      }
+      if (directPayload.streamUrl) scheduleIntroWarm([directPayload.streamUrl]);
+      res.setHeader('Cache-Control', 'public, max-age=14400');
+      res.json(adaptResolvedForQuality(directPayload));
+      return;
+    }
     const effectiveTargetDurationSec =
       targetDurationSec ??
       (cached?.durationSec && cached.durationSec > 45 && cached.durationSec < 1200
@@ -4341,7 +4399,7 @@ export async function startServer() {
         resolveStreamNegativeCache.delete(cacheKey);
       }
       res.setHeader('Cache-Control', 'public, max-age=3600');
-      res.json(resolved);
+      res.json(adaptResolvedForQuality(resolved));
     } catch {
       res.status(502).json({ error: 'No se pudo resolver la reproducción de esta pista.' });
     }
@@ -6408,7 +6466,7 @@ export async function startServer() {
             url.searchParams.set('artist_name', track.artist);
             const lrRes = await fetch(url.toString(), {
               signal: AbortSignal.timeout(1600),
-              headers: { 'User-Agent': 'MeloDix/2.4.2 (LyricsSearch)' },
+              headers: { 'User-Agent': 'MeloDix/2.4.3 (LyricsSearch)' },
             });
             if (lrRes.ok) {
               const lrData = (await lrRes.json()) as { plainLyrics?: string; syncedLyrics?: string };
@@ -7812,7 +7870,7 @@ export async function startServer() {
             checkedAt: Date.now(),
             available: Boolean(apkAsset?.browser_download_url),
             downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-            version: release.tag_name || 'v2.4.2',
+            version: release.tag_name || 'v2.4.3',
             sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
             releasesPageUrl: release.html_url || releasesPageUrl,
             actionsPageUrl,

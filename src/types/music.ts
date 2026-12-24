@@ -153,6 +153,9 @@ export interface Track {
   streamUserAgent?: string;
   ytVideoId?: string;
   altYtVideoIds?: string[];
+  scTrackId?: string;
+  saavnId?: string;
+  audiusId?: string;
   streamProvider?: 'YouTube Music' | 'JioSaavn' | 'Audius';
   loudnessDb?: number;
   isPreview?: boolean;

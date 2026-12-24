@@ -42,7 +42,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v2.4.2',
+  version: 'v2.4.3',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -61,7 +61,19 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v2.4.2 · Versión actual',
+    version: 'v2.4.3 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Agenda compartida de IDs, progreso sincronizado y APK mucho más rápido',
+    bullets: [
+      'Nueva agenda compartida de identificadores permanentes (YouTube, SoundCloud, JioSaavn y Audius, sin archivos de audio ni enlaces caducables) para saltarse la búsqueda entre dispositivos y usuarios.',
+      'SoundCloud restaurado en el APK de Android al corregir la obtención del identificador de cliente.',
+      'La notificación de Android ya no avanza en falso mientras la canción carga o se atasca: muestra estado real de carga y la barra de la app se mantiene siempre sincronizada con ExoPlayer.',
+      'Vigilante nativo de 6 segundos que reintenta sin caché local si el audio queda congelado en 0:00 y cambia automáticamente de fuente si sigue sin avanzar.',
+      'Arranque mucho más rápido dentro del APK: tope global de 950 ms, los 5 clientes de YouTube en paralelo y salto directo de búsqueda cuando ya se conoce el ID (de 420 ms a 4 ms en servidor y de 450 ms a 90 ms en APK).',
+    ],
+  },
+  {
+    version: 'v2.4.2',
     date: 'Diciembre 2026',
     title: 'Arranque por debajo de 1 segundo y caché más fiable',
     bullets: [

@@ -3,6 +3,9 @@ import type { Track } from '../types/music';
 export interface ResolvedStreamPayload {
   ytVideoId?: string;
   altYtVideoIds?: string[];
+  scTrackId?: string;
+  saavnId?: string;
+  audiusId?: string;
   streamUrl?: string;
   streamUserAgent?: string;
   durationSec?: number;
@@ -29,7 +32,10 @@ export function stripUnplayableSignedYtUrl(track: Track, isNative: boolean): Tra
 }
 
 export function buildDirectStreamResolveUrl(
-  track: Pick<Track, 'title' | 'artist' | 'durationSec' | 'collaborators'>,
+  track: Pick<
+    Track,
+    'title' | 'artist' | 'durationSec' | 'collaborators' | 'ytVideoId' | 'scTrackId' | 'saavnId' | 'audiusId'
+  >,
   opts: {
     prefer?: 'stream' | 'yt' | 'alt-yt';
     quality?: string;
@@ -49,6 +55,15 @@ export function buildDirectStreamResolveUrl(
   }
   if (opts.force) params.set('force', '1');
   if (opts.codec) params.set('codec', opts.codec);
+  if (track.ytVideoId && /^[A-Za-z0-9_-]{11}$/.test(track.ytVideoId)) {
+    params.set('ytVideoId', track.ytVideoId);
+  }
+  if (track.scTrackId && /^[0-9]{4,16}$/.test(track.scTrackId)) {
+    params.set('scTrackId', track.scTrackId);
+  }
+  if (track.audiusId && /^[A-Za-z0-9_-]{3,32}$/.test(track.audiusId)) {
+    params.set('audiusId', track.audiusId);
+  }
   if (track.durationSec > 45) {
     params.set('duration', String(Math.round(track.durationSec)));
   }
@@ -69,6 +84,9 @@ export function mergeResolvedStreamPatch(
     ...(data.altYtVideoIds && data.altYtVideoIds.length > 0
       ? { altYtVideoIds: data.altYtVideoIds }
       : {}),
+    ...((data.scTrackId ?? track.scTrackId) ? { scTrackId: data.scTrackId ?? track.scTrackId } : {}),
+    ...((data.saavnId ?? track.saavnId) ? { saavnId: data.saavnId ?? track.saavnId } : {}),
+    ...((data.audiusId ?? track.audiusId) ? { audiusId: data.audiusId ?? track.audiusId } : {}),
     ...(resolvedUrl ? { streamUrl: resolvedUrl } : {}),
     ...(data.streamUserAgent || track.streamUserAgent
       ? { streamUserAgent: data.streamUserAgent ?? track.streamUserAgent }

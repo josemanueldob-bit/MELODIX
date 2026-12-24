@@ -112,6 +112,13 @@ import {
   type ResolvedStreamPayload,
 } from './utils/streamResolve';
 import {
+  applyTrackDirectoryIds,
+  extractPermanentIdsFromResolved,
+  getCachedTrackDirectoryIds,
+  lookupTrackDirectoryIds,
+  saveTrackDirectoryIds,
+} from './services/trackDirectory';
+import {
   FIREBASE_DATABASE_ID,
   FIREBASE_PROJECT_ID,
   auth,
@@ -3677,57 +3684,38 @@ export default function App() {
       if (!native && track.ytVideoId) return Promise.resolve(track);
 
       const cachedPatch = resolvedTrackCacheRef.current.get(track.id);
-      if (cachedPatch) {
-        const merged: Track = { ...track, ...cachedPatch };
-        if (merged.streamUrl || (!native && merged.ytVideoId)) {
-          return Promise.resolve(merged);
-        }
+      const dirCached = getCachedTrackDirectoryIds(track.title, track.artist);
+      const baseWithIds = applyTrackDirectoryIds(
+        cachedPatch ? { ...track, ...cachedPatch } : track,
+        dirCached,
+      );
+      if (baseWithIds.streamUrl || (!native && baseWithIds.ytVideoId)) {
+        return Promise.resolve(baseWithIds);
       }
 
       const existing = resolveInFlightRef.current.get(track.id);
       if (existing) return existing;
 
       let requestPromise: Promise<Track | null>;
-      if (track.ytVideoId && native) {
+      if (baseWithIds.ytVideoId && native) {
         const net = getNetworkQualityInfo();
-        const altIds = (track.altYtVideoIds ?? []).filter(
-          (id): id is string => typeof id === 'string' && id.length > 0 && id !== track.ytVideoId,
+        const altIds = (baseWithIds.altYtVideoIds ?? []).filter(
+          (id): id is string => typeof id === 'string' && id.length > 0 && id !== baseWithIds.ytVideoId,
         );
         const ytParams = new URLSearchParams({
-          videoId: track.ytVideoId,
+          videoId: baseWithIds.ytVideoId,
           ...(altIds.length > 0 ? { altVideoIds: altIds.join(',') } : {}),
-          title: track.title,
-          artist: track.artist,
+          title: baseWithIds.title,
+          artist: baseWithIds.artist,
           bitrate: String(net.recommendedBitrateKbps),
         });
-        const applyDirectPatch = (data: {
-          streamUrl?: string;
-          streamUserAgent?: string;
-          ytVideoId?: string;
-          durationSec?: number;
-          loudnessDb?: number;
-          formatLabel?: string;
-          sampleRateLabel?: string;
-        } | null): Track | null => {
+        const applyDirectPatch = (data: ResolvedStreamPayload | null): Track | null => {
           if (!data?.streamUrl) return null;
-          const patch: Partial<Track> = {
-            streamUrl: data.streamUrl,
-            streamUserAgent: data.streamUserAgent,
-            ytVideoId: data.ytVideoId ?? track.ytVideoId,
-            durationSec:
-              data.durationSec && data.durationSec > 45
-                ? data.durationSec
-                : track.durationSec,
-            ...(typeof data.loudnessDb === 'number' && Number.isFinite(data.loudnessDb)
-              ? { loudnessDb: data.loudnessDb }
-              : {}),
-            formatLabel: data.formatLabel ?? track.formatLabel,
-            sampleRateLabel: data.sampleRateLabel ?? track.sampleRateLabel,
-          };
-          const patched: Track = { ...track, ...patch };
+          const { patch, patched } = mergeResolvedStreamPatch(baseWithIds, data);
           resolvedTrackCacheRef.current.set(track.id, patch);
           persistResolvedCacheEntry(track.id, patch);
           patchTrackEverywhere(patched);
+          void saveTrackDirectoryIds(patched, data);
           return patched;
         };
         requestPromise = fetch(`/api/music/yt-stream?${ytParams.toString()}`)
@@ -3737,64 +3725,45 @@ export default function App() {
             if (patched) return patched;
             // On standalone Android APK, /api/music/yt-stream already raced primary YT, alt IDs, JioSaavn & SoundCloud in parallel.
             if (native) return null;
-            const fallbackParams = new URLSearchParams({
-              title: track.title,
-              artist: track.artist,
+            const fbUrl = buildDirectStreamResolveUrl(baseWithIds, {
               prefer: 'stream',
               quality: net.effectiveQuality,
-              bitrate: String(net.recommendedBitrateKbps),
-              ...(track.durationSec > 45 ? { duration: String(Math.round(track.durationSec)) } : {}),
+              bitrate: net.recommendedBitrateKbps,
             });
-            const fbRes = await fetch(`/api/music/resolve?${fallbackParams.toString()}`).catch(() => null);
+            const fbRes = await fetch(fbUrl).catch(() => null);
             const fbData = fbRes && fbRes.ok ? await fbRes.json().catch(() => null) : null;
             return applyDirectPatch(fbData);
           })
           .catch(() => null);
       } else {
         const net = getNetworkQualityInfo();
-        const resolveUrl = buildDirectStreamResolveUrl(track, {
-          prefer: !native && isHiddenDocument() ? 'stream' : undefined,
-          quality: net.effectiveQuality,
-          bitrate: net.recommendedBitrateKbps,
-        });
-        requestPromise = fetch(resolveUrl)
-          .then((res) => (res.ok ? res.json() : null))
-          .then(
-            (
-              resolved: {
-                ytVideoId?: string;
-                altYtVideoIds?: string[];
-                streamUrl?: string;
-                streamUserAgent?: string;
-                durationSec?: number;
-                loudnessDb?: number;
-                formatLabel?: string;
-                sampleRateLabel?: string;
-              } | null,
-            ) => {
-              if (!resolved || (!resolved.ytVideoId && !resolved.streamUrl)) return null;
-              const patch: Partial<Track> = {
-                ytVideoId: resolved.ytVideoId ?? track.ytVideoId,
-                altYtVideoIds: resolved.altYtVideoIds ?? track.altYtVideoIds,
-                streamUrl: resolved.streamUrl ?? track.streamUrl,
-                streamUserAgent: resolved.streamUserAgent ?? track.streamUserAgent,
-                durationSec:
-                  resolved.durationSec && resolved.durationSec > 45
-                    ? resolved.durationSec
-                    : track.durationSec,
-                ...(typeof resolved.loudnessDb === 'number' && Number.isFinite(resolved.loudnessDb)
-                  ? { loudnessDb: resolved.loudnessDb }
-                  : {}),
-                formatLabel: resolved.formatLabel ?? track.formatLabel,
-                sampleRateLabel: resolved.sampleRateLabel ?? track.sampleRateLabel,
-              };
-              const patched: Track = { ...track, ...patch };
-              persistResolvedCacheEntry(track.id, patch);
-              patchTrackEverywhere(patched);
-              return patched;
-            },
-          )
-          .catch(() => null);
+        requestPromise = (async () => {
+          try {
+            const sharedIds = dirCached ? null : await lookupTrackDirectoryIds(baseWithIds, 300);
+            const enrichedTrack = applyTrackDirectoryIds(baseWithIds, sharedIds);
+            const resolveUrl = buildDirectStreamResolveUrl(enrichedTrack, {
+              prefer: !native && isHiddenDocument() ? 'stream' : undefined,
+              quality: net.effectiveQuality,
+              bitrate: net.recommendedBitrateKbps,
+            });
+            const res = await fetch(resolveUrl);
+            if (!res.ok) return null;
+            const resolved = (await res.json()) as ResolvedStreamPayload | null;
+            if (!resolved || (!resolved.ytVideoId && !resolved.streamUrl)) return null;
+            const extractedIds = extractPermanentIdsFromResolved(resolved);
+            const { patch, patched } = mergeResolvedStreamPatch(enrichedTrack, {
+              ...resolved,
+              ...(extractedIds?.scTrackId ? { scTrackId: extractedIds.scTrackId } : {}),
+              ...(extractedIds?.audiusId ? { audiusId: extractedIds.audiusId } : {}),
+            });
+            persistResolvedCacheEntry(track.id, patch);
+            patchTrackEverywhere(patched);
+            void saveTrackDirectoryIds(patched, resolved);
+            return patched;
+          } catch {
+            return null;
+          }
+        })();
       }
 
       const wrapped = requestPromise.finally(() => {
@@ -3940,7 +3909,11 @@ export default function App() {
       }
 
       const cachedPatch = resolvedTrackCacheRef.current.get(track.id);
-      const rawEffectiveTrack: Track = cachedPatch ? { ...track, ...cachedPatch } : track;
+      const dirCached = getCachedTrackDirectoryIds(track.title, track.artist);
+      const rawEffectiveTrack: Track = applyTrackDirectoryIds(
+        cachedPatch ? { ...track, ...cachedPatch } : track,
+        dirCached,
+      );
       const effectiveTrack: Track = stripUnplayableSignedYtUrl(rawEffectiveTrack, native);
 
       if (effectiveTrack.sourceType !== 'stream' || effectiveTrack.streamUrl) {
@@ -4025,9 +3998,15 @@ export default function App() {
                 settled = true;
                 window.clearTimeout(timeoutId);
                 streamLookupFailedRef.current.delete(effectiveTrack.id);
-                const { patch, patched } = mergeResolvedStreamPatch(effectiveTrack, resolved);
+                const extractedIds = extractPermanentIdsFromResolved(resolved);
+                const { patch, patched } = mergeResolvedStreamPatch(effectiveTrack, {
+                  ...resolved,
+                  ...(extractedIds?.scTrackId ? { scTrackId: extractedIds.scTrackId } : {}),
+                  ...(extractedIds?.audiusId ? { audiusId: extractedIds.audiusId } : {}),
+                });
                 persistResolvedCacheEntry(effectiveTrack.id, patch);
                 patchTrackEverywhere(patched);
+                void saveTrackDirectoryIds(patched, resolved);
                 engineRef.current?.loadTrack(patched, autoPlay);
               } else {
                 failAndSkip(true);
@@ -4077,9 +4056,15 @@ export default function App() {
                 settled = true;
                 window.clearTimeout(raceTimer);
                 streamLookupFailedRef.current.delete(effectiveTrack.id);
-                const { patch, patched } = mergeResolvedStreamPatch(effectiveTrack, resolved);
+                const extractedIds = extractPermanentIdsFromResolved(resolved);
+                const { patch, patched } = mergeResolvedStreamPatch(effectiveTrack, {
+                  ...resolved,
+                  ...(extractedIds?.scTrackId ? { scTrackId: extractedIds.scTrackId } : {}),
+                  ...(extractedIds?.audiusId ? { audiusId: extractedIds.audiusId } : {}),
+                });
                 persistResolvedCacheEntry(effectiveTrack.id, patch);
                 patchTrackEverywhere(patched);
+                void saveTrackDirectoryIds(patched, resolved);
                 engineRef.current?.loadTrack(patched, autoPlay);
                 void cacheTempAudioTrack(patched);
               } else {

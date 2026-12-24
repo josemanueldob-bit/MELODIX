@@ -635,6 +635,63 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidYtId(val) {
+      return val is string && val.size() == 11 && val.matches('^[A-Za-z0-9_\\-]{11}$');
+    }
+
+    function isValidTrackDirectoryEntry(data, trackKey) {
+      return data.keys().hasAll(['trackKey', 'title', 'artist', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly([
+          'trackKey',
+          'title',
+          'artist',
+          'ytVideoId',
+          'altYtVideoIds',
+          'scTrackId',
+          'saavnId',
+          'audiusId',
+          'durationSec',
+          'updatedByUid',
+          'updatedAt'
+        ])
+        && isValidId(data.trackKey)
+        && data.trackKey == trackKey
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 200
+        && (!('ytVideoId' in data) || isValidYtId(data.ytVideoId))
+        && (!('altYtVideoIds' in data) || (
+          data.altYtVideoIds is list
+          && data.altYtVideoIds.size() <= 5
+          && (data.altYtVideoIds.size() == 0 || isValidYtId(data.altYtVideoIds[0]))
+        ))
+        && (!('scTrackId' in data) || (
+          data.scTrackId is string
+          && data.scTrackId.size() >= 4
+          && data.scTrackId.size() <= 16
+          && data.scTrackId.matches('^[0-9]{4,16}$')
+        ))
+        && (!('saavnId' in data) || (
+          data.saavnId is string
+          && data.saavnId.size() >= 4
+          && data.saavnId.size() <= 32
+          && data.saavnId.matches('^[A-Za-z0-9_\\-]{4,32}$')
+        ))
+        && (!('audiusId' in data) || (
+          data.audiusId is string
+          && data.audiusId.size() >= 3
+          && data.audiusId.size() <= 32
+          && data.audiusId.matches('^[A-Za-z0-9_\\-]{3,32}$')
+        ))
+        && (!('durationSec' in data) || (
+          data.durationSec is number
+          && data.durationSec >= 45
+          && data.durationSec <= 3600
+        ))
+        && (('ytVideoId' in data) || ('scTrackId' in data) || ('saavnId' in data) || ('audiusId' in data))
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if false;
@@ -1365,6 +1422,35 @@ service cloud.firestore {
         && incoming().trackKey == existing().trackKey
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['offsetSec', 'title', 'artist', 'updatedAt']);
+      allow delete: if isValidId(trackKey) && isAdmin();
+    }
+
+    match /trackDirectory/{trackKey} {
+      allow get: if isValidId(trackKey);
+      allow list: if false;
+      allow create: if isValidId(trackKey)
+        && isVerifiedUser()
+        && isValidTrackDirectoryEntry(incoming(), trackKey)
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(trackKey)
+        && isVerifiedUser()
+        && isValidTrackDirectoryEntry(incoming(), trackKey)
+        && incoming().trackKey == existing().trackKey
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ytVideoId',
+          'altYtVideoIds',
+          'scTrackId',
+          'saavnId',
+          'audiusId',
+          'durationSec',
+          'title',
+          'artist',
+          'updatedByUid',
+          'updatedAt'
+        ]);
       allow delete: if isValidId(trackKey) && isAdmin();
     }
   }

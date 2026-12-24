@@ -34,7 +34,7 @@
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "MeloDix",
-        "softwareVersion": "2.4.2",
+        "softwareVersion": "2.4.3",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Android, Windows, Linux, macOS, iOS, Web",
         "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -1331,7 +1331,7 @@
 
         <div class="dl-panel">
           <div class="dl-panel-head">
-            <h3 id="apk-heading">Descarga MeloDix v2.4.2</h3>
+            <h3 id="apk-heading">Descarga MeloDix v2.4.3</h3>
             <p id="apk-sub">Detectando la mejor versión para tu dispositivo...</p>
           </div>
 
@@ -1406,7 +1406,21 @@
         <div class="changelog">
           <article class="chg-card">
             <div class="chg-top">
-              <span>v2.4.2 · Versión actual</span>
+              <span>v2.4.3 · Versión actual</span>
+              <span>Diciembre 2026</span>
+            </div>
+            <h3>Agenda compartida de IDs, progreso sincronizado y APK mucho más rápido</h3>
+            <ul>
+              <li>Nueva agenda compartida de identificadores permanentes (sin archivos de audio ni enlaces caducables) para saltarse la búsqueda entre dispositivos y usuarios.</li>
+              <li>SoundCloud restaurado en el APK de Android al corregir la obtención del identificador de cliente.</li>
+              <li>La notificación de Android ya no avanza en falso mientras la canción carga o se atasca: la barra dentro de la app se mantiene sincronizada con el audio real.</li>
+              <li>Vigilante nativo de 6 segundos que reintenta sin caché local si el audio queda congelado y cambia automáticamente de fuente si no avanza.</li>
+              <li>Arranque más rápido dentro del APK: tope global de 950 ms, los 5 clientes de YouTube a la vez y salto directo de búsqueda cuando ya se conoce el ID (de 420 ms a 4 ms en servidor y de 450 ms a 90 ms en APK).</li>
+            </ul>
+          </article>
+          <article class="chg-card">
+            <div class="chg-top">
+              <span>v2.4.2</span>
               <span>Diciembre 2026</span>
             </div>
             <h3>Arranque por debajo de 1 segundo y caché más fiable</h3>
@@ -1827,7 +1841,7 @@
           apkState = data;
           var best = getBestDownload();
           if (best) {
-            subEl.textContent = 'Última versión ' + (data.version || 'v2.4.2') + ' lista para tu dispositivo.';
+            subEl.textContent = 'Última versión ' + (data.version || 'v2.4.3') + ' lista para tu dispositivo.';
             heroBtnLabel.textContent = best.label;
             navCta.textContent = best.navLabel;
           } else {
@@ -1879,7 +1893,7 @@
                 return a.name && a.name.toLowerCase().endsWith('.appimage');
               });
               applyReleaseData({
-                version: rel.tag_name || 'v2.4.2',
+                version: rel.tag_name || 'v2.4.3',
                 available: Boolean(apkAsset && apkAsset.browser_download_url),
                 downloadUrl: (apkAsset && apkAsset.browser_download_url) || apkState.downloadUrl,
                 desktopAvailable: Boolean((winAsset && winAsset.browser_download_url) || (linuxAsset && linuxAsset.browser_download_url)),

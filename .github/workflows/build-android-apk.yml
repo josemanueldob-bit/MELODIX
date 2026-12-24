@@ -1420,6 +1420,48 @@ jobs:
                       private boolean queuedNextAdded = false;
                       private int nativeStreamRetryCount = 0;
                       private static final int MAX_NATIVE_RETRIES = 3;
+                      private long lastWatchdogPosMs = -1L;
+                      private long lastWatchdogAdvanceMs = 0L;
+                      private static final long STALL_WATCHDOG_CHECK_MS = 1000L;
+                      private static final long STALL_WATCHDOG_TIMEOUT_MS = 6000L;
+
+                      private final Runnable stallWatchdogRunnable = new Runnable() {
+                          @Override
+                          public void run() {
+                              if (!nativeStreamActive || !wantPlayback || exoPlayer == null) return;
+                              int state = exoPlayer.getPlaybackState();
+                              if (state == Player.STATE_IDLE || state == Player.STATE_ENDED) return;
+                              long pos = Math.max(0L, exoPlayer.getCurrentPosition());
+                              long now = System.currentTimeMillis();
+                              if (lastWatchdogAdvanceMs <= 0L || Math.abs(pos - lastWatchdogPosMs) >= 250L) {
+                                  lastWatchdogPosMs = pos;
+                                  lastWatchdogAdvanceMs = now;
+                              } else if (now - lastWatchdogAdvanceMs >= STALL_WATCHDOG_TIMEOUT_MS) {
+                                  if (currentStreamUrl != null && !currentStreamUrl.isEmpty() && nativeStreamRetryCount < 1) {
+                                      nativeStreamRetryCount++;
+                                      lastWatchdogAdvanceMs = now;
+                                      mainHandler.removeCallbacks(nativeRetryRunnable);
+                                      mainHandler.post(nativeRetryRunnable);
+                                  } else {
+                                      mainHandler.removeCallbacks(progressTicker);
+                                      nativeStreamActive = false;
+                                      nativeActiveFlag = false;
+                                      isPlaying = false;
+                                      currentlyPlaying = false;
+                                      updateMediaSessionState();
+                                      refreshForegroundNotification();
+                                      transitioningToNext = true;
+                                      transitioningActive = true;
+                                      updateWakeLock(true);
+                                      mainHandler.removeCallbacks(transitionReleaseRunnable);
+                                      mainHandler.postDelayed(transitionReleaseRunnable, 25000L);
+                                      MeloDixMediaPlugin.emitMediaAction("nativeError", 0);
+                                      return;
+                                  }
+                              }
+                              mainHandler.postDelayed(this, STALL_WATCHDOG_CHECK_MS);
+                          }
+                      };
 
                       private final Runnable transitionReleaseRunnable = new Runnable() {
                           @Override
@@ -1454,11 +1496,17 @@ jobs:
                                       exoPlayer.setMediaSource(retrySource);
                                   }
                                   exoPlayer.prepare();
-                                  isPlaying = true;
+                                  boolean nowPlaying = exoPlayer.isPlaying();
+                                  isPlaying = nowPlaying;
                                   currentlyPlaying = true;
+                                  lastWatchdogPosMs = resumeAt;
+                                  lastWatchdogAdvanceMs = System.currentTimeMillis();
                                   updateWakeLock(true);
+                                  updateMediaSessionState();
                                   mainHandler.removeCallbacks(progressTicker);
                                   mainHandler.post(progressTicker);
+                                  mainHandler.removeCallbacks(stallWatchdogRunnable);
+                                  mainHandler.postDelayed(stallWatchdogRunnable, STALL_WATCHDOG_CHECK_MS);
                               } catch (Exception ignored) {
                                   nativeStreamActive = false;
                                   isPlaying = false;
@@ -1533,6 +1581,7 @@ jobs:
                               }
                               positionMs = pos;
                               boolean playingNow = exoPlayer.isPlaying();
+                              isPlaying = playingNow;
                               MeloDixMediaPlugin.emitPlaybackState(
                                   pos / 1000.0,
                                   durationMs / 1000.0,
@@ -1549,8 +1598,11 @@ jobs:
                                   syncWidgetsNow();
                               }
 
-                              if (playingNow || exoPlayer.getPlaybackState() == Player.STATE_BUFFERING) {
+                              int stateNow = exoPlayer.getPlaybackState();
+                              if (playingNow || stateNow == Player.STATE_BUFFERING) {
                                   mainHandler.postDelayed(this, 250);
+                              } else if (nativeStreamActive && wantPlayback && stateNow == Player.STATE_READY) {
+                                  mainHandler.postDelayed(this, 500);
                               }
                           }
                       };
@@ -1842,10 +1894,27 @@ jobs:
                                           durationMs = dur;
                                       }
                                       positionMs = Math.max(0, exoPlayer.getCurrentPosition());
+                                      isPlaying = exoPlayer.isPlaying();
+                                      MeloDixMediaPlugin.emitPlaybackState(
+                                          positionMs / 1000.0,
+                                          durationMs / 1000.0,
+                                          isPlaying
+                                      );
                                       updateMediaSessionState();
                                       refreshForegroundNotification();
+                                      mainHandler.removeCallbacks(progressTicker);
+                                      if (wantPlayback || isPlaying) {
+                                          mainHandler.post(progressTicker);
+                                      }
+                                  } else if (playbackState == Player.STATE_BUFFERING) {
+                                      updateMediaSessionState();
+                                      mainHandler.removeCallbacks(progressTicker);
+                                      if (wantPlayback) {
+                                          mainHandler.post(progressTicker);
+                                      }
                                   } else if (playbackState == Player.STATE_ENDED) {
                                       mainHandler.removeCallbacks(progressTicker);
+                                      mainHandler.removeCallbacks(stallWatchdogRunnable);
                                       mainHandler.removeCallbacks(nativeRetryRunnable);
                                       nativeStreamActive = false;
                                       nativeActiveFlag = false;
@@ -1918,6 +1987,7 @@ jobs:
                               @Override
                               public void onPlayerError(PlaybackException error) {
                                   mainHandler.removeCallbacks(progressTicker);
+                                  mainHandler.removeCallbacks(stallWatchdogRunnable);
                                   if (!wantPlayback) {
                                       return;
                                   }
@@ -2172,14 +2242,18 @@ jobs:
                                       }
                                       player.prepare();
                                   }
-                                  isPlaying = autoPlay;
+                                  isPlaying = player.isPlaying();
                                   currentlyPlaying = autoPlay;
+                                  lastWatchdogPosMs = posSec > 0.25 ? (long) (posSec * 1000.0) : 0L;
+                                  lastWatchdogAdvanceMs = System.currentTimeMillis();
                                   updateWakeLock(autoPlay);
                                   updateMediaSessionState();
                                   refreshForegroundNotification();
                                   mainHandler.removeCallbacks(progressTicker);
+                                  mainHandler.removeCallbacks(stallWatchdogRunnable);
                                   if (autoPlay) {
                                       mainHandler.post(progressTicker);
+                                      mainHandler.postDelayed(stallWatchdogRunnable, STALL_WATCHDOG_CHECK_MS);
                                   }
                               }
                               return stickyReturnMode();
@@ -2214,6 +2288,7 @@ jobs:
 
                           if (ACTION_BEGIN_TRANSITION.equals(action)) {
                               mainHandler.removeCallbacks(progressTicker);
+                              mainHandler.removeCallbacks(stallWatchdogRunnable);
                               mainHandler.removeCallbacks(nativeRetryRunnable);
                               mainHandler.removeCallbacks(networkRestoreRunnable);
                               wantPlayback = true;
@@ -2236,6 +2311,7 @@ jobs:
                           if (ACTION_PAUSE_AUDIO.equals(action)) {
                               if (nativeStreamActive && exoPlayer != null) {
                                   mainHandler.removeCallbacks(transitionReleaseRunnable);
+                                  mainHandler.removeCallbacks(stallWatchdogRunnable);
                                   mainHandler.removeCallbacks(nativeRetryRunnable);
                                   mainHandler.removeCallbacks(networkRestoreRunnable);
                                   wantPlayback = false;
@@ -2256,13 +2332,17 @@ jobs:
                               if (nativeStreamActive && exoPlayer != null) {
                                   wantPlayback = true;
                                   exoPlayer.play();
-                                  isPlaying = true;
+                                  isPlaying = exoPlayer.isPlaying();
                                   currentlyPlaying = true;
+                                  lastWatchdogPosMs = Math.max(0L, exoPlayer.getCurrentPosition());
+                                  lastWatchdogAdvanceMs = System.currentTimeMillis();
                                   updateWakeLock(true);
                                   updateMediaSessionState();
                                   refreshForegroundNotification();
                                   mainHandler.removeCallbacks(progressTicker);
                                   mainHandler.post(progressTicker);
+                                  mainHandler.removeCallbacks(stallWatchdogRunnable);
+                                  mainHandler.postDelayed(stallWatchdogRunnable, STALL_WATCHDOG_CHECK_MS);
                               }
                               return START_STICKY;
                           }
@@ -2422,13 +2502,28 @@ jobs:
                               | PlaybackState.ACTION_SEEK_TO;
 
                           int favIcon = isFavorite ? R.drawable.ic_melodix_heart_filled : R.drawable.ic_melodix_heart;
+                          int pbState;
+                          float pbSpeed;
+                          if (nativeStreamActive && exoPlayer != null) {
+                              boolean exoPlaying = exoPlayer.isPlaying();
+                              int exoState = exoPlayer.getPlaybackState();
+                              if (exoPlaying) {
+                                  pbState = PlaybackState.STATE_PLAYING;
+                                  pbSpeed = pendingRate;
+                              } else if (wantPlayback && (exoState == Player.STATE_BUFFERING || exoState == Player.STATE_IDLE)) {
+                                  pbState = PlaybackState.STATE_BUFFERING;
+                                  pbSpeed = 0.0f;
+                              } else {
+                                  pbState = PlaybackState.STATE_PAUSED;
+                                  pbSpeed = 0.0f;
+                              }
+                          } else {
+                              pbState = isPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
+                              pbSpeed = isPlaying ? 1.0f : 0.0f;
+                          }
                           PlaybackState.Builder pb = new PlaybackState.Builder()
                               .setActions(actions)
-                              .setState(
-                                  isPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
-                                  positionMs,
-                                  isPlaying ? 1.0f : 0.0f
-                              )
+                              .setState(pbState, positionMs, pbSpeed)
                               .addCustomAction(
                                   new PlaybackState.CustomAction.Builder("favorite", "Favorito", favIcon).build()
                               )
@@ -2767,6 +2862,7 @@ jobs:
                       @Override
                       public void onDestroy() {
                           mainHandler.removeCallbacks(progressTicker);
+                          mainHandler.removeCallbacks(stallWatchdogRunnable);
                           mainHandler.removeCallbacks(transitionReleaseRunnable);
                           mainHandler.removeCallbacks(nativeRetryRunnable);
                           mainHandler.removeCallbacks(networkRestoreRunnable);

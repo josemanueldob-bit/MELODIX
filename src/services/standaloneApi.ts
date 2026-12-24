@@ -385,6 +385,7 @@ async function searchYouTubeMusic(
   query: string,
   limit = 22,
   mode: 'songs' | 'videos' | 'all' = 'songs',
+  timeoutMs = 2200,
 ): Promise<ApiTrack[]> {
   const paramsToken = YTM_SEARCH_PARAMS[mode];
   const payload = await httpJson<{
@@ -440,6 +441,7 @@ async function searchYouTubeMusic(
       query,
       ...(paramsToken ? { params: paramsToken } : {}),
     },
+    timeoutMs,
   });
 
   const shelves =
@@ -836,11 +838,19 @@ async function getSoundCloudClientIdLocal(forceRefresh = false): Promise<string 
 
   const task = (async (): Promise<string | null> => {
     try {
-      const html = await httpText('https://soundcloud.com', { timeoutMs: 3200 });
+      const desktopUa =
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+      const html = await httpText('https://soundcloud.com', {
+        headers: { 'User-Agent': desktopUa },
+        timeoutMs: 3200,
+      });
       const jsUrls = Array.from(html.matchAll(/https:\/\/a-v2\.sndcdn\.com\/assets\/[^"]+\.js/g)).map((m) => m[0]);
       for (const jsUrl of jsUrls.slice(-5).reverse()) {
         try {
-          const js = await httpText(jsUrl, { timeoutMs: 2600 });
+          const js = await httpText(jsUrl, {
+            headers: { 'User-Agent': desktopUa },
+            timeoutMs: 2600,
+          });
           const match = js.match(/client_id:"([a-zA-Z0-9]{20,40})"/);
           if (match?.[1]) {
             const expiresAt = Date.now() + 12 * 60 * 60 * 1000;
@@ -971,6 +981,54 @@ async function findExactSoundCloudDirectStream(
       durationSec: durationSec > 60 ? durationSec : undefined,
       formatLabel: isProgressive ? 'MP3 · Completa' : 'AAC 160 · Completa',
       sampleRateLabel: 'Streaming · Completa',
+      scTrackId: String(best.track.id),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function resolveSoundCloudTrackById(
+  scTrackId: string,
+  timeoutMs = 1100,
+): Promise<ResolvedStreamResult | null> {
+  if (!/^[0-9]{4,16}$/.test(scTrackId)) return null;
+  let clientId = await getSoundCloudClientIdLocal();
+  if (!clientId) return null;
+  try {
+    let track: ScTrackRaw;
+    try {
+      track = await httpJson<ScTrackRaw>(
+        `https://api-v2.soundcloud.com/tracks/${encodeURIComponent(scTrackId)}?client_id=${encodeURIComponent(clientId)}`,
+        { timeoutMs },
+      );
+    } catch {
+      const freshId = await getSoundCloudClientIdLocal(true);
+      if (!freshId) return null;
+      clientId = freshId;
+      track = await httpJson<ScTrackRaw>(
+        `https://api-v2.soundcloud.com/tracks/${encodeURIComponent(scTrackId)}?client_id=${encodeURIComponent(clientId)}`,
+        { timeoutMs },
+      );
+    }
+    if (!track?.id || track.policy === 'SNIP') return null;
+    const tr = pickBestScTranscodingLocal(track);
+    if (!tr?.url) return null;
+    const isProgressive = tr.format?.protocol === 'progressive';
+    const sep = tr.url.includes('?') ? '&' : '?';
+    const resolved = await httpJson<{ url?: string }>(
+      `${tr.url}${sep}client_id=${encodeURIComponent(clientId)}`,
+      { timeoutMs },
+    );
+    if (!resolved?.url || !/^https:\/\//i.test(resolved.url)) return null;
+    const durationSec = Math.round((track.full_duration ?? track.duration ?? 0) / 1000);
+    return {
+      url: resolved.url,
+      userAgent: MOBILE_CHROME_UA,
+      durationSec: durationSec > 60 ? durationSec : undefined,
+      formatLabel: isProgressive ? 'MP3 · Completa' : 'AAC 160 · Completa',
+      sampleRateLabel: 'Streaming · Completa',
+      scTrackId: String(track.id),
     };
   } catch {
     return null;
@@ -1107,6 +1165,8 @@ interface ResolvedStreamResult {
   loudnessDb?: number;
   formatLabel?: string;
   sampleRateLabel?: string;
+  scTrackId?: string;
+  audiusId?: string;
 }
 
 const MOBILE_CHROME_UA =
@@ -1470,7 +1530,7 @@ async function fetchInnerTubeAudioWithClient(
         contentCheckOk: true,
         racyCheckOk: true,
       },
-      timeoutMs: 2200,
+      timeoutMs: 1100,
     });
 
     if (payload.playabilityStatus?.status !== 'OK') return null;
@@ -1589,26 +1649,14 @@ async function resolveYouTubeAudioStream(
 
   const task = (async (): Promise<ResolvedStreamResult | null> => {
     try {
-      // Race top 3 modern clients in parallel (VR 1.61 + iOS 20.10 + Android 20.10), preferring progressive over HLS
-      let result = await firstProgressiveOrFast(
-        [
-          fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[0], targetBitrateKbps, preferCodec),
-          fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[1], targetBitrateKbps, preferCodec),
-          fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[2], targetBitrateKbps, preferCodec),
-        ],
+      // Race ALL InnerTube clients simultaneously (no sequential 2-round delay) with 150ms progressive grace
+      const result = await firstProgressiveOrFast(
+        INNERTUBE_AUDIO_CLIENTS.slice(0, 5).map((client) =>
+          fetchInnerTubeAudioWithClient(cleanId, client, targetBitrateKbps, preferCodec),
+        ),
         (r) => r.url,
-        320,
+        150,
       );
-      if (!result) {
-        result = await firstProgressiveOrFast(
-          [
-            fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[3], targetBitrateKbps, preferCodec),
-            fetchInnerTubeAudioWithClient(cleanId, INNERTUBE_AUDIO_CLIENTS[4], targetBitrateKbps, preferCodec),
-          ],
-          (r) => r.url,
-          320,
-        );
-      }
       if (!result?.url) return null;
 
       if (ytStreamCache.size > 400) {
@@ -1929,6 +1977,12 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     const preferParam = url.searchParams.get('prefer') ?? '';
     const preferYt = preferParam === 'yt';
     const preferStream = preferParam === 'stream';
+    const knownYtIdParam = url.searchParams.get('ytVideoId')?.trim() ?? '';
+    const knownYtVideoId = /^[A-Za-z0-9_-]{11}$/.test(knownYtIdParam) ? knownYtIdParam : '';
+    const knownScIdParam = url.searchParams.get('scTrackId')?.trim() ?? '';
+    const knownScTrackId = /^[0-9]{4,16}$/.test(knownScIdParam) ? knownScIdParam : '';
+    const knownAudiusIdParam = url.searchParams.get('audiusId')?.trim() ?? '';
+    const knownAudiusId = /^[A-Za-z0-9_-]{3,32}$/.test(knownAudiusIdParam) ? knownAudiusIdParam : '';
     const qualityMode = url.searchParams.get('quality') === 'data' ? 'data' : 'high';
     const rawBitrate = Number(url.searchParams.get('bitrate'));
     const preferCodec: 'opus' | 'aac' = url.searchParams.get('codec') === 'aac' ? 'aac' : 'opus';
@@ -1958,6 +2012,17 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
     if (!title || !artist) return jsonResponse({ error: 'Faltan title o artist' }, 400);
 
     const cacheKey = `${normText(artist)}::${normText(title)}`;
+    if (!force && !preferYt && knownAudiusId && !knownScTrackId && !knownYtVideoId) {
+      const directAudiusPayload = {
+        audiusId: knownAudiusId,
+        streamUrl: `https://api.audius.co/v1/tracks/${encodeURIComponent(knownAudiusId)}/stream?app_name=MeloDix`,
+        streamUserAgent: MOBILE_CHROME_UA,
+        durationSec: targetDurationSec,
+        formatLabel: 'MP3 · Completa',
+        sampleRateLabel: 'Streaming · Completa',
+      };
+      return jsonResponse(directAudiusPayload);
+    }
     if (!force && !preferYt) {
       const cached = resolveApiCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) {
@@ -1991,106 +2056,157 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
                 loudnessDb: res.loudnessDb,
                 formatLabel: res.formatLabel,
                 sampleRateLabel: res.sampleRateLabel,
+                ...(res.scTrackId ? { scTrackId: res.scTrackId } : {}),
+                ...(res.audiusId ? { audiusId: res.audiusId } : {}),
               }
             : null;
 
-        // Race direct JioSaavn, SoundCloud CDN, Audius, and YouTube Innertube in parallel
+        // Race direct JioSaavn, SoundCloud CDN, Audius, and YouTube Innertube in parallel with short timeouts
         const saavnPromise = preferYt
           ? Promise.resolve(null)
-          : findExactSaavnStream(title, artist, 2600, force, targetDurationSec).then(toPayload);
+          : findExactSaavnStream(title, artist, 1100, force, targetDurationSec).then(toPayload);
 
+        // Skip SoundCloud search completely when the shared track directory already knows scTrackId
         const scPromise = preferYt
           ? Promise.resolve(null)
-          : findExactSoundCloudDirectStream(title, artist, targetDurationSec, 3200).then(toPayload);
+          : (knownScTrackId
+              ? resolveSoundCloudTrackById(knownScTrackId, 1100).then(
+                  (direct) => direct ?? findExactSoundCloudDirectStream(title, artist, targetDurationSec, 1100),
+                )
+              : findExactSoundCloudDirectStream(title, artist, targetDurationSec, 1100)
+            ).then(toPayload);
 
         const audPromise = preferYt
           ? Promise.resolve(null)
-          : searchAudiusDirect(queryText, 2600, 15).then((list) => {
-              const valid = list.filter((cand) => {
-                if (!cand.streamUrl || isDisallowedScTitleLocal(cand.title, title)) return false;
-                if (targetDurationSec && targetDurationSec > 60) {
-                  return Math.abs(cand.durationSec - targetDurationSec) <= 35;
-                }
-                return cand.durationSec >= 105;
-              });
-              const match = valid.find((c) =>
-                isExactTrackMatch({
-                  targetTitle: title,
-                  targetArtist: artist,
-                  targetDurationSec,
-                  candidateTitle: c.title,
-                  candidateArtist: c.artist,
-                  candidateDurationSec: c.durationSec,
-                }),
-              );
-              return match?.streamUrl
-                ? {
-                    streamUrl: match.streamUrl,
-                    streamUserAgent: MOBILE_CHROME_UA,
-                    durationSec: match.durationSec > 60 ? match.durationSec : targetDurationSec,
-                    formatLabel: match.formatLabel,
-                    sampleRateLabel: match.sampleRateLabel,
+          : knownAudiusId
+            ? Promise.resolve({
+                audiusId: knownAudiusId,
+                streamUrl: `https://api.audius.co/v1/tracks/${encodeURIComponent(knownAudiusId)}/stream?app_name=MeloDix`,
+                streamUserAgent: MOBILE_CHROME_UA,
+                durationSec: targetDurationSec,
+                formatLabel: 'MP3 · Completa',
+                sampleRateLabel: 'Streaming · Completa',
+              })
+            : searchAudiusDirect(queryText, 1100, 12).then((list) => {
+                const valid = list.filter((cand) => {
+                  if (!cand.streamUrl || isDisallowedScTitleLocal(cand.title, title)) return false;
+                  if (targetDurationSec && targetDurationSec > 60) {
+                    return Math.abs(cand.durationSec - targetDurationSec) <= 35;
                   }
-                : null;
-            });
+                  return cand.durationSec >= 105;
+                });
+                const match = valid.find((c) =>
+                  isExactTrackMatch({
+                    targetTitle: title,
+                    targetArtist: artist,
+                    targetDurationSec,
+                    candidateTitle: c.title,
+                    candidateArtist: c.artist,
+                    candidateDurationSec: c.durationSec,
+                  }),
+                );
+                const audiusMatch = match?.streamUrl
+                  ? /audius\.co\/v1\/tracks\/([A-Za-z0-9_-]{3,32})\/stream/i.exec(match.streamUrl)
+                  : null;
+                return match?.streamUrl
+                  ? {
+                      streamUrl: match.streamUrl,
+                      streamUserAgent: MOBILE_CHROME_UA,
+                      durationSec: match.durationSec > 60 ? match.durationSec : targetDurationSec,
+                      formatLabel: match.formatLabel,
+                      sampleRateLabel: match.sampleRateLabel,
+                      ...(audiusMatch ? { audiusId: audiusMatch[1] } : {}),
+                    }
+                  : null;
+              });
 
-        const ytChainPromise = searchYouTubeMusic(queryText, 8, 'songs')
-          .catch(() => [])
-          .then(async (ytSongs) => {
-            // Strictly require an exact title/artist/duration/variant match — never substitute ytSongs[0]
-            const exact = ytSongs.find((c) =>
-              isExactTrackMatch({
-                targetTitle: title,
-                targetArtist: artist,
-                targetDurationSec,
-                candidateTitle: c.title,
-                candidateArtist: c.artist,
-                candidateDurationSec: c.durationSec,
-              }),
-            );
-            if (!exact?.ytVideoId) return null;
-            const ytAudio = await resolveYouTubeAudioStream(exact.ytVideoId, force, targetBitrate, preferCodec);
-            return {
-              ytVideoId: exact.ytVideoId,
-              streamUrl: ytAudio?.url,
-              streamUserAgent: ytAudio?.userAgent,
-              durationSec: ytAudio?.durationSec ?? exact.durationSec,
-              loudnessDb: ytAudio?.loudnessDb,
-              formatLabel: ytAudio?.formatLabel ?? exact.formatLabel,
-              sampleRateLabel: ytAudio?.sampleRateLabel ?? exact.sampleRateLabel,
-            };
-          });
+        const ytChainPromise = knownYtVideoId
+          ? resolveYouTubeAudioStream(knownYtVideoId, force, targetBitrate, preferCodec).then((ytAudio) =>
+              ytAudio?.url
+                ? {
+                    ytVideoId: knownYtVideoId,
+                    streamUrl: ytAudio.url,
+                    streamUserAgent: ytAudio.userAgent,
+                    durationSec: ytAudio.durationSec ?? targetDurationSec,
+                    loudnessDb: ytAudio.loudnessDb,
+                    formatLabel: ytAudio.formatLabel,
+                    sampleRateLabel: ytAudio.sampleRateLabel,
+                  }
+                : { ytVideoId: knownYtVideoId },
+            )
+          : searchYouTubeMusic(queryText, 8, 'songs', 1100)
+              .catch(() => [])
+              .then(async (ytSongs) => {
+                // Strictly require an exact title/artist/duration/variant match — never substitute ytSongs[0]
+                const exact = ytSongs.find((c) =>
+                  isExactTrackMatch({
+                    targetTitle: title,
+                    targetArtist: artist,
+                    targetDurationSec,
+                    candidateTitle: c.title,
+                    candidateArtist: c.artist,
+                    candidateDurationSec: c.durationSec,
+                  }),
+                );
+                if (!exact?.ytVideoId) return null;
+                const ytAudio = await resolveYouTubeAudioStream(exact.ytVideoId, force, targetBitrate, preferCodec);
+                return {
+                  ytVideoId: exact.ytVideoId,
+                  streamUrl: ytAudio?.url,
+                  streamUserAgent: ytAudio?.userAgent,
+                  durationSec: ytAudio?.durationSec ?? exact.durationSec,
+                  loudnessDb: ytAudio?.loudnessDb,
+                  formatLabel: ytAudio?.formatLabel ?? exact.formatLabel,
+                  sampleRateLabel: ytAudio?.sampleRateLabel ?? exact.sampleRateLabel,
+                };
+              });
 
-        // Return the first branch that yields a playable direct streamUrl (preferring progressive over HLS)
-        const fastWinner = await firstProgressiveOrFast<Record<string, unknown>>(
-          [
-            saavnPromise.then((res) => (res?.streamUrl ? res : null)),
-            scPromise.then((res) => (res?.streamUrl ? res : null)),
-            ytChainPromise.then((res) => (res?.streamUrl ? res : null)),
-            audPromise.then((res) => (res?.streamUrl ? res : null)),
-          ],
-          (r) => (typeof r.streamUrl === 'string' ? r.streamUrl : undefined),
-          350,
-        );
-
-        const finalPayload =
-          fastWinner ??
-          (preferStream ? null : await ytChainPromise) ??
-          (await saavnPromise) ??
-          (await scPromise) ??
-          (await audPromise);
-
-        if (finalPayload) {
+        const saveCache = (p: Record<string, unknown> | null) => {
+          if (!p) return;
           if (resolveApiCache.size > 400) {
             const firstKey = resolveApiCache.keys().next().value;
             if (firstKey) resolveApiCache.delete(firstKey);
           }
           resolveApiCache.set(cacheKey, {
-            payload: finalPayload,
+            payload: p,
             expiresAt: Date.now() + 90 * 60 * 1000,
           });
+        };
+
+        // Return the first playable direct stream within a hard 950ms ceiling (preferring progressive by 120ms);
+        // slower branches continue populating resolveApiCache in the background for instant future plays.
+        const fastWinner = await Promise.race([
+          firstProgressiveOrFast<Record<string, unknown>>(
+            [
+              saavnPromise.then((res) => (res?.streamUrl ? res : null)),
+              scPromise.then((res) => (res?.streamUrl ? res : null)),
+              ytChainPromise.then((res) => (res?.streamUrl ? res : null)),
+              audPromise.then((res) => (res?.streamUrl ? res : null)),
+            ],
+            (r) => (typeof r.streamUrl === 'string' ? r.streamUrl : undefined),
+            120,
+          ),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 950)),
+        ]);
+
+        // Enrich cache in the background when all providers settle
+        void Promise.all([saavnPromise, scPromise, ytChainPromise, audPromise]).then(
+          ([sv, sc, yt, aud]) => {
+            const best =
+              (sv?.streamUrl ? sv : null) ??
+              (sc?.streamUrl ? sc : null) ??
+              (yt?.streamUrl ? yt : null) ??
+              (aud?.streamUrl ? aud : null) ??
+              (preferStream ? null : yt);
+            if (best) saveCache(best);
+          },
+        );
+
+        if (fastWinner) {
+          saveCache(fastWinner);
+          return fastWinner;
         }
-        return finalPayload;
+        return null;
       } finally {
         resolveApiInFlight.delete(cacheKey);
       }
@@ -3474,7 +3590,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
         return jsonResponse({
           available: Boolean(apkAsset?.browser_download_url),
           downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-          version: release.tag_name || 'v2.4.2',
+          version: release.tag_name || 'v2.4.3',
           sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
           tvDownloadUrl: tvApkAsset?.browser_download_url || undefined,
           tvSizeBytes: typeof tvApkAsset?.size === 'number' ? tvApkAsset.size : null,
