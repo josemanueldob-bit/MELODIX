@@ -2692,7 +2692,7 @@ export async function startServer() {
                 const fetchBuf = (url: string): Promise<Buffer | null> =>
                   fetch(url, {
                     headers: { 'User-Agent': USER_AGENT },
-                    signal: AbortSignal.timeout(12000),
+                    signal: AbortSignal.timeout(3000),
                   })
                     .then((r) => (r.ok ? r.arrayBuffer() : null))
                     .then((b) => (b ? Buffer.from(b) : null))
@@ -4019,140 +4019,235 @@ export async function startServer() {
           return found;
         })();
 
-        // Return immediately if Saavn yields an exact direct AAC stream first
+        // Race Saavn, YouTube Music, SoundCloud, and Audius simultaneously so mobile/web never
+        // stalls 4-5s or returns 404 when YouTube Music is empty or slow.
+        const cleanTitleOnly = stripTitleDecorations(title) || title;
+        const cleanDirectQuery = `${cleanTitleOnly} ${extractPrimaryArtistToken(artist) || artist}`.trim();
+        let scDirectFailed = isServerProviderCooling('sc');
+        let audDirectFailed = isServerProviderCooling('audius');
+
+        const scDirectPromise: Promise<ResolvedStreamMedia | null> = scDirectFailed
+          ? Promise.resolve(null)
+          : searchSoundCloudDirectTrack(
+              cleanTitleOnly,
+              artist,
+              effectiveTargetDurationSec,
+              2800,
+              qualityMode === 'high',
+            )
+              .then((scDirect) => {
+                recordServerProviderResult('sc', true);
+                if (!scDirect?.streamUrl) return null;
+                return {
+                  streamUrl: scDirect.streamUrl,
+                  durationSec:
+                    effectiveTargetDurationSec &&
+                    scDirect.durationSec > 60 &&
+                    Math.abs(scDirect.durationSec - effectiveTargetDurationSec) <= 25
+                      ? scDirect.durationSec
+                      : effectiveTargetDurationSec ?? (scDirect.durationSec > 60 ? scDirect.durationSec : undefined),
+                  formatLabel: scDirect.formatLabel,
+                  sampleRateLabel: scDirect.sampleRateLabel,
+                } as ResolvedStreamMedia;
+              })
+              .catch(() => {
+                scDirectFailed = true;
+                recordServerProviderResult('sc', false);
+                return null;
+              });
+
+        const audDirectPromise: Promise<ResolvedStreamMedia | null> = audDirectFailed
+          ? Promise.resolve(null)
+          : searchAudius(cleanDirectQuery || shortArtistQuery || cleanSaavnQuery, 2400, 12)
+              .then((audCandidates) => {
+                recordServerProviderResult('audius', true);
+                const validAudius = audCandidates.filter((cand) => {
+                  if (!cand.streamUrl || isDisallowedScFallbackTitle(cand.title, title)) return false;
+                  if (effectiveTargetDurationSec && effectiveTargetDurationSec > 60) {
+                    return Math.abs(cand.durationSec - effectiveTargetDurationSec) <= 25;
+                  }
+                  return cand.durationSec >= 105;
+                });
+                const audDirect = pickExactSaavn(validAudius);
+                if (!audDirect?.streamUrl) return null;
+                return {
+                  streamUrl: audDirect.streamUrl,
+                  durationSec:
+                    effectiveTargetDurationSec &&
+                    audDirect.durationSec > 60 &&
+                    Math.abs(audDirect.durationSec - effectiveTargetDurationSec) <= 25
+                      ? audDirect.durationSec
+                      : effectiveTargetDurationSec ?? (audDirect.durationSec > 60 ? audDirect.durationSec : undefined),
+                  formatLabel: audDirect.formatLabel,
+                  sampleRateLabel: audDirect.sampleRateLabel,
+                } as ResolvedStreamMedia;
+              })
+              .catch(() => {
+                audDirectFailed = true;
+                recordServerProviderResult('audius', false);
+                return null;
+              });
+
+        // Return immediately if Saavn or YT Music yields an exact match; if SC/Audius arrives first,
+        // give Saavn/YT a tiny 280ms/350ms grace window and then start audio immediately (~450-800ms).
         let rawHedgeWebPool: ApiTrack[] = [];
+        let hedgeRan = false;
         const earlyWinner = await new Promise<
-          { kind: 'saavn'; match: ApiTrack } | { kind: 'yt'; list: ApiTrack[] } | null
+          | { kind: 'saavn'; match: ApiTrack }
+          | { kind: 'yt'; list: ApiTrack[] }
+          | { kind: 'direct'; resolved: ResolvedStreamMedia }
+          | null
         >((resolve) => {
           let settled = false;
-          let remaining = 2;
+          let remaining = 4;
+          let graceTimer: ReturnType<typeof setTimeout> | null = null;
+          let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+          let bestDirect: ResolvedStreamMedia | null = null;
+          let saavnDone = false;
+          let ytDone = false;
+
+          const clearTimers = () => {
+            if (graceTimer) {
+              clearTimeout(graceTimer);
+              graceTimer = null;
+            }
+            if (hedgeTimer) {
+              clearTimeout(hedgeTimer);
+              hedgeTimer = null;
+            }
+          };
+
           const finish = (
-            val: { kind: 'saavn'; match: ApiTrack } | { kind: 'yt'; list: ApiTrack[] } | null,
+            val:
+              | { kind: 'saavn'; match: ApiTrack }
+              | { kind: 'yt'; list: ApiTrack[] }
+              | { kind: 'direct'; resolved: ResolvedStreamMedia }
+              | null,
           ) => {
             if (settled) return;
             settled = true;
+            clearTimers();
             resolve(val);
           };
 
-          const hedgeTimer = setTimeout(() => {
-            if (settled || ytResolved) return;
-            void searchYouTubeWeb(queryText, 10, 1800)
+          const scheduleDirectGrace = (ms: number) => {
+            if (settled || graceTimer || !bestDirect) return;
+            graceTimer = setTimeout(() => {
+              graceTimer = null;
+              if (bestDirect) finish({ kind: 'direct', resolved: bestDirect });
+            }, ms);
+          };
+
+          hedgeTimer = setTimeout(() => {
+            hedgeTimer = null;
+            if (settled || ytResolved || bestDirect) return;
+            hedgeRan = true;
+            void searchYouTubeWeb(queryText, 10, 1600)
               .then((list) => {
                 rawHedgeWebPool = list;
                 const deduped = dedupeTracks([list]);
-                if (deduped.length > 0) {
+                if (deduped.length > 0 && pickExactYt(deduped)) {
                   finish({ kind: 'yt', list: deduped });
                 }
               })
               .catch(() => {});
-          }, 900);
+          }, 700);
 
-          saavnPromise.then((saavnMatch) => {
+          void saavnPromise.then((saavnMatch) => {
+            saavnDone = true;
             if (saavnMatch?.streamUrl) {
-              clearTimeout(hedgeTimer);
               finish({ kind: 'saavn', match: saavnMatch });
               return;
             }
             remaining -= 1;
+            if (ytDone && bestDirect) {
+              finish({ kind: 'direct', resolved: bestDirect });
+              return;
+            }
             if (remaining === 0) {
-              clearTimeout(hedgeTimer);
-              finish(null);
+              finish(bestDirect ? { kind: 'direct', resolved: bestDirect } : null);
             }
           });
 
-          ytMusicPromise.then((ytList) => {
-            if (ytList.length > 0) {
-              clearTimeout(hedgeTimer);
+          void ytMusicPromise.then((ytList) => {
+            ytDone = true;
+            if (ytList.length > 0 && pickExactYt(ytList)) {
               finish({ kind: 'yt', list: ytList });
               return;
             }
             remaining -= 1;
+            if (saavnDone && bestDirect) {
+              finish({ kind: 'direct', resolved: bestDirect });
+              return;
+            }
             if (remaining === 0) {
-              clearTimeout(hedgeTimer);
-              finish(null);
+              finish(bestDirect ? { kind: 'direct', resolved: bestDirect } : null);
+            }
+          });
+
+          void scDirectPromise.then((scHit) => {
+            if (scHit?.streamUrl) {
+              bestDirect = scHit;
+              if (saavnDone && ytDone) {
+                finish({ kind: 'direct', resolved: scHit });
+                return;
+              }
+              scheduleDirectGrace(280);
+            }
+            remaining -= 1;
+            if (remaining === 0) {
+              finish(bestDirect ? { kind: 'direct', resolved: bestDirect } : null);
+            }
+          });
+
+          void audDirectPromise.then((audHit) => {
+            if (audHit?.streamUrl && !bestDirect) {
+              bestDirect = audHit;
+              if (saavnDone && ytDone) {
+                finish({ kind: 'direct', resolved: audHit });
+                return;
+              }
+              scheduleDirectGrace(350);
+            }
+            remaining -= 1;
+            if (remaining === 0) {
+              finish(bestDirect ? { kind: 'direct', resolved: bestDirect } : null);
             }
           });
         });
 
-        // Enrich cache in the background when both finish (so failover ytVideoId, altYtVideoIds,
-        // and direct background-safe streamUrl are already warm before the client requests them).
-        void Promise.all([ytMusicPromise, saavnPromise]).then(([ytList, saavnMatch]) => {
-          const chosen = pickExactYt(ytList);
-          const alts = collectAltYtVideoIds({
-            targetTitle: title,
-            targetArtist: artist,
-            targetDurationSec: targetDurationSec ?? saavnMatch?.durationSec ?? chosen?.durationSec,
-            candidates: [...rawYtMusicPool, ...rawHedgeWebPool],
-            excludeIds: new Set([...excludeIds, ...(chosen?.ytVideoId ? [chosen.ytVideoId] : [])]),
-            limit: 5,
-          });
-          const full = buildResolved(chosen, saavnMatch, alts);
-          if (full) storeCache(full);
-          if (!full?.streamUrl && !resolveStreamNegativeCache.has(cacheKey)) {
-            const bgTargetDur = effectiveTargetDurationSec ?? (chosen?.durationSec && chosen.durationSec > 45 ? Math.round(chosen.durationSec) : undefined);
-            const cleanTitleOnly = stripTitleDecorations(title) || title;
-            const cleanQuery = `${cleanTitleOnly} ${extractPrimaryArtistToken(artist) || artist}`.trim();
-            let bgScFailed = isServerProviderCooling('sc');
-            let bgAudFailed = isServerProviderCooling('audius');
-            const bgSc = bgScFailed
-              ? Promise.resolve<ResolvedStreamMedia | null>(null)
-              : searchSoundCloudDirectTrack(cleanTitleOnly, artist, bgTargetDur, 2800, qualityMode === 'high')
-                  .then((scDirect) => {
-                    recordServerProviderResult('sc', true);
-                    if (!scDirect?.streamUrl) return null;
-                    return {
-                      streamUrl: scDirect.streamUrl,
-                      durationSec: bgTargetDur ?? (scDirect.durationSec > 60 ? scDirect.durationSec : undefined),
-                      formatLabel: scDirect.formatLabel,
-                      sampleRateLabel: scDirect.sampleRateLabel,
-                    } as ResolvedStreamMedia;
-                  })
-                  .catch(() => {
-                    bgScFailed = true;
-                    recordServerProviderResult('sc', false);
-                    return null;
-                  });
-            const bgAud = bgAudFailed
-              ? Promise.resolve<ResolvedStreamMedia | null>(null)
-              : searchAudius(cleanQuery || shortArtistQuery || cleanSaavnQuery, 2400, 12)
-                  .then((audCandidates) => {
-                    recordServerProviderResult('audius', true);
-                    const validAudius = audCandidates.filter((cand) => {
-                      if (!cand.streamUrl || isDisallowedScFallbackTitle(cand.title, title)) return false;
-                      if (bgTargetDur && bgTargetDur > 60) {
-                        return Math.abs(cand.durationSec - bgTargetDur) <= 25;
-                      }
-                      return cand.durationSec >= 105;
-                    });
-                    const audDirect = pickExactSaavn(validAudius);
-                    if (!audDirect?.streamUrl) return null;
-                    return {
-                      streamUrl: audDirect.streamUrl,
-                      durationSec: bgTargetDur ?? (audDirect.durationSec > 60 ? audDirect.durationSec : undefined),
-                      formatLabel: audDirect.formatLabel,
-                      sampleRateLabel: audDirect.sampleRateLabel,
-                    } as ResolvedStreamMedia;
-                  })
-                  .catch(() => {
-                    bgAudFailed = true;
-                    recordServerProviderResult('audius', false);
-                    return null;
-                  });
-            void Promise.all([bgSc, bgAud]).then(([scHit, audHit]) => {
-              const best = scHit ?? audHit;
-              if (best?.streamUrl) {
-                storeCache(best);
-              } else if (!bgScFailed && !bgAudFailed) {
-                resolveStreamNegativeCache.mark(cacheKey);
-              }
+        // Enrich cache in the background when all providers settle
+        void Promise.all([ytMusicPromise, saavnPromise, scDirectPromise, audDirectPromise]).then(
+          ([ytList, saavnMatch, scHit, audHit]) => {
+            const chosen = pickExactYt(ytList);
+            const alts = collectAltYtVideoIds({
+              targetTitle: title,
+              targetArtist: artist,
+              targetDurationSec: targetDurationSec ?? saavnMatch?.durationSec ?? chosen?.durationSec,
+              candidates: [...rawYtMusicPool, ...rawHedgeWebPool],
+              excludeIds: new Set([...excludeIds, ...(chosen?.ytVideoId ? [chosen.ytVideoId] : [])]),
+              limit: 5,
             });
-          }
-        });
+            const full = buildResolved(chosen, saavnMatch, alts);
+            if (full) storeCache(full);
+            const directHit = scHit ?? audHit;
+            if (directHit?.streamUrl && !full?.streamUrl) {
+              storeCache(directHit);
+            } else if (!full?.streamUrl && !directHit?.streamUrl && !scDirectFailed && !audDirectFailed) {
+              resolveStreamNegativeCache.mark(cacheKey);
+            }
+          },
+        );
 
         if (earlyWinner?.kind === 'saavn') {
           const fast = buildResolved(undefined, earlyWinner.match);
           storeCache(fast);
           return fast;
+        }
+
+        if (earlyWinner?.kind === 'direct') {
+          storeCache(earlyWinner.resolved);
+          return earlyWinner.resolved;
         }
 
         if (earlyWinner?.kind === 'yt') {
@@ -4175,8 +4270,10 @@ export async function startServer() {
           return fast;
         }
 
-        // Neither fast branch returned results — fall back to YouTube Web search
-        const ytWeb = await searchYouTubeWeb(queryText, 10, 2000).catch(() => [] as ApiTrack[]);
+        // Neither fast branch returned results — avoid duplicating YouTube Web search if hedge already ran
+        const ytWeb = hedgeRan
+          ? rawHedgeWebPool
+          : await searchYouTubeWeb(queryText, 10, 1600).catch(() => [] as ApiTrack[]);
         const fallbackCandidates = dedupeTracks([ytWeb]);
         const chosenFallback = pickExactYt(fallbackCandidates);
         const fallbackAlts = collectAltYtVideoIds({
@@ -4187,7 +4284,8 @@ export async function startServer() {
           excludeIds: new Set([...excludeIds, ...(chosenFallback?.ytVideoId ? [chosenFallback.ytVideoId] : [])]),
           limit: 5,
         });
-        const fallback = buildResolved(chosenFallback, await saavnPromise, fallbackAlts);
+        const fallbackDirect = (await scDirectPromise) ?? (await audDirectPromise);
+        const fallback = buildResolved(chosenFallback, await saavnPromise, fallbackAlts) ?? fallbackDirect;
         storeCache(fallback);
         return fallback;
       } finally {

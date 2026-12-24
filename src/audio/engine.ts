@@ -203,6 +203,7 @@ export class SonataAudioEngine {
   private remoteRetryCount = 0;
   private remoteRetryTimer: number | null = null;
   private scSeekOffsetSec = 0;
+  private remoteAudioUnlocked = false;
   private visibilityHandler: (() => void) | null = null;
   private networkRecoveryHandler: (() => void) | null = null;
   private networkRecoveryTimer: number | null = null;
@@ -320,6 +321,43 @@ export class SonataAudioEngine {
       /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
     );
+  }
+
+  /**
+   * Unlocks the single remote <audio> element inside a synchronous user tap so that
+   * playback started after an async stream lookup (~400-700ms) never hits NotAllowedError on iOS Safari.
+   */
+  public unlockRemoteAudio(): void {
+    if (typeof window === 'undefined' || !this.isMobileWeb() || this.remoteAudioUnlocked) return;
+    if (this.activeMode === 'remote' && this.isPlaying && this.remoteAudioEl && !this.remoteAudioEl.paused) {
+      this.remoteAudioUnlocked = true;
+      return;
+    }
+    const el = this.ensureAudioElement(true);
+    if (!el || el.getAttribute('data-mx-src')) return;
+    try {
+      el.setAttribute('data-mx-unlock', '1');
+      el.src =
+        'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+      el.muted = this.muted;
+      el.volume = 0;
+      const p = el.play();
+      if (p && typeof p.then === 'function') {
+        void p
+          .then(() => {
+            this.remoteAudioUnlocked = true;
+            if (el.getAttribute('data-mx-unlock') === '1') {
+              el.removeAttribute('data-mx-unlock');
+              el.pause();
+            }
+          })
+          .catch(() => {
+            el.removeAttribute('data-mx-unlock');
+          });
+      }
+    } catch {
+      el.removeAttribute('data-mx-unlock');
+    }
   }
 
   public getActiveMode(): 'synth' | 'local' | 'remote' | 'youtube' | 'native' {
@@ -1785,6 +1823,7 @@ export class SonataAudioEngine {
           }
           const el = this.ensureAudioElement(isRemote);
           if (el) {
+            el.removeAttribute('data-mx-unlock');
             el.muted = this.muted;
             const urlChanged = el.getAttribute('data-mx-src') !== playbackUrl;
             if (urlChanged) {
@@ -1889,13 +1928,16 @@ export class SonataAudioEngine {
 
     if (this.activeMode === 'remote' && this.remoteAudioEl) {
       const playingTrack = this.currentTrack;
+      this.remoteAudioEl.removeAttribute('data-mx-unlock');
       this.remoteAudioEl.muted = this.muted;
       this.remoteAudioEl.playbackRate = this.playbackRate;
       if (this.remoteAudioEl.readyState < 3) {
         this.setBuffering(true);
       }
       this.armRemoteStallTimer();
-      void this.remoteAudioEl.play().catch((err: unknown) => {
+      void this.remoteAudioEl.play().then(() => {
+        this.remoteAudioUnlocked = true;
+      }).catch((err: unknown) => {
         const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : '';
         if (name === 'AbortError') return;
         if (this.activeMode === 'remote' && this.isPlaying && this.currentTrack?.id === playingTrack.id) {
@@ -2760,7 +2802,7 @@ export class SonataAudioEngine {
     if (!track || !this.callbacks.onYouTubeFallback) return;
     const expectedId = track.id;
     const failedId = this.activeYtVideoId ?? this.pendingYtVideoId ?? track.ytVideoId;
-    const timeoutMs = this.ytReady ? 5500 : 8000;
+    const timeoutMs = this.ytReady ? 3200 : 4800;
     this.ytStallTimer = window.setTimeout(() => {
       this.ytStallTimer = null;
       if (

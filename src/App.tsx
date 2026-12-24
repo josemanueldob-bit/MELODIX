@@ -4038,13 +4038,71 @@ export default function App() {
             });
           return;
         }
-        // In foreground: play YouTube immediately (0ms) and silently cache direct backup audio
+        const isMobileWebBrowser =
+          typeof navigator !== 'undefined' &&
+          (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+        if (autoPlay && isMobileWebBrowser && !isStreamLookupRecentlyFailed(effectiveTrack.id)) {
+          // Unlock <audio> inside the synchronous tap so direct audio starts cleanly after resolve
+          engine.unlockRemoteAudio();
+          setIsAudioBuffering(true);
+          const mobileNet = getNetworkQualityInfo();
+          const resolveUrl = buildDirectStreamResolveUrl(effectiveTrack, {
+            prefer: 'stream',
+            quality: mobileNet.effectiveQuality,
+            bitrate: mobileNet.recommendedBitrateKbps,
+          });
+          const controller = new AbortController();
+          let settled = false;
+          const fallbackToYt = () => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(raceTimer);
+            controller.abort();
+            if (currentTrackIdRef.current !== track.id) return;
+            engineRef.current?.loadTrack(effectiveTrack, autoPlay);
+            prefetchTrack(effectiveTrack);
+          };
+          const raceTimer = window.setTimeout(fallbackToYt, 900);
+          void fetch(resolveUrl, { signal: controller.signal })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((resolved: ResolvedStreamPayload | null) => {
+              if (settled) return;
+              if (currentTrackIdRef.current !== track.id) {
+                settled = true;
+                window.clearTimeout(raceTimer);
+                return;
+              }
+              if (resolved?.streamUrl) {
+                settled = true;
+                window.clearTimeout(raceTimer);
+                streamLookupFailedRef.current.delete(effectiveTrack.id);
+                const { patch, patched } = mergeResolvedStreamPatch(effectiveTrack, resolved);
+                persistResolvedCacheEntry(effectiveTrack.id, patch);
+                patchTrackEverywhere(patched);
+                engineRef.current?.loadTrack(patched, autoPlay);
+                void cacheTempAudioTrack(patched);
+              } else {
+                markStreamLookupFailed(effectiveTrack.id);
+                fallbackToYt();
+              }
+            })
+            .catch(() => {
+              fallbackToYt();
+            });
+          return;
+        }
+        // In desktop foreground: play YouTube immediately (0ms) and silently cache direct backup audio
         // so leaving the app hands off seamlessly to background playback.
         engine.loadTrack(effectiveTrack, autoPlay);
         if (autoPlay) {
           prefetchTrack(effectiveTrack);
         }
         return;
+      }
+
+      if (autoPlay && !native) {
+        engine.unlockRemoteAudio();
       }
 
       // Keep native foreground service, WakeLock, and WifiLock alive while resolving the next track
