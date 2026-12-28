@@ -1,5 +1,17 @@
 # Historial de cambios de MeloDix
 
+## v2.5.0
+
+### Mejorado
+- **Resolución por lotes y descargas offline mucho más rápidas**: Nuevo endpoint `POST /api/music/resolve-batch` que preresuelve hasta 25–30 canciones en una sola petición (reduciendo drásticamente el riesgo de límite de tasa en álbumes y playlists) y descargas paralelas de **3 pistas simultáneas** con progreso real agregado. En pruebas reales: resolución media bajó de **374 ms a 97 ms/canción** (~**3,8× más rápido**) y **8 ms** en caché para un lote de 18.
+- **SoundCloud HLS paralelo**: Precarga en ventana deslizante de **6 segmentos simultáneos** en `/api/music/sc-stream`, manteniendo reproducción inmediata y seek exacto (`HTTP 206`).
+- **Limpieza inteligente de títulos de catálogo**: Eliminación de sufijos de edición/ruido (`(Remasterizado 2024)`, `(En Directo)`, `(Ao Vivo)`, `(A COLORS SHOW)`, giras y créditos `feat.`) al resolver flujos, mejorando coincidencias sin perder seguridad frente a variantes no pedidas (`Remix`, `Slowed`, `En Directo`, `Ao Vivo`).
+
+### Corregido
+- **Catálogo español completo y portadas de Wrapped**: Regenerado `data/spanish-catalog.json` (68 artistas, 4.631 lanzamientos y 14.072 pistas únicas) y corregidas las rutas de portadas de respaldo en Wrapped.
+- **Publicación de escritorio en GitHub Releases**: Subida secuencial mediante `gh release upload --clobber` con timeout de **180 s**, hasta **3 reintentos** por archivo y límite de **15 minutos** por job para evitar cuelgues al publicar los instaladores.
+- **Traducción de letras ante límites de proveedor**: `/api/music/lyrics/translate` devuelve ahora `HTTP 429` con mensaje claro en español cuando el servicio externo está saturado.
+
 ## v2.4.3
 
 ### Novedades

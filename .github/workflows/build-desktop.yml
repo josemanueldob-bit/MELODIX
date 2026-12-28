@@ -200,6 +200,7 @@ jobs:
   publish-desktop-release:
     needs: build-desktop
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -252,10 +253,50 @@ jobs:
           '
 
       - name: Publish Desktop installers to GitHub Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.app_version.outputs.version }}
-          name: MeloDix v${{ steps.app_version.outputs.version }}
-          make_latest: true
-          body_path: release-notes.md
-          files: desktop-downloads/*
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_VERSION_NAME: ${{ steps.app_version.outputs.version }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          TAG="v${APP_VERSION_NAME}"
+          TITLE="MeloDix ${TAG}"
+
+          ls -lh desktop-downloads/
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "Updating existing release ${TAG}..."
+            gh release edit "${TAG}" --title "${TITLE}" --notes-file release-notes.md --latest
+          else
+            echo "Creating release ${TAG}..."
+            gh release create "${TAG}" --target "${TARGET_SHA}" --title "${TITLE}" --notes-file release-notes.md --latest
+          fi
+
+          shopt -s nullglob
+          FILES=(desktop-downloads/*)
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "No desktop installer files found in desktop-downloads/." >&2
+            exit 1
+          fi
+
+          for file in "${FILES[@]}"; do
+            [ -f "${file}" ] || continue
+            name="$(basename "${file}")"
+            uploaded=0
+            for attempt in 1 2 3; do
+              echo "Uploading ${name} (attempt ${attempt}/3, timeout 180s)..."
+              if timeout 180 gh release upload "${TAG}" "${file}" --clobber; then
+                echo "Uploaded ${name} successfully."
+                uploaded=1
+                break
+              fi
+              echo "Upload of ${name} failed or timed out (attempt ${attempt}/3)." >&2
+              if [ "${attempt}" -lt 3 ]; then
+                sleep 10
+              fi
+            done
+            if [ "${uploaded}" -ne 1 ]; then
+              echo "Failed to upload ${name} after 3 attempts." >&2
+              exit 1
+            fi
+          done

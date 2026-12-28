@@ -41,7 +41,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v2.4.3',
+  version: 'v2.5.0',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -60,7 +60,19 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v2.4.3 · Versión actual',
+    version: 'v2.5.0 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Descargas en paralelo, resolución por lotes y streaming SoundCloud mucho más rápido',
+    bullets: [
+      'Resolución por lotes en servidor (POST /api/music/resolve-batch) y descargas offline de 3 pistas en paralelo con progreso real agregado (media de 97 ms/canción frente a 374 ms antes).',
+      'Precarga paralela de 6 segmentos HLS en SoundCloud manteniendo seek instantáneo (HTTP 206).',
+      'Limpieza inteligente de títulos de catálogo (remasterizaciones, directos, Ao Vivo, A COLORS SHOW y créditos) sin perder precisión frente a variantes no pedidas.',
+      'Catálogo español completo (68 artistas y 14.072 canciones únicas), portadas de respaldo en Wrapped corregidas y aviso claro ante límites de traducción.',
+      'Publicación de escritorio en GitHub Releases más fiable: subida secuencial con timeout de 180 s y hasta 3 reintentos por archivo.',
+    ],
+  },
+  {
+    version: 'v2.4.3',
     date: 'Diciembre 2026',
     title: 'Agenda compartida de IDs, progreso sincronizado y APK mucho más rápido',
     bullets: [
