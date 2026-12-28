@@ -90,12 +90,21 @@ export function loadFirebaseServerAuthConfig(appRoot: string): FirebaseServerAut
 }
 
 export function getClientIp(req: Request): string {
-  const fwd = req.headers['x-forwarded-for'];
-  if (typeof fwd === 'string' && fwd.length > 0) {
-    const first = fwd.split(',')[0]?.trim().slice(0, 64);
-    if (first) return first;
+  const expressIp = typeof req.ip === 'string' ? req.ip.trim() : '';
+  const socketIp = (req.socket?.remoteAddress || 'unknown').trim();
+  // When behind a managed proxy (Cloud Run / explicit trust proxy), the proxy appends
+  // the real client IP at the end of X-Forwarded-For; never trust the client-controlled first hop.
+  const isBehindProxy = Boolean(process.env.K_SERVICE || process.env.TRUST_PROXY === '1');
+  if (isBehindProxy) {
+    if (expressIp && expressIp !== socketIp) return expressIp.slice(0, 64);
+    const fwd = req.headers['x-forwarded-for'];
+    if (typeof fwd === 'string' && fwd.length > 0) {
+      const parts = fwd.split(',').map((s) => s.trim()).filter(Boolean);
+      const rightmost = parts[parts.length - 1]?.slice(0, 64);
+      if (rightmost) return rightmost;
+    }
   }
-  return (req.socket?.remoteAddress || 'unknown').slice(0, 64);
+  return (expressIp || socketIp || 'unknown').slice(0, 64);
 }
 
 export function createIpRateLimiter(options: {

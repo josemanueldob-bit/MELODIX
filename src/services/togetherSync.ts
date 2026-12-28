@@ -73,7 +73,7 @@ function scheduleTrackCheckpoint(params: {
   positionSec: number;
 }): void {
   const { roomId, uid, track, isPlaying, positionSec } = params;
-  const trackKey = track?.id ?? '__none__';
+  const trackKey = `${track?.id ?? '__none__'}|${isPlaying ? 1 : 0}|${Math.floor(Math.max(0, positionSec) / 10)}`;
   if (lastCheckpointedTrackId.get(roomId) === trackKey) return;
 
   const existingTimer = playbackCheckpointTimers.get(roomId);
@@ -205,8 +205,10 @@ export function serializeTrackForCloud(track: Track): Record<string, unknown> {
 
   if (track.canonicalId?.trim()) out.canonicalId = clip(track.canonicalId.trim(), 128);
   if (track.artistBrowseId?.trim()) out.artistBrowseId = clip(track.artistBrowseId.trim(), 120);
-  if (track.coverUrl?.trim()) out.coverUrl = clip(track.coverUrl.trim(), 600);
-  if (track.streamUrl?.trim()) out.streamUrl = clip(track.streamUrl.trim(), 800);
+  const cleanCoverUrl = track.coverUrl?.trim() ?? '';
+  if (/^https?:\/\//i.test(cleanCoverUrl)) out.coverUrl = clip(cleanCoverUrl, 600);
+  const cleanStreamUrl = track.streamUrl?.trim() ?? '';
+  if (/^https?:\/\//i.test(cleanStreamUrl)) out.streamUrl = clip(cleanStreamUrl, 2048);
   if (track.ytVideoId?.trim()) out.ytVideoId = clip(track.ytVideoId.trim(), 40);
   if (track.streamProvider?.trim()) out.streamProvider = clip(track.streamProvider.trim(), 40);
   if (typeof track.isPreview === 'boolean') out.isPreview = track.isPreview;
@@ -492,7 +494,7 @@ export async function acceptFriendRequest(user: User, req: FriendRequestRecord):
   const user2PhotoUrl = isMeFirst ? otherPhoto : myPhoto;
 
   const batch = writeBatch(db);
-  batch.update(doc(db, 'friendRequests', req.id), {
+  batch.update(doc(db, 'friendRequests', safeId(req.id)), {
     status: 'accepted',
     updatedAt: serverTimestamp(),
   });
@@ -1101,16 +1103,20 @@ export async function removeSharedPlaylistMember(
 
 export async function deleteSharedPlaylist(playlistId: string): Promise<void> {
   const pid = safeId(playlistId);
+  const drainSubcollection = async (sub: string) => {
+    while (true) {
+      const snap = await getDocs(query(collection(db, 'sharedPlaylists', pid, sub), limit(350)));
+      if (snap.empty) break;
+      const batch = writeBatch(db);
+      snap.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+      if (snap.size < 350) break;
+    }
+  };
   try {
-    const [tracksSnap, membersSnap] = await Promise.all([
-      getDocs(query(collection(db, 'sharedPlaylists', pid, 'tracks'), limit(250))),
-      getDocs(query(collection(db, 'sharedPlaylists', pid, 'members'), limit(35))),
-    ]);
-    const batch = writeBatch(db);
-    tracksSnap.forEach((d) => batch.delete(d.ref));
-    membersSnap.forEach((d) => batch.delete(d.ref));
-    batch.delete(doc(db, 'sharedPlaylists', pid));
-    await batch.commit();
+    await drainSubcollection('tracks');
+    await drainSubcollection('members');
+    await deleteDoc(doc(db, 'sharedPlaylists', pid));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `sharedPlaylists/${pid}`);
   }
@@ -1132,7 +1138,12 @@ export async function addTrackToSharedPlaylist(params: {
   }
 
   const trackRef = doc(db, 'sharedPlaylists', pid, 'tracks', tid);
-  const existing = await getDoc(trackRef);
+  let existing;
+  try {
+    existing = await getDoc(trackRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `sharedPlaylists/${pid}/tracks/${tid}`);
+  }
   if (existing.exists()) {
     return 'duplicate';
   }
@@ -1207,7 +1218,7 @@ export async function removeTrackFromSharedPlaylist(
   const batch = writeBatch(db);
   batch.delete(doc(db, 'sharedPlaylists', pid, 'tracks', tid));
   batch.update(doc(db, 'sharedPlaylists', pid), {
-    trackCount: Math.max(0, playlist.trackCount - 1),
+    trackCount: increment(-1),
     updatedAt: serverTimestamp(),
   });
   try {
@@ -1516,6 +1527,8 @@ export function subscribeRoomLive(
         onConnectionChange: (connected) => {
           if (connected) {
             stopFirestore();
+          } else {
+            startFirestore();
           }
           callbacks.onConnectionChange?.(connected);
         },
@@ -1708,17 +1721,17 @@ export async function updateRoomPermissions(params: {
   if (params.playbackPermission) payload.playbackPermission = params.playbackPermission;
   if (params.queuePermission) payload.queuePermission = params.queuePermission;
   if (typeof params.isActive === 'boolean') payload.isActive = params.isActive;
+  try {
+    await updateDoc(doc(db, 'togetherRooms', rid), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `togetherRooms/${rid}`);
+  }
   sendWsPermissionsUpdate({
     roomId: rid,
     playbackPermission: params.playbackPermission,
     queuePermission: params.queuePermission,
     isActive: params.isActive,
   });
-  try {
-    await updateDoc(doc(db, 'togetherRooms', rid), payload);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `togetherRooms/${rid}`);
-  }
 }
 
 export async function updateRoomPresence(
@@ -1784,10 +1797,11 @@ export async function addTrackToRoomQueue(params: {
   );
   const photoUrl = user.photoURL?.trim() ? clip(user.photoURL.trim(), 600) : undefined;
 
+  const sanitizedWsTrack = hydrateCloudTrack(cloudTrack) ?? track;
   const wsItem: TogetherQueueItem = {
     id: itemId,
     trackId: String(cloudTrack.id),
-    track,
+    track: sanitizedWsTrack,
     status,
     orderIndex: maxOrder + 1000,
     addedByUid: uid,
@@ -1899,18 +1913,21 @@ export async function leaveTogetherRoom(roomId: string, uidRaw: string): Promise
 
 export async function deleteTogetherRoom(roomId: string): Promise<void> {
   const rid = safeId(roomId);
+  const drainSubcollection = async (sub: string) => {
+    while (true) {
+      const snap = await getDocs(query(collection(db, 'togetherRooms', rid, sub), limit(350)));
+      if (snap.empty) break;
+      const batch = writeBatch(db);
+      snap.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+      if (snap.size < 350) break;
+    }
+  };
   try {
-    const [partSnap, queueSnap, rxSnap] = await Promise.all([
-      getDocs(query(collection(db, 'togetherRooms', rid, 'participants'), limit(30))),
-      getDocs(query(collection(db, 'togetherRooms', rid, 'queue'), limit(200))),
-      getDocs(query(collection(db, 'togetherRooms', rid, 'reactions'), limit(60))),
-    ]);
-    const batch = writeBatch(db);
-    partSnap.forEach((d) => batch.delete(d.ref));
-    queueSnap.forEach((d) => batch.delete(d.ref));
-    rxSnap.forEach((d) => batch.delete(d.ref));
-    batch.delete(doc(db, 'togetherRooms', rid));
-    await batch.commit();
+    await drainSubcollection('participants');
+    await drainSubcollection('queue');
+    await drainSubcollection('reactions');
+    await deleteDoc(doc(db, 'togetherRooms', rid));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `togetherRooms/${rid}`);
   }

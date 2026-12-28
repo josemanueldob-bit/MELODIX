@@ -140,8 +140,8 @@ export class SonataAudioEngine {
   private remoteAudioEl: HTMLAudioElement | null = null;
   private standbyRemoteAudioEl: HTMLAudioElement | null = null;
   private standbyRemoteUrl: string | null = null;
-  private standbyRemoteTrackId: string | null = null;
   private warmedUrls = new Set<string>();
+  private rmsEma = 0;
   private mediaSource: MediaElementAudioSourceNode | null = null;
   private remoteSourceNodes = new WeakMap<HTMLAudioElement, MediaElementAudioSourceNode>();
 
@@ -346,9 +346,11 @@ export class SonataAudioEngine {
         void p
           .then(() => {
             this.remoteAudioUnlocked = true;
-            if (el.getAttribute('data-mx-unlock') === '1') {
+            if (el.getAttribute('data-mx-unlock') === '1' && !el.getAttribute('data-mx-src')) {
               el.removeAttribute('data-mx-unlock');
               el.pause();
+            } else {
+              el.removeAttribute('data-mx-unlock');
             }
           })
           .catch(() => {
@@ -618,6 +620,7 @@ export class SonataAudioEngine {
       el.muted = this.muted;
       el.preload = 'auto';
       if (el.getAttribute('data-mx-src') !== playbackUrl) {
+        el.removeAttribute('data-mx-unlock');
         el.setAttribute('data-mx-src', playbackUrl);
         el.src = playbackUrl;
         el.load();
@@ -653,6 +656,7 @@ export class SonataAudioEngine {
     if (!el) return false;
 
     if (el.getAttribute('data-mx-src') !== playbackUrl) {
+      el.removeAttribute('data-mx-unlock');
       el.setAttribute('data-mx-src', playbackUrl);
       el.src = playbackUrl;
     }
@@ -1297,6 +1301,12 @@ export class SonataAudioEngine {
           this.callbacks.onTrackEnded();
         }
       });
+      el.addEventListener('error', () => {
+        if (this.activeMode === 'local' && this.currentTrack) {
+          this.setBuffering(false);
+          this.callbacks.onRemoteStallFallback?.(this.currentTrack);
+        }
+      });
       this.audioEl = el;
     }
 
@@ -1474,7 +1484,6 @@ export class SonataAudioEngine {
 
   private clearStandbyRemote(): void {
     this.standbyRemoteUrl = null;
-    this.standbyRemoteTrackId = null;
     if (this.standbyRemoteAudioEl) {
       try {
         this.standbyRemoteAudioEl.pause();
@@ -1527,7 +1536,6 @@ export class SonataAudioEngine {
       return;
     }
     if (this.standbyRemoteUrl === playbackUrl && this.standbyRemoteAudioEl && !this.standbyRemoteAudioEl.error) {
-      this.standbyRemoteTrackId = track.id;
       return;
     }
 
@@ -1552,7 +1560,6 @@ export class SonataAudioEngine {
 
     const standby = this.standbyRemoteAudioEl;
     this.standbyRemoteUrl = playbackUrl;
-    this.standbyRemoteTrackId = track.id;
     try {
       standby.pause();
       standby.volume = this.muted
@@ -1766,7 +1773,6 @@ export class SonataAudioEngine {
           this.remoteAudioEl = promoted;
           this.standbyRemoteAudioEl = prevActive;
           this.standbyRemoteUrl = null;
-          this.standbyRemoteTrackId = null;
           if (prevActive) {
             try {
               prevActive.pause();
@@ -1953,10 +1959,21 @@ export class SonataAudioEngine {
         }
       });
     } else if (this.activeMode === 'local' && this.audioEl) {
+      const playingTrack = this.currentTrack;
       this.setBuffering(false);
+      if (this.mediaSource && this.ctx && this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+      this.applyEffectiveOutputVolume(this.crossfadeGainScale);
       this.audioEl.muted = this.muted;
       this.audioEl.playbackRate = this.playbackRate;
-      void this.audioEl.play().catch(() => {});
+      void this.audioEl.play().catch((err: unknown) => {
+        const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : '';
+        if (name === 'AbortError') return;
+        if (this.activeMode === 'local' && this.isPlaying && this.currentTrack?.id === playingTrack.id) {
+          this.callbacks.onRemoteStallFallback?.(playingTrack);
+        }
+      });
     } else if (this.activeMode === 'youtube') {
       this.pendingYtPlay = true;
       this.setBuffering(true);
@@ -2149,7 +2166,7 @@ export class SonataAudioEngine {
     const normScale = this.getTrackLoudnessScale();
     const remoteEffective = Math.max(0, Math.min(1, baseEffective * normScale));
     if (hasNativeAudioPlayer()) {
-      nativeAudioSetVolume(baseEffective);
+      nativeAudioSetVolume(remoteEffective);
     }
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(baseEffective, this.ctx.currentTime, 0.02);
@@ -2635,17 +2652,19 @@ export class SonataAudioEngine {
           this.analyserHadSignal = true;
         }
 
-        // Smooth RMS auto-leveling when track lacks explicit loudnessDb metadata
+        // Smooth RMS auto-leveling when track lacks explicit loudnessDb metadata (slow EMA + noise gate to prevent pumping)
         if (
           this.normalizeVolume &&
           this.compMakeupGain &&
           this.ctx &&
           (typeof this.currentTrack?.loudnessDb !== 'number' || !Number.isFinite(this.currentTrack.loudnessDb)) &&
-          rms > 0.025
+          this.currentTimeSec > 4 &&
+          rms > 0.055
         ) {
-          const targetRms = this.dynamicProfile === 'loud' ? 0.22 : this.dynamicProfile === 'soft' ? 0.14 : 0.17;
-          const desired = Math.max(0.65, Math.min(1.35, targetRms / rms));
-          this.compMakeupGain.gain.setTargetAtTime(desired, this.ctx.currentTime, 0.8);
+          this.rmsEma = this.rmsEma > 0 ? this.rmsEma * 0.92 + rms * 0.08 : rms;
+          const targetRms = this.dynamicProfile === 'loud' ? 0.21 : this.dynamicProfile === 'soft' ? 0.15 : 0.18;
+          const desired = Math.max(0.78, Math.min(1.18, targetRms / Math.max(0.08, this.rmsEma)));
+          this.compMakeupGain.gain.setTargetAtTime(desired, this.ctx.currentTime, 2.5);
         }
 
         if (this.skipSilence) {

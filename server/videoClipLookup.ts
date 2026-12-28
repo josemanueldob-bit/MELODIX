@@ -30,7 +30,7 @@ function normalizeText(value: string): string {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -549,8 +549,19 @@ async function fetchYouTubeCaptions(ytVideoId: string): Promise<CaptionCue[]> {
     }
   }
 
+  const isAllowedCaptionUrl = (raw: string): boolean => {
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== 'https:' || u.username || u.password) return false;
+      const host = u.hostname.toLowerCase();
+      return host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'googlevideo.com' || host.endsWith('.googlevideo.com');
+    } catch {
+      return false;
+    }
+  };
+
   const usable = tracks
-    .filter((t): t is { baseUrl: string; kind?: string; languageCode?: string } => typeof t.baseUrl === 'string' && t.baseUrl.startsWith('https://'))
+    .filter((t): t is { baseUrl: string; kind?: string; languageCode?: string } => typeof t.baseUrl === 'string' && isAllowedCaptionUrl(t.baseUrl))
     .sort((a, b) => {
       // Prefer manual (non-ASR) captions over auto-generated ones
       const aAsr = a.kind === 'asr' ? 1 : 0;
@@ -560,9 +571,10 @@ async function fetchYouTubeCaptions(ytVideoId: string): Promise<CaptionCue[]> {
 
   for (const track of usable.slice(0, 2)) {
     try {
-      const captionUrl = track.baseUrl.includes('fmt=')
+      const sep = track.baseUrl.includes('?') ? '&' : '?';
+      const captionUrl = /[?&]fmt=/.test(track.baseUrl)
         ? track.baseUrl
-        : `${track.baseUrl}&fmt=json3`;
+        : `${track.baseUrl}${sep}fmt=json3`;
       const capRes = await fetch(captionUrl, {
         headers: { 'User-Agent': USER_AGENT },
         signal: AbortSignal.timeout(4000),
@@ -664,7 +676,9 @@ export function registerVideoClipRoutes(app: Express): void {
       return;
     }
 
-    const key = `v5::${normalizeText(artist)}::${normalizeText(title)}`;
+    const normArtist = normalizeText(artist) || artist.toLowerCase().trim();
+    const normTitle = normalizeText(title) || title.toLowerCase().trim();
+    const key = `v5::${normArtist}::${normTitle}`;
     const now = Date.now();
     const cached = cache.get(key);
     if (cached && now < cached.expiresAt) {

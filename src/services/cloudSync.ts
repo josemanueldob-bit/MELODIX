@@ -258,13 +258,15 @@ export interface CloudUserHydration {
   followedArtists: FollowedArtist[];
 }
 
+const loadedFullLogsUids = new Set<string>();
+
 export async function loadFullDailyPlayLogs(
   uidRaw: string,
   options?: { force?: boolean },
 ): Promise<ListeningEvent[]> {
   const uid = safeId(uidRaw);
   const tsKey = fullLogsTimestampKey(uid);
-  if (!options?.force) {
+  if (!options?.force && loadedFullLogsUids.has(uid)) {
     try {
       const rawTs = typeof localStorage !== 'undefined' ? localStorage.getItem(tsKey) : null;
       const lastMs = rawTs ? Number(rawTs) : 0;
@@ -298,6 +300,7 @@ export async function loadFullDailyPlayLogs(
       dSnap.forEach((docSnap) => {
         parseDailyPlayLogDoc(docSnap.id, docSnap.data(), mergeEvent);
       });
+      loadedFullLogsUids.add(uid);
       try {
         if (typeof localStorage !== 'undefined') {
           localStorage.setItem(tsKey, String(Date.now()));
@@ -306,7 +309,9 @@ export async function loadFullDailyPlayLogs(
         // Ignore storage write errors
       }
     } catch (error) {
+      loadedFullLogsUids.delete(uid);
       console.warn(`No se pudieron cargar dailyPlayLogs completos en ${dailyPath}:`, error);
+      throw error;
     }
     return Array.from(listeningEventMap.values()).sort((a, b) => b.playedAtMs - a.playedAtMs);
   })().finally(() => {
@@ -461,7 +466,10 @@ export async function ensureAndLoadUserCloudData(
           formatLabel: sanitizeFormatLabel(
             typeof d.formatLabel === 'string' ? d.formatLabel : undefined,
           ),
-          sampleRateLabel: 'Audio HD · Completa',
+          sampleRateLabel:
+            typeof d.sampleRateLabel === 'string' && d.sampleRateLabel.trim()
+              ? d.sampleRateLabel.trim()
+              : 'Streaming · Completa',
         };
         const cleanedTrack = sanitizeCachedStreamTrack(track);
         savedTracks.push(cleanedTrack);
@@ -780,8 +788,14 @@ export async function syncSavedTrack(
   };
 
   if (track.artistBrowseId?.trim()) payload.artistBrowseId = clip(track.artistBrowseId.trim(), 120);
-  if (track.coverUrl?.trim()) payload.coverUrl = clip(track.coverUrl.trim(), 600);
-  if (track.streamUrl?.trim()) payload.streamUrl = clip(track.streamUrl.trim(), 800);
+  const cleanCoverUrl = track.coverUrl?.trim() ?? '';
+  if (/^https?:\/\//i.test(cleanCoverUrl)) {
+    payload.coverUrl = clip(cleanCoverUrl, 600);
+  }
+  const cleanStreamUrl = track.streamUrl?.trim() ?? '';
+  if (/^https?:\/\//i.test(cleanStreamUrl)) {
+    payload.streamUrl = clip(cleanStreamUrl, 2048);
+  }
   if (track.ytVideoId?.trim()) payload.ytVideoId = clip(track.ytVideoId.trim(), 40);
 
   try {
@@ -839,9 +853,9 @@ export function buildCompactDailyBuckets(
     const clampedSec = Number.isFinite(rawSec)
       ? Math.max(1, Math.min(7200, Math.round(rawSec)))
       : 1;
-    const dateKey = DATE_KEY_REGEX.test(ev.dateKey)
-      ? ev.dateKey
-      : new Date(ev.playedAtMs || Date.now()).toISOString().slice(0, 10);
+    const fallbackDate = new Date(ev.playedAtMs || Date.now());
+    const localDateKey = `${fallbackDate.getFullYear()}-${String(fallbackDate.getMonth() + 1).padStart(2, '0')}-${String(fallbackDate.getDate()).padStart(2, '0')}`;
+    const dateKey = DATE_KEY_REGEX.test(ev.dateKey) ? ev.dateKey : localDateKey;
     if (!DATE_KEY_REGEX.test(dateKey)) continue;
 
     let bucket = byDate.get(dateKey);
@@ -849,7 +863,8 @@ export function buildCompactDailyBuckets(
       bucket = { dict: {}, entries: {}, eventCount: 0, syncedIds: [] };
       byDate.set(dateKey, bucket);
     }
-    if (!bucket.entries[eid] && bucket.eventCount >= 350) continue;
+    // Leave generous headroom below Firestore's 400-key map cap for cross-device merges
+    if (!bucket.entries[eid] && bucket.eventCount >= 320) continue;
 
     const tk = safeDictKey(ev.trackId || 'trk');
     if (!bucket.dict[tk]) {
@@ -927,6 +942,12 @@ export async function syncDailyListeningEvents(
       );
       syncedIds.push(...bucket.syncedIds);
     } catch (error) {
+      if (isMissingOrPermissionError(error)) {
+        // Likely reached the 400-key daily map cap from another device; skip remaining retries for this batch
+        console.warn(`Límite diario o permiso en ${path}; se omite lote para no bloquear la cola.`);
+        syncedIds.push(...bucket.syncedIds);
+        continue;
+      }
       handleFirestoreError(error, OperationType.WRITE, path);
     }
   }

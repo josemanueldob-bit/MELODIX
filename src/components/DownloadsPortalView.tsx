@@ -6,7 +6,6 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
-  ArrowUpRight,
   Download,
   ExternalLink,
   GitBranch,

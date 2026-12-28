@@ -10,6 +10,92 @@ const DB_NAME = 'melodix_offline_v1';
 const DB_VERSION = 1;
 const STORE_TRACKS = 'tracks';
 const MIN_AUDIO_BYTES = 10 * 1024;
+const WIFI_SYNC_PLAYLISTS_KEY = 'melodix_offline_wifi_playlists_v1';
+
+function detectAudioMimeFromBytes(bytes: Uint8Array, fallbackContentType?: string): string | null {
+  if (bytes.length < 12) return null;
+  const ct = (fallbackContentType || '').toLowerCase().split(';')[0].trim();
+  // Explicitly reject non-audio responses (HTML error pages, JSON payloads, HLS playlists, XML)
+  if (
+    ct.startsWith('text/') ||
+    ct.includes('json') ||
+    ct.includes('xml') ||
+    ct.includes('mpegurl') ||
+    ct.includes('dash+xml')
+  ) {
+    return null;
+  }
+  const b0 = bytes[0];
+  const b1 = bytes[1];
+  const b2 = bytes[2];
+  const b3 = bytes[3];
+  const ascii4 = String.fromCharCode(b0, b1, b2, b3);
+  const ascii4At4 =
+    bytes.length >= 8 ? String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]) : '';
+
+  // Reject HTML/JSON/M3U text signatures even if Content-Type was spoofed
+  if (ascii4 === '<!DO' || ascii4 === '<htm' || ascii4 === '#EXT' || b0 === 0x7b || b0 === 0x5b) {
+    return null;
+  }
+  // ID3v2 MP3 tag or raw MP3 frame sync (0xFF 0xE0..0xFF)
+  if ((b0 === 0x49 && b1 === 0x44 && b2 === 0x33) || (b0 === 0xff && (b1 & 0xe0) === 0xe0)) {
+    return 'audio/mpeg';
+  }
+  // ISO BMFF / MP4 / M4A / fragmented MP4 (ftyp, moov, moof, styp)
+  if (ascii4At4 === 'ftyp' || ascii4At4 === 'moov' || ascii4At4 === 'moof' || ascii4At4 === 'styp') {
+    return 'audio/mp4';
+  }
+  // Ogg / Opus
+  if (ascii4 === 'OggS') return 'audio/ogg';
+  // FLAC
+  if (ascii4 === 'fLaC') return 'audio/flac';
+  // WAV / RIFF
+  if (ascii4 === 'RIFF') return 'audio/wav';
+  // WebM / Matroska (EBML header)
+  if (b0 === 0x1a && b1 === 0x45 && b2 === 0xdf && b3 === 0xa3) return 'audio/webm';
+  // ADTS AAC fallback or trustworthy audio/* MIME
+  if (ct.startsWith('audio/')) return ct;
+  return null;
+}
+
+function getSafeAudioMime(rawMime?: string): string {
+  const ct = (rawMime || '').toLowerCase().split(';')[0].trim();
+  if (ct.startsWith('audio/')) return ct;
+  return 'audio/mp4';
+}
+
+export function getWifiSyncPlaylistIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(WIFI_SYNC_PLAYLISTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string' && id.length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function isPlaylistWifiSynced(playlistId: string | null | undefined): boolean {
+  if (!playlistId) return false;
+  return getWifiSyncPlaylistIds().includes(playlistId);
+}
+
+export function setPlaylistWifiSync(playlistId: string, enabled: boolean): string[] {
+  const current = new Set(getWifiSyncPlaylistIds());
+  if (enabled) current.add(playlistId);
+  else current.delete(playlistId);
+  const next = Array.from(current);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(WIFI_SYNC_PLAYLISTS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  emitChange();
+  return next;
+}
 
 interface StoredOfflineRecord {
   id: string;
@@ -189,16 +275,56 @@ async function getStoredRecord(trackId: string): Promise<StoredOfflineRecord | n
   });
 }
 
+let activeOfflineTrackId: string | null = null;
+const deferredRevokeUrls = new Map<string, string[]>();
+
+export function setActiveOfflineTrackId(trackId: string | null): void {
+  const prev = activeOfflineTrackId;
+  activeOfflineTrackId = trackId;
+  if (prev && prev !== trackId) {
+    const staleUrls = deferredRevokeUrls.get(prev);
+    if (staleUrls) {
+      deferredRevokeUrls.delete(prev);
+      window.setTimeout(() => {
+        for (const u of staleUrls) {
+          try {
+            URL.revokeObjectURL(u);
+          } catch {
+            // ignore
+          }
+        }
+      }, 5000);
+    }
+  }
+}
+
 function releaseObjectUrls(trackId: string): void {
   const aUrl = audioObjectUrls.get(trackId);
+  const urlsToRevoke: string[] = [];
   if (aUrl) {
-    URL.revokeObjectURL(aUrl);
     audioObjectUrls.delete(trackId);
+    urlsToRevoke.push(aUrl);
   }
   const cUrl = coverObjectUrls.get(trackId);
   if (cUrl) {
-    URL.revokeObjectURL(cUrl);
     coverObjectUrls.delete(trackId);
+    urlsToRevoke.push(cUrl);
+  }
+  if (urlsToRevoke.length > 0) {
+    if (trackId === activeOfflineTrackId) {
+      const existing = deferredRevokeUrls.get(trackId) ?? [];
+      deferredRevokeUrls.set(trackId, [...existing, ...urlsToRevoke]);
+    } else {
+      window.setTimeout(() => {
+        for (const u of urlsToRevoke) {
+          try {
+            URL.revokeObjectURL(u);
+          } catch {
+            // ignore
+          }
+        }
+      }, 15_000);
+    }
   }
 }
 
@@ -206,12 +332,31 @@ export async function getOfflineTrackPlayback(trackId: string): Promise<Track | 
   if (!trackId) return null;
   const rec = await getStoredRecord(trackId);
   if (!rec || !rec.audioBlob || rec.audioBlob.size < MIN_AUDIO_BYTES) {
+    if (rec) void removeOfflineTrack(trackId);
     return null;
   }
 
+  let verifiedMime: string | null = null;
+  try {
+    const head = new Uint8Array(await rec.audioBlob.slice(0, 16).arrayBuffer());
+    verifiedMime = detectAudioMimeFromBytes(head, rec.audioMime || rec.audioBlob.type);
+  } catch {
+    verifiedMime = getSafeAudioMime(rec.audioMime || rec.audioBlob.type);
+  }
+  if (!verifiedMime) {
+    // Auto-heal corrupt legacy offline record (e.g. saved HTML/JSON/m3u8)
+    void removeOfflineTrack(trackId);
+    return null;
+  }
+
+  const playableBlob =
+    rec.audioBlob.type && rec.audioBlob.type.toLowerCase().startsWith('audio/')
+      ? rec.audioBlob
+      : new Blob([rec.audioBlob], { type: verifiedMime });
+
   let audioUrl = audioObjectUrls.get(trackId);
   if (!audioUrl) {
-    audioUrl = URL.createObjectURL(rec.audioBlob);
+    audioUrl = URL.createObjectURL(playableBlob);
     audioObjectUrls.set(trackId, audioUrl);
   }
 
@@ -299,34 +444,92 @@ async function resolveAudioStreamUrl(
     return { url: proxied, resolvedTrack: track };
   }
 
-  const params = new URLSearchParams({
-    title: track.title,
-    artist: track.artist,
-  });
-  if (track.album) params.set('album', track.album);
-  if (track.durationSec) params.set('durationSec', String(Math.round(track.durationSec)));
-  if (track.ytVideoId) params.set('ytVideoId', track.ytVideoId);
-
-  const res = await fetch(`/api/music/resolve?${params.toString()}`, { signal });
-  if (!res.ok) {
-    throw new Error('No se pudo resolver el audio de esta canción.');
-  }
-  const data = (await res.json()) as {
+  type ResolvePayload = {
     streamUrl?: string;
     coverUrl?: string;
     durationSec?: number;
+    loudnessDb?: number;
     ytVideoId?: string;
     formatLabel?: string;
     sampleRateLabel?: string;
   };
-  if (!data.streamUrl) {
+
+  const tryFetchResolve = async (includeDuration: boolean): Promise<ResolvePayload | null> => {
+    const params = new URLSearchParams({
+      title: track.title,
+      artist: track.artist,
+      prefer: 'stream',
+      bitrate: '160',
+    });
+    if (track.album) params.set('album', track.album);
+    if (includeDuration && track.durationSec) {
+      params.set('duration', String(Math.round(track.durationSec)));
+    }
+    if (track.ytVideoId) params.set('ytVideoId', track.ytVideoId);
+    const res = await fetch(`/api/music/resolve?${params.toString()}`, { signal });
+    if (!res.ok) return null;
+    const data = (await res.json()) as ResolvePayload;
+    return data?.streamUrl ? data : null;
+  };
+
+  // On native Android APK, prefer direct yt-stream Opus/AAC when ytVideoId is known
+  let data: ResolvePayload | null = null;
+  if (isCapacitorNative() && track.ytVideoId) {
+    try {
+      const ytParams = new URLSearchParams({
+        videoId: track.ytVideoId,
+        title: track.title,
+        artist: track.artist,
+        bitrate: '160',
+      });
+      const ytRes = await fetch(`/api/music/yt-stream?${ytParams.toString()}`, { signal });
+      if (ytRes.ok) {
+        const ytData = (await ytRes.json()) as ResolvePayload;
+        if (ytData?.streamUrl) data = ytData;
+      }
+    } catch {
+      // Fall through to /api/music/resolve
+    }
+  }
+
+  if (!data) {
+    data = await tryFetchResolve(Boolean(track.durationSec));
+  }
+  // Retry once without strict duration (YouTube MVs can be 25-45s longer than studio audio)
+  if (!data && track.durationSec) {
+    data = await tryFetchResolve(false);
+  }
+  // Web fallback: allow downloading YouTube-only tracks via server /api/music/yt-stream + /api/music/stream proxy
+  if (!data && !isCapacitorNative() && track.ytVideoId) {
+    try {
+      const ytParams = new URLSearchParams({
+        videoId: track.ytVideoId,
+        title: track.title,
+        artist: track.artist,
+        bitrate: '160',
+      });
+      const ytRes = await fetch(`/api/music/yt-stream?${ytParams.toString()}`, { signal });
+      if (ytRes.ok) {
+        const ytData = (await ytRes.json()) as ResolvePayload;
+        if (ytData?.streamUrl) data = ytData;
+      }
+    } catch {
+      // Fall through to error message
+    }
+  }
+  if (!data?.streamUrl) {
     throw new Error('Esta pista no tiene un flujo de audio descargable disponible ahora mismo.');
   }
+
   const nextTrack: Track = {
     ...track,
     streamUrl: data.streamUrl,
     coverUrl: data.coverUrl || track.coverUrl,
     durationSec: data.durationSec || track.durationSec,
+    loudnessDb:
+      typeof data.loudnessDb === 'number' && Number.isFinite(data.loudnessDb)
+        ? data.loudnessDb
+        : track.loudnessDb,
     ytVideoId: data.ytVideoId || track.ytVideoId,
     formatLabel: data.formatLabel || track.formatLabel,
     sampleRateLabel: data.sampleRateLabel || track.sampleRateLabel,
@@ -443,6 +646,15 @@ export async function downloadTrackOffline(
     throw new Error('El archivo de audio descargado está incompleto.');
   }
 
+  const headerBytes = new Uint8Array(await audioBlob.slice(0, 16).arrayBuffer());
+  const detectedMime = detectAudioMimeFromBytes(headerBytes, contentType);
+  if (!detectedMime) {
+    throw new Error('El archivo descargado no contiene audio válido reproducible.');
+  }
+  if (audioBlob.type !== detectedMime) {
+    audioBlob = new Blob([audioBlob], { type: detectedMime });
+  }
+
   options.onProgress?.(95);
   const [lyrics, coverBlob] = await Promise.all([lyricsPromise, coverPromise]);
 
@@ -454,7 +666,7 @@ export async function downloadTrackOffline(
       objectUrl: undefined,
     },
     audioBlob,
-    audioMime: audioBlob.type || contentType,
+    audioMime: detectedMime,
     audioSizeBytes: audioBlob.size,
     coverBlob,
     lyrics,

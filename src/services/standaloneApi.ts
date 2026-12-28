@@ -272,7 +272,7 @@ function normText(input: string): string {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -283,7 +283,7 @@ function normAlbumKey(title: string): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/\s*-\s*(single|ep)$/i, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -1431,6 +1431,39 @@ const INNERTUBE_AUDIO_CLIENTS: InnerTubeClientSpec[] = [
 let cachedYtVisitorData: { value: string; expiresAt: number } | null = null;
 let inFlightYtVisitorData: Promise<string | null> | null = null;
 
+interface InnerTubeClientPerf {
+  avgLatencyMs: number;
+  failStreak: number;
+  cooldownUntil: number;
+  lastSuccessAt: number;
+}
+const innerTubeClientPerf = new Map<string, InnerTubeClientPerf>();
+const getClientPerfKey = (spec: InnerTubeClientSpec) => `${spec.clientName}@${spec.clientVersion}`;
+const recordInnerTubeClientResult = (spec: InnerTubeClientSpec, ok: boolean, elapsedMs: number) => {
+  const key = getClientPerfKey(spec);
+  const prev = innerTubeClientPerf.get(key) ?? {
+    avgLatencyMs: 650,
+    failStreak: 0,
+    cooldownUntil: 0,
+    lastSuccessAt: 0,
+  };
+  if (ok) {
+    innerTubeClientPerf.set(key, {
+      avgLatencyMs: prev.lastSuccessAt > 0 ? prev.avgLatencyMs * 0.6 + elapsedMs * 0.4 : elapsedMs,
+      failStreak: 0,
+      cooldownUntil: 0,
+      lastSuccessAt: Date.now(),
+    });
+  } else {
+    const nextStreak = prev.failStreak + 1;
+    innerTubeClientPerf.set(key, {
+      ...prev,
+      failStreak: nextStreak,
+      cooldownUntil: nextStreak >= 3 ? Date.now() + 60_000 : 0,
+    });
+  }
+};
+
 function refreshYouTubeVisitorData(): void {
   if (inFlightYtVisitorData) return;
   inFlightYtVisitorData = (async () => {
@@ -1649,13 +1682,35 @@ async function resolveYouTubeAudioStream(
 
   const task = (async (): Promise<ResolvedStreamResult | null> => {
     try {
-      // Race ALL InnerTube clients simultaneously (no sequential 2-round delay) with 150ms progressive grace
+      const now = Date.now();
+      const healthy = INNERTUBE_AUDIO_CLIENTS.filter((client) => {
+        const perf = innerTubeClientPerf.get(getClientPerfKey(client));
+        return !perf || perf.cooldownUntil <= now;
+      });
+      const pool = healthy.length > 0 ? healthy : INNERTUBE_AUDIO_CLIENTS;
+      const orderedClients = [...pool].sort((a, b) => {
+        const pa = innerTubeClientPerf.get(getClientPerfKey(a));
+        const pb = innerTubeClientPerf.get(getClientPerfKey(b));
+        const la = pa?.lastSuccessAt ? pa.avgLatencyMs : 700;
+        const lb = pb?.lastSuccessAt ? pb.avgLatencyMs : 700;
+        return la - lb;
+      });
+
+      // Race healthy InnerTube clients ordered by recent speed (stickiness) with 80ms progressive grace
       const result = await firstProgressiveOrFast(
-        INNERTUBE_AUDIO_CLIENTS.slice(0, 5).map((client) =>
-          fetchInnerTubeAudioWithClient(cleanId, client, targetBitrateKbps, preferCodec),
-        ),
+        orderedClients.map(async (client) => {
+          const startedAt = Date.now();
+          const res = await fetchInnerTubeAudioWithClient(
+            cleanId,
+            client,
+            targetBitrateKbps,
+            preferCodec,
+          );
+          recordInnerTubeClientResult(client, Boolean(res?.url), Date.now() - startedAt);
+          return res;
+        }),
         (r) => r.url,
-        150,
+        80,
       );
       if (!result?.url) return null;
 
@@ -1957,7 +2012,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
       racers.push(resolveYtWithAlts());
     }
 
-    const winner = await firstProgressiveOrFast(racers, (r) => r.url, 350);
+    const winner = await firstProgressiveOrFast(racers, (r) => r.url, 120);
     if (!winner?.url) return jsonResponse({ error: 'No disponible' }, 404);
     return jsonResponse({
       streamUrl: winner.url,
@@ -1990,8 +2045,8 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
       rawBitrate === 96 ? 96 : rawBitrate === 160 ? 160 : qualityMode === 'data' ? 160 : 320;
     const isWeakSignal =
       url.searchParams.get('signal') === 'weak' || (qualityMode === 'data' && targetBitrate === 96);
-    const providerTimeoutMs = isWeakSignal ? 2200 : 1100;
-    const resolveDeadlineMs = isWeakSignal ? 2600 : 950;
+    const providerTimeoutMs = isWeakSignal ? 2400 : 1400;
+    const resolveDeadlineMs = isWeakSignal ? 2600 : 1400;
     const adaptQuality = (payload: Record<string, unknown>) => {
       const sUrl = typeof payload.streamUrl === 'string' ? payload.streamUrl : '';
       if (qualityMode !== 'data' || !sUrl || !/saavncdn\.com|jiosaavn/i.test(sUrl)) return payload;
@@ -2015,7 +2070,9 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
       Number.isFinite(durRaw) && durRaw > 45 && durRaw < 1200 ? Math.round(durRaw) : undefined;
     if (!title || !artist) return jsonResponse({ error: 'Faltan title o artist' }, 400);
 
-    const cacheKey = `${normText(artist)}::${normText(title)}`;
+    const normArtistKey = normText(artist) || artist.toLowerCase().trim();
+    const normTitleKey = normText(title) || title.toLowerCase().trim();
+    const cacheKey = `${normArtistKey}::${normTitleKey}`;
     if (!force && !preferYt && knownAudiusId && !knownScTrackId && !knownYtVideoId) {
       const directAudiusPayload = {
         audiusId: knownAudiusId,
@@ -2211,6 +2268,17 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
         if (fastWinner) {
           saveCache(fastWinner);
           return fastWinner;
+        }
+        // Avoid returning a cold 404 when a direct provider missed the deadline by a hair or YT already found a match
+        if (!preferStream) {
+          const fallbackYt = await Promise.race([
+            ytChainPromise,
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 500)),
+          ]);
+          if (fallbackYt && (fallbackYt.streamUrl || fallbackYt.ytVideoId)) {
+            saveCache(fallbackYt);
+            return fallbackYt;
+          }
         }
         return null;
       } finally {
@@ -2893,7 +2961,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
         .replace(/\s+/g, ' ')
         .trim();
     const cleanTitle = track
@@ -3717,6 +3785,10 @@ export function installStandaloneApiInterceptor(): void {
     }
     return getOriginalFetch()(input, init);
   };
+
+  // Start warming YouTube visitorData and SoundCloud client_id immediately at boot
+  // instead of waiting for React mount so the first song played is fast.
+  warmupStandaloneAudio();
 }
 
 let standaloneWarmupDone = false;

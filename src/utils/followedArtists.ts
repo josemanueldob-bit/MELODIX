@@ -5,19 +5,40 @@
 
 import type { FollowedArtist } from '../types/music';
 
+function shortHash(value: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < value.length; i += 1) {
+    h ^= value.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
 export function normalizeArtistKey(value: string): string {
   return value
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 }
 
 export function buildFollowedArtistId(name: string, browseId?: string): string {
-  const fromKey = normalizeArtistKey(name).replace(/\s+/g, '_');
-  if (fromKey) {
-    return `art_${fromKey}`.slice(0, 120);
+  const lowered = name.trim().toLowerCase();
+  const ascii = lowered
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  const hasNonLatin = /[^\p{ASCII}]/u.test(
+    lowered.normalize('NFD').replace(/[\u0300-\u036f]/g, ''),
+  );
+  if (ascii && !hasNonLatin) {
+    return `art_${ascii}`.slice(0, 120);
+  }
+  if (lowered) {
+    const h = shortHash(lowered);
+    return ascii ? `art_${ascii.slice(0, 40)}_u${h}` : `art_u_${h}`;
   }
   const cleanBrowse = (browseId ?? '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 110);
   return cleanBrowse ? `art_${cleanBrowse}` : 'art_unknown';

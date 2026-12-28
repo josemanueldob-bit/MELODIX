@@ -13,9 +13,10 @@ import {
   Play,
   Shuffle,
   Trash2,
+  Wifi,
   WifiOff,
 } from 'lucide-react';
-import type { Track } from '../types/music';
+import type { Playlist, Track } from '../types/music';
 import {
   clearAllOfflineTracks,
   exportOfflineLrcFile,
@@ -23,7 +24,9 @@ import {
   getOfflineCoverUrl,
   getOfflineStorageSummary,
   getOfflineTracksList,
+  getWifiSyncPlaylistIds,
   removeOfflineTrack,
+  setPlaylistWifiSync,
   subscribeOfflineCache,
   type OfflineTrackMeta,
 } from '../services/offlineCache';
@@ -34,6 +37,7 @@ const FALLBACK_ART = '/pwa-512x512.png';
 interface OfflineDownloadsViewProps {
   currentTrackId: string | null;
   isPlaying: boolean;
+  playlists?: Playlist[];
   onBack: () => void;
   onPlayTrack: (track: Track, queue: Track[], openLyrics?: boolean) => void;
   onPlayShuffled: (queue: Track[]) => void;
@@ -70,6 +74,7 @@ function OfflineCoverThumb({ trackId, fallbackUrl, alt }: { trackId: string; fal
 export function OfflineDownloadsView({
   currentTrackId,
   isPlaying,
+  playlists = [],
   onBack,
   onPlayTrack,
   onPlayShuffled,
@@ -78,6 +83,7 @@ export function OfflineDownloadsView({
 }: OfflineDownloadsViewProps) {
   const [items, setItems] = useState<OfflineTrackMeta[]>(() => getOfflineTracksList());
   const [summary, setSummary] = useState(() => getOfflineStorageSummary());
+  const [wifiSyncIds, setWifiSyncIds] = useState<string[]>(() => getWifiSyncPlaylistIds());
   const [confirmClear, setConfirmClear] = useState(false);
   const [toast, setToast] = useState('');
 
@@ -85,6 +91,7 @@ export function OfflineDownloadsView({
     const sync = () => {
       setItems(getOfflineTracksList());
       setSummary(getOfflineStorageSummary());
+      setWifiSyncIds(getWifiSyncPlaylistIds());
     };
     sync();
     return subscribeOfflineCache(sync);
@@ -192,6 +199,45 @@ export function OfflineDownloadsView({
           </div>
         )}
       </div>
+
+      {playlists.length > 0 && (
+        <div className="rounded-2xl border border-[#282142] bg-[#130F21] p-4 sm:p-5 flex flex-col gap-3">
+          <div className="flex items-center gap-2 text-xs font-medium text-[#E9D5FF]">
+            <Wifi className="h-4 w-4 text-[#C084FC]" aria-hidden="true" />
+            <span>Auto-descarga en Wi-Fi por playlist</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {playlists.map((pl) => {
+              const enabled = wifiSyncIds.includes(pl.id);
+              return (
+                <button
+                  key={pl.id}
+                  type="button"
+                  onClick={() => {
+                    const next = setPlaylistWifiSync(pl.id, !enabled);
+                    setWifiSyncIds(next);
+                    showToast(
+                      !enabled
+                        ? `«${pl.name}» se descargará automáticamente en Wi-Fi.`
+                        : `Auto-descarga desactivada para «${pl.name}».`,
+                    );
+                  }}
+                  className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left text-xs transition-colors ${
+                    enabled
+                      ? 'border-[#C084FC]/50 bg-[#9333EA]/20 text-[#F5F3FF]'
+                      : 'border-[#2B2246] bg-[#17112A] text-[#A79EC4] hover:text-white'
+                  }`}
+                >
+                  <span className="truncate font-medium">{pl.name}</span>
+                  <span className="shrink-0 font-mono text-[10px] uppercase tracking-wider text-[#C084FC]">
+                    {enabled ? 'Wi-Fi ON' : 'OFF'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {items.length === 0 ? (
         <div className="rounded-2xl border border-[#282142] bg-[#130F21] px-6 py-16 text-center flex flex-col items-center gap-3">

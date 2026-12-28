@@ -270,7 +270,10 @@ function connectSession(session: RoomSession): void {
     if (type === 'playback:state' && session.room) {
       session.room = {
         ...session.room,
-        currentTrack: (msg.currentTrack as Track | null) ?? session.room.currentTrack,
+        currentTrack:
+          msg.currentTrack === null
+            ? null
+            : ((msg.currentTrack as Track | undefined) ?? session.room.currentTrack),
         isPlaying: msg.isPlaying === true,
         positionSec: typeof msg.positionSec === 'number' ? msg.positionSec : session.room.positionSec,
         syncTimestampMs:
@@ -369,6 +372,10 @@ function connectSession(session: RoomSession): void {
     if (session.closed || session.permanentError) return;
 
     triggerFallback(session);
+    const MAX_RECONNECT_ATTEMPTS = 5;
+    if (session.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+      return;
+    }
     const delay = Math.min(8000, 1000 * 2 ** Math.min(3, session.reconnectAttempts));
     session.reconnectAttempts += 1;
     session.reconnectTimer = window.setTimeout(() => {

@@ -565,11 +565,11 @@ export function registerNativeMediaHandler(
       (data) => {
         const positionSec =
           typeof data?.positionSec === 'number' && Number.isFinite(data.positionSec)
-            ? data.positionSec
+            ? Math.max(0, data.positionSec)
             : 0;
         const durationSec =
           typeof data?.durationSec === 'number' && Number.isFinite(data.durationSec)
-            ? data.durationSec
+            ? Math.max(0, data.durationSec)
             : 0;
         const isPlaying = Boolean(data?.isPlaying);
         activePlaybackHandler?.({ positionSec, durationSec, isPlaying });
@@ -614,6 +614,12 @@ export function registerNativeMediaHandler(
     removed = true;
     activeHandler = null;
     activePlaybackHandler = null;
+    if (typeof window !== 'undefined') {
+      const win = window as unknown as {
+        __melodixMediaAction?: (action: string, value?: number) => void;
+      };
+      delete win.__melodixMediaAction;
+    }
     for (const h of handles) {
       safeRemoveHandle(h);
     }

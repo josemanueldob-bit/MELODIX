@@ -89,6 +89,18 @@ export const AUTOEQ_PROFILES: ReadonlyArray<AutoEqProfile> = [
     gains: [0.5, -1, -2.5, -1.5, 0.5, 1.5, 2, 1, -0.5, 0.5],
     aliases: ['oppo enco buds pro', 'enco buds pro', 'enco budspro'],
   },
+  { id: 'airpods-pro-1', brand: 'Apple', model: 'AirPods Pro (1.ª gen)', target: 'Harman IE', gains: [1.5, 1, 0, -0.5, -0.5, 0.5, 1.5, 1, 1.5, 1] },
+  { id: 'airpods-4-anc', brand: 'Apple', model: 'AirPods 4 (ANC)', target: 'Harman IE', gains: [3.5, 3, 1, -0.5, -0.5, 0.5, 1.5, 1, 1.5, 1] },
+  { id: 'sony-wh-ch720n', brand: 'Sony', model: 'WH-CH720N', target: 'Harman OE', gains: [-1.5, -2.5, -2.5, -1, 1, 1.5, 2, 1, 0.5, 0.5] },
+  { id: 'sony-wf-c700n', brand: 'Sony', model: 'WF-C700N', target: 'Harman IE', gains: [-1, -1.5, -1.5, -0.5, 0.5, 1.5, 2, 1, 0.5, 0.5] },
+  { id: 'jbl-tune-520bt', brand: 'JBL', model: 'Tune 520BT', target: 'Harman OE', gains: [-0.5, -1.5, -2, -1, 0.5, 1.5, 2, 1.5, 0, 0] },
+  { id: 'redmi-buds-5-pro', brand: 'Xiaomi', model: 'Redmi Buds 5 Pro', target: 'Harman IE', gains: [-1, -2, -2, -1, 0.5, 1.5, 2, 1, -0.5, 0] },
+  { id: 'redmi-buds-6-pro', brand: 'Xiaomi', model: 'Redmi Buds 6 Pro', target: 'Harman IE', gains: [-0.5, -1.5, -1.5, -0.5, 0.5, 1.5, 2, 0.5, -0.5, 0] },
+  { id: 'beats-fit-pro', brand: 'Beats', model: 'Fit Pro', target: 'Harman IE', gains: [-0.5, -1, -1.5, -1, 0.5, 1, 1.5, 0.5, 1, 1] },
+  { id: 'soundcore-space-q45', brand: 'Anker', model: 'Soundcore Space Q45', target: 'Harman OE', gains: [-1.5, -2.5, -2, -1, 1, 2, 2, 1, -0.5, 0] },
+  { id: 'soundcore-liberty-4-nc', brand: 'Anker', model: 'Soundcore Liberty 4 NC', target: 'Harman IE', gains: [-1, -2, -2, -1, 1, 2, 1.5, 0, -1, 0] },
+  { id: 'bose-qc35-ii', brand: 'Bose', model: 'QuietComfort 35 II', target: 'Harman OE', gains: [1, 0.5, -1, -1, 0.5, 1.5, 1.5, -1.5, -0.5, 0.5] },
+  { id: 'beyerdynamic-dt770', brand: 'Beyerdynamic', model: 'DT 770 Pro', target: 'Harman OE', gains: [0, 0.5, -1, -1.5, 1, 2, 1, -3, -2, -1] },
 ];
 
 function normalizeDeviceLabel(raw: string): string {
@@ -254,7 +266,7 @@ export interface AudioProConfig {
 
 export const DEFAULT_AUDIO_PRO_CONFIG: AudioProConfig = {
   crossfadeSec: 0,
-  normalizeVolume: false,
+  normalizeVolume: true,
   dynamicProfile: 'normal',
   skipSilence: true,
   canvasBackground: true,

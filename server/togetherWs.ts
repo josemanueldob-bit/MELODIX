@@ -758,6 +758,24 @@ export function attachTogetherWebSocketServer(httpServer: http.Server, appRoot: 
           room.meta.playbackPermission = authResult.roomMeta.playbackPermission;
           room.meta.queuePermission = authResult.roomMeta.queuePermission;
           room.meta.isActive = authResult.roomMeta.isActive;
+          // Evict any active sockets whose users were removed from the room
+          for (const sock of Array.from(room.sockets)) {
+            if (
+              sock.userUid &&
+              sock.userUid !== room.meta.ownerId &&
+              !room.meta.memberUids.includes(sock.userUid)
+            ) {
+              authCache.delete(`${roomId}:${sock.userUid}`);
+              room.participants.delete(sock.userUid);
+              sendJson(sock, {
+                type: 'room:error',
+                code: 'forbidden',
+                message: 'Ya no eres miembro de esta sala.',
+              });
+              detachFromRoom(sock);
+              sock.close();
+            }
+          }
         }
 
         const joinNowMs = Date.now();
@@ -803,6 +821,16 @@ export function attachTogetherWebSocketServer(httpServer: http.Server, appRoot: 
       if (!room) return;
       room.lastActiveAtMs = now;
 
+      if (
+        room.meta.ownerId !== uid &&
+        !room.meta.memberUids.includes(uid)
+      ) {
+        sendJson(ws, { type: 'room:error', code: 'forbidden', message: 'Ya no tienes acceso a esta sala.' });
+        detachFromRoom(ws);
+        ws.close();
+        return;
+      }
+
       if (type === 'playback:update') {
         const canControl =
           room.meta.ownerId === uid || room.meta.playbackPermission === 'everyone';
@@ -814,7 +842,7 @@ export function attachTogetherWebSocketServer(httpServer: http.Server, appRoot: 
         const isPlaying = msg.isPlaying === true;
         const positionSec = Math.max(0, Math.min(86_400, Number(msg.positionSec) || 0));
 
-        room.meta.currentTrack = nextTrack ?? room.meta.currentTrack;
+        room.meta.currentTrack = msg.track === null ? null : (nextTrack ?? room.meta.currentTrack);
         room.meta.isPlaying = isPlaying;
         room.meta.positionSec = positionSec;
         room.meta.syncTimestampMs = now;
@@ -899,7 +927,12 @@ export function attachTogetherWebSocketServer(httpServer: http.Server, appRoot: 
         const idx = room.queue.findIndex((q) => q.id === itemId);
         if (idx === -1) return;
         const item = room.queue[idx];
-        if (room.meta.ownerId !== uid && item.addedByUid !== uid) return;
+        const canRemove =
+          room.meta.ownerId === uid ||
+          item.addedByUid === uid ||
+          room.meta.queuePermission === 'everyone' ||
+          room.meta.playbackPermission === 'everyone';
+        if (!canRemove) return;
         room.queue.splice(idx, 1);
         broadcastRoom(room, { type: 'queue:removed', roomId, itemId });
         return;

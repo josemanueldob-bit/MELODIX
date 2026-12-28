@@ -126,12 +126,23 @@ export function registerTvAuthPairingRoutes(app: Express, appRoot: string = proc
   const cancelLimits = new Map<string, RateBucket>();
   const pollLimits = new Map<string, RateBucket>();
 
+  const MAX_RATE_BUCKETS = 2000;
   const checkRate = (
     buckets: Map<string, RateBucket>,
     key: string,
     limit: number,
   ): boolean => {
     const now = Date.now();
+    if (buckets.size > MAX_RATE_BUCKETS) {
+      for (const [k, v] of buckets) {
+        if (now >= v.resetAtMs) buckets.delete(k);
+      }
+      while (buckets.size > MAX_RATE_BUCKETS) {
+        const oldest = buckets.keys().next().value;
+        if (oldest === undefined) break;
+        buckets.delete(oldest);
+      }
+    }
     const existing = buckets.get(key);
     if (!existing || now >= existing.resetAtMs) {
       buckets.set(key, { count: 1, resetAtMs: now + 60_000 });

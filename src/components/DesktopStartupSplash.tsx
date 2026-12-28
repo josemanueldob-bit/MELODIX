@@ -3,9 +3,14 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState, type AnimationEvent, type CSSProperties } from 'react';
 import { ArrowRight, Volume2 } from 'lucide-react';
-import { createIntroSoundController, type IntroSoundHandle } from '../audio/introSound';
+import {
+  createIntroSoundController,
+  INTRO_SPLASH_DURATION_MS,
+  INTRO_SPLASH_DURATION_SEC,
+  type IntroSoundHandle,
+} from '../audio/introSound';
 import { isCapacitorNative, isSmartTvDevice } from '../services/platform';
 
 interface DesktopStartupSplashProps {
@@ -15,13 +20,13 @@ interface DesktopStartupSplashProps {
 
 const SPECTRUM_BARS = [
   { delay: '0ms', height: '42%', opacity: 0.32 },
-  { delay: '90ms', height: '64%', opacity: 0.48 },
-  { delay: '170ms', height: '86%', opacity: 0.65 },
-  { delay: '60ms', height: '100%', opacity: 0.8 },
-  { delay: '140ms', height: '78%', opacity: 0.6 },
-  { delay: '60ms', height: '100%', opacity: 0.8 },
-  { delay: '170ms', height: '86%', opacity: 0.65 },
-  { delay: '90ms', height: '64%', opacity: 0.48 },
+  { delay: '150ms', height: '64%', opacity: 0.48 },
+  { delay: '300ms', height: '86%', opacity: 0.65 },
+  { delay: '150ms', height: '100%', opacity: 0.8 },
+  { delay: '0ms', height: '78%', opacity: 0.6 },
+  { delay: '150ms', height: '100%', opacity: 0.8 },
+  { delay: '300ms', height: '86%', opacity: 0.65 },
+  { delay: '150ms', height: '64%', opacity: 0.48 },
   { delay: '0ms', height: '42%', opacity: 0.32 },
 ];
 
@@ -35,19 +40,39 @@ export function DesktopStartupSplash({
   const [mounted, setMounted] = useState(true);
   const [manualExiting, setManualExiting] = useState(false);
   const [audioHintVisible, setAudioHintVisible] = useState(false);
-  const [mobileAnimReady, setMobileAnimReady] = useState(() => !isMobileOrNative);
+  const [animReady, setAnimReady] = useState(() => reducedMotion);
   const exitStartedRef = useRef(false);
+  const naturalExitRef = useRef(false);
+  const animStartedRef = useRef(reducedMotion);
   const soundRef = useRef<IntroSoundHandle | null>(null);
-  const mountedAtRef = useRef<number>(Date.now());
+  const fallbackEndTimerRef = useRef<number | null>(null);
+  const unmountTimerRef = useRef<number | null>(null);
+
+  const completeNaturalExit = useCallback(() => {
+    if (exitStartedRef.current) return;
+    exitStartedRef.current = true;
+    naturalExitRef.current = true;
+    if (fallbackEndTimerRef.current !== null) {
+      window.clearTimeout(fallbackEndTimerRef.current);
+      fallbackEndTimerRef.current = null;
+    }
+    // Keep AudioContext alive briefly so the hall reverb tail fades naturally into silence
+    soundRef.current?.releaseAfterTail();
+    setMounted(false);
+  }, []);
 
   const skipIntro = useCallback(() => {
     if (exitStartedRef.current) return;
     exitStartedRef.current = true;
+    if (fallbackEndTimerRef.current !== null) {
+      window.clearTimeout(fallbackEndTimerRef.current);
+      fallbackEndTimerRef.current = null;
+    }
     setManualExiting(true);
     soundRef.current?.stop();
-    window.setTimeout(() => {
+    unmountTimerRef.current = window.setTimeout(() => {
       setMounted(false);
-    }, 200);
+    }, 340);
   }, []);
 
   const unlockAudio = useCallback(() => {
@@ -60,44 +85,78 @@ export function DesktopStartupSplash({
     });
   }, []);
 
+  const handleContainerAnimationEnd = useCallback(
+    (e: AnimationEvent<HTMLDivElement>) => {
+      if (e.target !== e.currentTarget) return;
+      if (e.animationName === 'splashContainerFade' || e.animationName === 'mobileSplashContainer') {
+        completeNaturalExit();
+      }
+    },
+    [completeNaturalExit],
+  );
+
   useEffect(() => {
     if (!mounted) return;
     let raf1: number | null = null;
     let raf2: number | null = null;
+    let audioGraceTimer: number | null = null;
     let hintTimer: number | null = null;
-    let endTimer: number | null = null;
     let activeController: IntroSoundHandle | null = null;
     let cancelled = false;
 
+    const beginVisualTimeline = () => {
+      if (cancelled || animStartedRef.current) return;
+      animStartedRef.current = true;
+      if (audioGraceTimer !== null) {
+        window.clearTimeout(audioGraceTimer);
+        audioGraceTimer = null;
+      }
+      setAnimReady(true);
+      // Generous safety net so animationend always wins under normal rendering
+      fallbackEndTimerRef.current = window.setTimeout(() => {
+        completeNaturalExit();
+      }, INTRO_SPLASH_DURATION_MS + 380);
+    };
+
     const startIntroSequence = () => {
       if (cancelled) return;
-      mountedAtRef.current = Date.now();
-      if (isMobileOrNative) {
-        setMobileAnimReady(true);
+      if (reducedMotion) {
+        animStartedRef.current = true;
+        setAnimReady(true);
+        fallbackEndTimerRef.current = window.setTimeout(() => {
+          completeNaturalExit();
+        }, 420);
+        return;
       }
-      const shouldPlayIntroSound = !reducedMotion;
-      const controller = shouldPlayIntroSound
-        ? createIntroSoundController({ mobile: isMobileOrNative })
-        : null;
+
+      const controller = createIntroSoundController({
+        mobile: isMobileOrNative,
+        onStart: () => {
+          if (cancelled || animStartedRef.current) return;
+          // Lock the CSS keyframe timeline to the exact frame audio begins
+          beginVisualTimeline();
+        },
+      });
       activeController = controller;
       soundRef.current = controller;
 
-      hintTimer = controller
-        ? window.setTimeout(() => {
-            if (controller.isSuspended()) {
-              setAudioHintVisible(true);
-            }
-          }, 180)
-        : null;
+      // If autoplay was allowed synchronously, beginVisualTimeline already fired via onStart.
+      // Otherwise wait up to 140ms for AudioContext.resume() before starting visuals regardless.
+      if (!animStartedRef.current) {
+        audioGraceTimer = window.setTimeout(() => {
+          beginVisualTimeline();
+        }, 140);
+      }
 
-      const maxWaitMs = reducedMotion ? 300 : 3050;
-      endTimer = window.setTimeout(() => {
-        skipIntro();
-      }, maxWaitMs);
+      hintTimer = window.setTimeout(() => {
+        if (!cancelled && controller.isSuspended()) {
+          setAudioHintVisible(true);
+        }
+      }, 220);
     };
 
-    if (isMobileOrNative && !reducedMotion) {
-      // Wait for first painted frame on Android WebView so visual, timer, and sound start in lockstep
+    if (!reducedMotion) {
+      // Wait for first painted frame so visual, timer, and audio start cleanly in lockstep
       raf1 = window.requestAnimationFrame(() => {
         raf2 = window.requestAnimationFrame(startIntroSequence);
       });
@@ -117,29 +176,36 @@ export function DesktopStartupSplash({
       cancelled = true;
       if (raf1 !== null) window.cancelAnimationFrame(raf1);
       if (raf2 !== null) window.cancelAnimationFrame(raf2);
+      if (audioGraceTimer !== null) window.clearTimeout(audioGraceTimer);
       if (hintTimer !== null) window.clearTimeout(hintTimer);
-      if (endTimer !== null) window.clearTimeout(endTimer);
+      if (fallbackEndTimerRef.current !== null) {
+        window.clearTimeout(fallbackEndTimerRef.current);
+        fallbackEndTimerRef.current = null;
+      }
+      if (unmountTimerRef.current !== null) {
+        window.clearTimeout(unmountTimerRef.current);
+        unmountTimerRef.current = null;
+      }
       window.removeEventListener('keydown', onKeyDown);
-      activeController?.stop();
+      if (!naturalExitRef.current) {
+        activeController?.stop();
+      }
       soundRef.current = null;
     };
-  }, [mounted, reducedMotion, isMobileOrNative, skipIntro]);
+  }, [mounted, reducedMotion, isMobileOrNative, completeNaturalExit, skipIntro]);
 
+  // Only expedite exit in reduced-motion mode; full entrance animation always plays completely
   useEffect(() => {
-    if (!mounted || !isReady || exitStartedRef.current) return;
-    if (isMobileOrNative && !mobileAnimReady && !reducedMotion) return;
-    const elapsed = Date.now() - mountedAtRef.current;
-    const minDisplayMs = reducedMotion ? 150 : 2700;
-    const remaining = Math.max(0, minDisplayMs - elapsed);
+    if (!mounted || !reducedMotion || !isReady || exitStartedRef.current) return;
     const timer = window.setTimeout(() => {
-      skipIntro();
-    }, remaining);
+      completeNaturalExit();
+    }, 180);
     return () => window.clearTimeout(timer);
-  }, [mounted, isReady, reducedMotion, isMobileOrNative, mobileAnimReady, skipIntro]);
+  }, [mounted, reducedMotion, isReady, completeNaturalExit]);
 
   if (!mounted) return null;
 
-  const splashDuration = '2.85s';
+  const splashDuration = `${INTRO_SPLASH_DURATION_SEC}s`;
   const useMobileSplash = isMobileOrNative && !reducedMotion;
 
   return (
@@ -148,20 +214,21 @@ export function DesktopStartupSplash({
       aria-modal="true"
       aria-label="Entrada de MeloDix"
       onPointerDown={unlockAudio}
+      onAnimationEnd={handleContainerAnimationEnd}
       style={{ '--splash-duration': splashDuration, contain: 'layout style paint' } as CSSProperties}
-      className={`fixed inset-0 z-[200] flex items-center justify-center overflow-hidden bg-[#05020B] select-none transition-opacity duration-200 ${
+      className={`fixed inset-0 z-[200] flex items-center justify-center overflow-hidden bg-[#05020B] select-none ${
         manualExiting
-          ? 'opacity-0 pointer-events-none'
+          ? 'opacity-0 pointer-events-none transition-opacity duration-300 ease-out'
           : reducedMotion
             ? 'opacity-100'
-            : useMobileSplash
-              ? mobileAnimReady
+            : animReady
+              ? useMobileSplash
                 ? 'mobile-splash-container'
-                : 'opacity-100'
-              : 'splash-container-anim'
+                : 'splash-container-anim'
+              : 'opacity-100'
       }`}
     >
-      {/* Subtle radial studio depth vignette (original desktop look) */}
+      {/* Subtle radial studio depth vignette */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
@@ -172,13 +239,19 @@ export function DesktopStartupSplash({
       />
 
       {/* Acoustic pulse rings + studio horizon hairline */}
-      {!reducedMotion && useMobileSplash && mobileAnimReady && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute h-48 w-48 rounded-full border border-[#C084FC]/45 mobile-splash-ring"
-        />
+      {!reducedMotion && useMobileSplash && animReady && (
+        <>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute h-48 w-48 rounded-full border border-[#C084FC]/45 mobile-splash-ring"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute h-48 w-48 rounded-full border border-[#A855F7]/30 mobile-splash-ring-echo"
+          />
+        </>
       )}
-      {!reducedMotion && !useMobileSplash && (
+      {!reducedMotion && !useMobileSplash && animReady && (
         <>
           <div
             aria-hidden="true"
@@ -199,7 +272,11 @@ export function DesktopStartupSplash({
       <div
         aria-hidden="true"
         className={`pointer-events-none absolute h-[360px] w-[360px] sm:h-[520px] sm:w-[520px] rounded-full ${
-          reducedMotion || useMobileSplash ? 'opacity-60' : 'splash-glow-anim'
+          reducedMotion || useMobileSplash
+            ? 'opacity-60'
+            : animReady
+              ? 'splash-glow-anim'
+              : 'opacity-0'
         }`}
         style={{
           background:
@@ -207,8 +284,8 @@ export function DesktopStartupSplash({
         }}
       />
 
-      {/* Symmetrical fine harmonic lines breathing gently behind the emblem (desktop) */}
-      {!reducedMotion && !useMobileSplash && (
+      {/* Symmetrical fine harmonic lines breathing in 100 BPM behind the emblem (desktop) */}
+      {!reducedMotion && !useMobileSplash && animReady && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute flex items-center justify-center gap-3 sm:gap-4 h-36 sm:h-44 splash-spectrum-stage"
@@ -261,11 +338,13 @@ export function DesktopStartupSplash({
           className={`relative w-36 h-[120px] sm:w-52 sm:h-42 lg:w-60 lg:h-48 flex items-center justify-center ${
             reducedMotion
               ? ''
-              : useMobileSplash
-                ? mobileAnimReady
+              : animReady
+                ? useMobileSplash
                   ? 'mobile-splash-m'
-                  : 'opacity-75 scale-[0.92]'
-                : 'splash-m-stage'
+                  : 'splash-m-stage'
+                : useMobileSplash
+                  ? 'opacity-75 scale-[0.91]'
+                  : 'opacity-0 scale-[0.9]'
           }`}
         >
           <svg
@@ -306,12 +385,12 @@ export function DesktopStartupSplash({
                 stroke="#E9D5FF"
                 strokeWidth="2.2"
                 strokeLinejoin="round"
-                className={reducedMotion ? 'opacity-0' : 'splash-m-stroke'}
+                className={reducedMotion || !animReady ? 'opacity-0' : 'splash-m-stroke'}
               />
             )}
 
             {/* Unified architectural M body — always painted immediately on mobile */}
-            <g className={reducedMotion || useMobileSplash ? '' : 'splash-m-fill'}>
+            <g className={reducedMotion || useMobileSplash ? '' : animReady ? 'splash-m-fill' : 'opacity-0'}>
               <path
                 d="M16 178 L42 22 L120 96 L198 22 L224 178 L190 178 L174 84 L120 138 L66 84 L50 178 Z"
                 fill="url(#mUnifiedBody)"
@@ -335,7 +414,7 @@ export function DesktopStartupSplash({
               />
 
               {/* Specular light sweep gliding smoothly across the unified M (desktop) */}
-              {!reducedMotion && !useMobileSplash && (
+              {!reducedMotion && !useMobileSplash && animReady && (
                 <g clipPath="url(#mShapeClip)">
                   <rect
                     x="-120"
@@ -356,11 +435,11 @@ export function DesktopStartupSplash({
           className={`mt-5 flex items-center justify-center text-center ${
             reducedMotion
               ? 'opacity-100'
-              : useMobileSplash
-                ? mobileAnimReady
+              : animReady
+                ? useMobileSplash
                   ? 'mobile-splash-wordmark'
-                  : 'opacity-0'
-                : 'splash-wordmark-anim'
+                  : 'splash-wordmark-anim'
+                : 'opacity-0'
           }`}
         >
           <span className="font-display text-2xl sm:text-3xl font-bold tracking-[0.24em] text-[#F5F3FF]">

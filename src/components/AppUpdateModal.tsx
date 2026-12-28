@@ -201,6 +201,8 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
     let cancelled = false;
     let regRef: ServiceWorkerRegistration | null = null;
     let onUpdateFound: (() => void) | null = null;
+    let installingRef: ServiceWorker | null = null;
+    let onInstallingStateChange: (() => void) | null = null;
 
     try {
       const sw = navigator.serviceWorker;
@@ -218,11 +220,16 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
           onUpdateFound = () => {
             const installing = reg.installing;
             if (!installing) return;
-            installing.addEventListener('statechange', () => {
+            if (installingRef && onInstallingStateChange) {
+              installingRef.removeEventListener('statechange', onInstallingStateChange);
+            }
+            installingRef = installing;
+            onInstallingStateChange = () => {
               if (!cancelled && installing.state === 'installed' && sw.controller) {
                 setWaitingWorker(installing);
               }
-            });
+            };
+            installing.addEventListener('statechange', onInstallingStateChange);
           };
           reg.addEventListener('updatefound', onUpdateFound);
           void reg.update().catch(() => {});
@@ -239,6 +246,9 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
       try {
         if (regRef && onUpdateFound) {
           regRef.removeEventListener('updatefound', onUpdateFound);
+        }
+        if (installingRef && onInstallingStateChange) {
+          installingRef.removeEventListener('statechange', onInstallingStateChange);
         }
       } catch {
         // Ignore cleanup errors
@@ -283,7 +293,12 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
     setApplyingSw(true);
     setStatusTone('info');
     setActionStatus('Instalando actualización y reiniciando MeloDix...');
+    let fallbackTimer: number | null = null;
     const reloadOnSwitch = () => {
+      if (fallbackTimer !== null) {
+        window.clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
       window.location.reload();
     };
     try {
@@ -296,9 +311,15 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
     } catch {
       // Reload fallback runs right below
     }
-    window.setTimeout(() => {
-      window.location.reload();
-    }, 1500);
+    fallbackTimer = window.setTimeout(() => {
+      fallbackTimer = null;
+      if (worker.state === 'activated' || worker.state === 'redundant') {
+        window.location.reload();
+      } else {
+        setApplyingSw(false);
+        setActionStatus('La actualización tardó más de lo normal. Recarga la página para aplicarla.');
+      }
+    }, 3500);
   };
 
   const handleWebCheckAndUpdate = async () => {
@@ -318,13 +339,18 @@ export function AppUpdateModal({ reducedMotion = false, onOpenDownloads }: AppUp
           if (reg.installing) {
             const installing = reg.installing;
             await new Promise<void>((resolve) => {
-              const timeout = window.setTimeout(resolve, 4500);
-              installing.addEventListener('statechange', () => {
+              const onState = () => {
                 if (installing.state === 'installed' || installing.state === 'redundant') {
                   window.clearTimeout(timeout);
+                  installing.removeEventListener('statechange', onState);
                   resolve();
                 }
-              });
+              };
+              const timeout = window.setTimeout(() => {
+                installing.removeEventListener('statechange', onState);
+                resolve();
+              }, 4500);
+              installing.addEventListener('statechange', onState);
             });
             if (reg.waiting) {
               setWaitingWorker(reg.waiting);

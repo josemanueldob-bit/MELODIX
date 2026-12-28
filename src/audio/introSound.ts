@@ -3,15 +3,33 @@
  * Copyright (C) 2026 Colaboradores de MeloDix
  */
 
+export const INTRO_SPLASH_DURATION_SEC = 3.6;
+export const INTRO_SPLASH_DURATION_MS = INTRO_SPLASH_DURATION_SEC * 1000;
+
 export interface IntroSoundHandle {
   isSuspended: () => boolean;
+  hasStarted: () => boolean;
   resumeAndPlay: () => Promise<boolean>;
+  releaseAfterTail: () => void;
   stop: () => void;
 }
 
 export interface IntroSoundOptions {
   mobile?: boolean;
+  onStart?: () => void;
 }
+
+// 100 BPM musical grid aligned 1:1 with CSS keyframes (3.60s total = 6 beats)
+const BEAT_SEC = 0.6;
+const CUE_BREATH_START = 0.0;          // 0.00%
+const CUE_PICKUP_TU = BEAT_SEC * 0.5;  // 0.30s (8.33%) — upbeat "tu-"
+const CUE_ANCHOR_DUM = BEAT_SEC * 1.0; // 0.60s (16.67%) — Beat 1 "DUM"
+const CUE_RING_ECHO = BEAT_SEC * 1.5;  // 0.90s (25.00%) — Beat 1.5 echo
+const CUE_SHEEN_BEAT = BEAT_SEC * 2.0; // 1.20s (33.33%) — Beat 2 sheen & chimes
+const CUE_PEAK_BEAT = BEAT_SEC * 3.0;  // 1.80s (50.00%) — Beat 3 harmonic peak
+const CUE_FADE_BEAT = BEAT_SEC * 4.0;  // 2.40s (66.67%) — Beat 4 dissolve sweep
+const CUE_CLOSE_SWEEP_DUR = BEAT_SEC * 2.0; // 1.20s (2.40s -> 3.60s)
+const STEP_16TH = BEAT_SEC * 0.25;     // 0.15s
 
 /**
  * Generates a damped stereo scoring-stage impulse response with a short
@@ -112,12 +130,12 @@ function scheduleStereoAirSweep(
   filter.type = 'bandpass';
   filter.Q.setValueAtTime(1.05, startAt);
   filter.frequency.setValueAtTime(fromHz, startAt);
-  filter.frequency.exponentialRampToValueAtTime(peakHz, startAt + durationSec * 0.36);
+  filter.frequency.exponentialRampToValueAtTime(peakHz, startAt + durationSec * 0.38);
   filter.frequency.exponentialRampToValueAtTime(toHz, startAt + durationSec * 0.96);
 
   const g = ctx.createGain();
   g.gain.setValueAtTime(0.0001, startAt);
-  g.gain.linearRampToValueAtTime(peakGain, startAt + durationSec * 0.28);
+  g.gain.linearRampToValueAtTime(peakGain, startAt + durationSec * 0.3);
   g.gain.exponentialRampToValueAtTime(0.0001, startAt + durationSec * 0.98);
 
   src.connect(filter);
@@ -136,7 +154,7 @@ function scheduleGlassHarmonic(
   peakGain: number,
   pan: number,
 ): void {
-  // Fundamental + faint fifth/octave sparkle using pure sine partials
+  // Fundamental + faint octave sparkle using pure sine partials
   const oscMain = ctx.createOscillator();
   const oscOver = ctx.createOscillator();
   oscMain.type = 'sine';
@@ -146,7 +164,7 @@ function scheduleGlassHarmonic(
 
   const mainGain = ctx.createGain();
   mainGain.gain.setValueAtTime(0.0001, startAt);
-  mainGain.gain.linearRampToValueAtTime(peakGain, startAt + 0.045);
+  mainGain.gain.linearRampToValueAtTime(peakGain, startAt + 0.04);
   mainGain.gain.exponentialRampToValueAtTime(0.0001, startAt + durationSec);
 
   const overGain = ctx.createGain();
@@ -166,12 +184,11 @@ function scheduleGlassHarmonic(
 }
 
 /**
- * Mobile studio sonic logo tuned for small speakers:
- * removes sub-bass rattle, adds upper bass harmonics so the "tu-DUM" reads
- * cleanly on phones, and tops with a warm stereo glass shimmer.
+ * Mobile studio sonic logo tuned for small speakers on the exact 100 BPM / 3.60s grid:
+ * 0.30s upbeat "tu-" -> 0.60s Eadd9 anchor "DUM" -> 1.20/1.35/1.50s chimes -> 2.40-3.60s silk sweep.
  */
 function scheduleMobileStudioSting(ctx: AudioContext, masterOut: GainNode): void {
-  const now = ctx.currentTime;
+  const now = ctx.currentTime + 0.015;
 
   const hp = ctx.createBiquadFilter();
   hp.type = 'highpass';
@@ -187,9 +204,9 @@ function scheduleMobileStudioSting(ctx: AudioContext, masterOut: GainNode): void
   warmth.curve = createWarmSaturationCurve(1.65);
 
   const reverb = ctx.createConvolver();
-  reverb.buffer = createStudioReverbBuffer(ctx, 1.25, 0.016, 0.68);
+  reverb.buffer = createStudioReverbBuffer(ctx, 1.35, 0.016, 0.68);
   const wetGain = ctx.createGain();
-  wetGain.gain.setValueAtTime(0.26, now);
+  wetGain.gain.setValueAtTime(0.28, now);
 
   const dryBus = ctx.createGain();
   dryBus.gain.setValueAtTime(0.86, now);
@@ -202,29 +219,32 @@ function scheduleMobileStudioSting(ctx: AudioContext, masterOut: GainNode): void
   hp.connect(lp);
   lp.connect(masterOut);
 
-  // Beat 1: clean woody pickup ("tu-") synced with SVG outline start
-  const t1 = now + 0.06;
+  // Soft opening breath rising into the pickup & Beat 1
+  scheduleStereoAirSweep(ctx, dryBus, now + CUE_BREATH_START, CUE_ANCHOR_DUM, 0.036, 260, 980, 420);
+
+  // Upbeat (0.30s): clean woody pickup ("tu-") synced with emblem lean-in
+  const t1 = now + CUE_PICKUP_TU;
   const pick = ctx.createOscillator();
   const pickGain = ctx.createGain();
   pick.type = 'triangle';
   pick.frequency.setValueAtTime(196, t1); // G3
-  pick.frequency.exponentialRampToValueAtTime(164.81, t1 + 0.16); // E3
+  pick.frequency.exponentialRampToValueAtTime(164.81, t1 + 0.22); // E3
   pickGain.gain.setValueAtTime(0.0001, t1);
   pickGain.gain.linearRampToValueAtTime(0.22, t1 + 0.018);
-  pickGain.gain.exponentialRampToValueAtTime(0.0001, t1 + 0.34);
+  pickGain.gain.exponentialRampToValueAtTime(0.0001, t1 + 0.29);
   pick.connect(pickGain);
   pickGain.connect(dryBus);
   pick.start(t1);
-  pick.stop(t1 + 0.38);
+  pick.stop(t1 + 0.34);
 
-  // Beat 2: warm E-major-9 anchor ("-DUM") with audible second harmonic
-  const t2 = now + 0.32;
+  // Beat 1 (0.60s): warm Eadd9 anchor ("-DUM") synced to emblem lock + Ring 1
+  const t2 = now + CUE_ANCHOR_DUM;
   const chord: Array<{ freq: number; at: number; dur: number; peak: number; wave: OscillatorType; pan: number }> = [
-    { freq: 164.81, at: 0, dur: 1.85, peak: 0.24, wave: 'triangle', pan: 0 },      // E3 body
-    { freq: 246.94, at: 0, dur: 1.9, peak: 0.16, wave: 'sine', pan: -0.25 },       // B3 fifth
-    { freq: 329.63, at: 0.02, dur: 1.95, peak: 0.14, wave: 'sine', pan: 0.25 },    // E4 octave
-    { freq: 415.3, at: 0.06, dur: 1.85, peak: 0.095, wave: 'sine', pan: -0.35 },   // G#4 major third
-    { freq: 369.99, at: 0.11, dur: 1.85, peak: 0.075, wave: 'sine', pan: 0.35 },   // F#4 ninth
+    { freq: 164.81, at: 0, dur: 2.35, peak: 0.25, wave: 'triangle', pan: 0 },      // E3 body
+    { freq: 246.94, at: 0, dur: 2.4, peak: 0.16, wave: 'sine', pan: -0.25 },       // B3 fifth
+    { freq: 329.63, at: 0.02, dur: 2.45, peak: 0.14, wave: 'sine', pan: 0.25 },    // E4 octave
+    { freq: 415.3, at: 0.05, dur: 2.35, peak: 0.095, wave: 'sine', pan: -0.35 },   // G#4 major third
+    { freq: 369.99, at: 0.09, dur: 2.35, peak: 0.078, wave: 'sine', pan: 0.35 },   // F#4 ninth
   ];
 
   for (const n of chord) {
@@ -242,22 +262,26 @@ function scheduleMobileStudioSting(ctx: AudioContext, masterOut: GainNode): void
     osc.stop(start + n.dur + 0.06);
   }
 
-  // Light-beam glass shimmer synced to the M sheen sweep (~0.68s)
-  scheduleGlassHarmonic(ctx, dryBus, 659.25, now + 0.66, 1.55, 0.055, -0.3);  // E5
-  scheduleGlassHarmonic(ctx, dryBus, 739.99, now + 0.78, 1.5, 0.048, 0.3);    // F#5
-  scheduleGlassHarmonic(ctx, dryBus, 987.77, now + 0.9, 1.45, 0.04, 0.05);    // B5
+  // Beat 2 (1.20s, 1.35s, 1.50s): strict 16th-note rising glass chimes synced with wordmark reveal & Ring 2
+  scheduleGlassHarmonic(ctx, dryBus, 659.25, now + CUE_SHEEN_BEAT, 1.85, 0.054, -0.3);                  // E5
+  scheduleGlassHarmonic(ctx, dryBus, 739.99, now + CUE_SHEEN_BEAT + STEP_16TH, 1.8, 0.048, 0.3);        // F#5
+  scheduleGlassHarmonic(ctx, dryBus, 987.77, now + CUE_SHEEN_BEAT + STEP_16TH * 2, 1.75, 0.042, 0.04);  // B5
 
-  // Gentle closing silk sweep fading into app reveal
-  scheduleStereoAirSweep(ctx, dryBus, now + 1.58, 1.15, 0.055, 320, 1450, 340);
+  // Beat 3 (1.80s): delicate harmonic peak bloom synced with emblem breath
+  scheduleGlassHarmonic(ctx, dryBus, 1318.51, now + CUE_PEAK_BEAT, 1.45, 0.022, 0);                     // E6
+
+  // Beat 4 -> Beat 6 (2.40s -> 3.60s): silk closing sweep synced with dissolve
+  scheduleStereoAirSweep(ctx, dryBus, now + CUE_FADE_BEAT, CUE_CLOSE_SWEEP_DUR, 0.055, 320, 1450, 320);
 }
 
 /**
- * Desktop / full-range studio sonic logo synced to the 2.85s M emblem entrance:
- * punchy two-beat sub impact, wide stereo analog Eadd9 pad swell, delicate
- * sheen harmonics, scoring-stage reverb, and silky stereo transition sweep.
+ * Desktop / full-range studio sonic logo on the exact 100 BPM / 3.60s musical grid:
+ * 0.00s breath -> 0.30s pickup "tu-" -> 0.60s sub anchor "DUM" + Eadd9 pad ->
+ * 0.90s pulse echo -> 1.20-1.65s 16th-note sheen arpeggio -> 1.80s peak bloom ->
+ * 2.40-3.60s stereo dissolve sweep + natural hall reverb tail.
  */
 function scheduleDesktopStudioSting(ctx: AudioContext, masterOut: GainNode): void {
-  const now = ctx.currentTime;
+  const now = ctx.currentTime + 0.015;
 
   // Clean low-cut to remove inaudible DC rumble
   const dcCut = ctx.createBiquadFilter();
@@ -275,7 +299,7 @@ function scheduleDesktopStudioSting(ctx: AudioContext, masterOut: GainNode): voi
   airShelf.connect(masterOut);
 
   const convolver = ctx.createConvolver();
-  convolver.buffer = createStudioReverbBuffer(ctx, 2.05, 0.024, 0.62);
+  convolver.buffer = createStudioReverbBuffer(ctx, 2.0, 0.024, 0.62);
   const wetGain = ctx.createGain();
   wetGain.gain.setValueAtTime(0.36, now);
   convolver.connect(wetGain);
@@ -286,81 +310,96 @@ function scheduleDesktopStudioSting(ctx: AudioContext, masterOut: GainNode): voi
   dryBus.connect(dcCut);
   dryBus.connect(convolver);
 
-  // Soft opening breath as the M vector stroke starts drawing
-  scheduleStereoAirSweep(ctx, dryBus, now + 0.02, 0.56, 0.055, 190, 920, 360);
+  // Beat 0 -> Beat 1 (0.00s -> 0.60s): soft opening breath as M outline draws in
+  scheduleStereoAirSweep(ctx, dryBus, now + CUE_BREATH_START, CUE_ANCHOR_DUM, 0.055, 190, 920, 360);
 
-  // Beat 1 (t = 0.06s): Tight cinema sub-pickup ("tu-")
-  const beat1 = now + 0.06;
+  // Upbeat (0.30s): tight cinema sub-pickup ("tu-") exactly half a beat before Beat 1
+  const beatPickup = now + CUE_PICKUP_TU;
   const sub1 = ctx.createOscillator();
   const sub1Harm = ctx.createOscillator();
   const sub1Gain = ctx.createGain();
   sub1.type = 'sine';
   sub1Harm.type = 'triangle';
-  sub1.frequency.setValueAtTime(102, beat1);
-  sub1.frequency.exponentialRampToValueAtTime(49, beat1 + 0.16);
-  sub1Harm.frequency.setValueAtTime(204, beat1);
-  sub1Harm.frequency.exponentialRampToValueAtTime(98, beat1 + 0.14);
+  sub1.frequency.setValueAtTime(102, beatPickup);
+  sub1.frequency.exponentialRampToValueAtTime(49, beatPickup + 0.18);
+  sub1Harm.frequency.setValueAtTime(204, beatPickup);
+  sub1Harm.frequency.exponentialRampToValueAtTime(98, beatPickup + 0.16);
 
   const sub1HarmGain = ctx.createGain();
-  sub1HarmGain.gain.setValueAtTime(0.16, beat1);
+  sub1HarmGain.gain.setValueAtTime(0.16, beatPickup);
 
-  sub1Gain.gain.setValueAtTime(0.0001, beat1);
-  sub1Gain.gain.linearRampToValueAtTime(0.44, beat1 + 0.012);
-  sub1Gain.gain.exponentialRampToValueAtTime(0.0001, beat1 + 0.28);
+  sub1Gain.gain.setValueAtTime(0.0001, beatPickup);
+  sub1Gain.gain.linearRampToValueAtTime(0.44, beatPickup + 0.014);
+  sub1Gain.gain.exponentialRampToValueAtTime(0.0001, beatPickup + 0.28);
 
   sub1.connect(sub1Gain);
   sub1Harm.connect(sub1HarmGain);
   sub1HarmGain.connect(sub1Gain);
   sub1Gain.connect(dryBus);
-  sub1.start(beat1);
-  sub1Harm.start(beat1);
-  sub1.stop(beat1 + 0.32);
-  sub1Harm.stop(beat1 + 0.3);
+  sub1.start(beatPickup);
+  sub1Harm.start(beatPickup);
+  sub1.stop(beatPickup + 0.32);
+  sub1Harm.stop(beatPickup + 0.3);
 
-  // Beat 2 (t = 0.33s): Deep resonant anchor ("-DUM", E1 + subtle E2 warmth)
-  const beat2 = now + 0.33;
+  // Beat 1 (0.60s): deep resonant anchor ("-DUM", E1 + subtle E2 warmth) synced with M lock + Ring 1
+  const beat1 = now + CUE_ANCHOR_DUM;
   const sub2 = ctx.createOscillator();
   const sub2Body = ctx.createOscillator();
   const sub2Gain = ctx.createGain();
   const sub2BodyGain = ctx.createGain();
   sub2.type = 'sine';
   sub2Body.type = 'triangle';
-  sub2.frequency.setValueAtTime(86, beat2);
-  sub2.frequency.exponentialRampToValueAtTime(41.2, beat2 + 0.2); // E1
-  sub2Body.frequency.setValueAtTime(164.81, beat2);
-  sub2Body.frequency.exponentialRampToValueAtTime(82.41, beat2 + 0.22); // E2
+  sub2.frequency.setValueAtTime(86, beat1);
+  sub2.frequency.exponentialRampToValueAtTime(41.2, beat1 + 0.22); // E1
+  sub2Body.frequency.setValueAtTime(164.81, beat1);
+  sub2Body.frequency.exponentialRampToValueAtTime(82.41, beat1 + 0.24); // E2
 
-  sub2BodyGain.gain.setValueAtTime(0.22, beat2);
+  sub2BodyGain.gain.setValueAtTime(0.22, beat1);
 
-  sub2Gain.gain.setValueAtTime(0.0001, beat2);
-  sub2Gain.gain.linearRampToValueAtTime(0.56, beat2 + 0.016);
-  sub2Gain.gain.exponentialRampToValueAtTime(0.0001, beat2 + 1.85);
+  sub2Gain.gain.setValueAtTime(0.0001, beat1);
+  sub2Gain.gain.linearRampToValueAtTime(0.56, beat1 + 0.018);
+  sub2Gain.gain.exponentialRampToValueAtTime(0.0001, beat1 + 2.3);
 
   sub2.connect(sub2Gain);
   sub2Body.connect(sub2BodyGain);
   sub2BodyGain.connect(sub2Gain);
   sub2Gain.connect(dryBus);
-  sub2.start(beat2);
-  sub2Body.start(beat2);
-  sub2.stop(beat2 + 1.92);
-  sub2Body.stop(beat2 + 1.9);
+  sub2.start(beat1);
+  sub2Body.start(beat1);
+  sub2.stop(beat1 + 2.38);
+  sub2Body.stop(beat1 + 2.36);
 
-  // Wide stereo analog Eadd9 pad swell (E2, B2, E3, G#3, B3, F#4)
+  // Beat 1.5 (0.90s): subtle low-mid echo pulse synced with Pulse Ring 2
+  const beatEcho = now + CUE_RING_ECHO;
+  const echoOsc = ctx.createOscillator();
+  const echoGain = ctx.createGain();
+  echoOsc.type = 'sine';
+  echoOsc.frequency.setValueAtTime(123.47, beatEcho); // B2 fifth echo
+  echoGain.gain.setValueAtTime(0.0001, beatEcho);
+  echoGain.gain.linearRampToValueAtTime(0.095, beatEcho + 0.03);
+  echoGain.gain.exponentialRampToValueAtTime(0.0001, beatEcho + 0.9);
+  echoOsc.connect(echoGain);
+  echoGain.connect(dryBus);
+  echoOsc.start(beatEcho);
+  echoOsc.stop(beatEcho + 0.95);
+
+  // Wide stereo analog Eadd9 pad swell (peaks cleanly into Beat 3 = 1.80s)
   const chordFilter = ctx.createBiquadFilter();
   chordFilter.type = 'lowpass';
-  chordFilter.Q.setValueAtTime(1.15, beat2);
-  chordFilter.frequency.setValueAtTime(210, beat2);
-  chordFilter.frequency.exponentialRampToValueAtTime(2650, beat2 + 0.52);
-  chordFilter.frequency.exponentialRampToValueAtTime(620, beat2 + 2.15);
+  chordFilter.Q.setValueAtTime(1.15, beat1);
+  chordFilter.frequency.setValueAtTime(210, beat1);
+  chordFilter.frequency.exponentialRampToValueAtTime(2750, now + CUE_PEAK_BEAT);
+  chordFilter.frequency.exponentialRampToValueAtTime(540, now + CUE_FADE_BEAT + CUE_CLOSE_SWEEP_DUR);
 
   const shaper = ctx.createWaveShaper();
   shaper.curve = createWarmSaturationCurve(2.2);
   shaper.oversample = '2x';
 
   const chordGain = ctx.createGain();
-  chordGain.gain.setValueAtTime(0.0001, beat2);
-  chordGain.gain.linearRampToValueAtTime(0.22, beat2 + 0.09);
-  chordGain.gain.exponentialRampToValueAtTime(0.0001, beat2 + 2.28);
+  chordGain.gain.setValueAtTime(0.0001, beat1);
+  chordGain.gain.linearRampToValueAtTime(0.22, beat1 + 0.12);
+  chordGain.gain.linearRampToValueAtTime(0.2, now + CUE_PEAK_BEAT);
+  chordGain.gain.exponentialRampToValueAtTime(0.0001, now + CUE_FADE_BEAT + CUE_CLOSE_SWEEP_DUR + 0.15);
 
   chordFilter.connect(shaper);
   shaper.connect(chordGain);
@@ -375,27 +414,31 @@ function scheduleDesktopStudioSting(ctx: AudioContext, masterOut: GainNode): voi
     { freq: 369.99, wave: 'sawtooth', gain: 0.072, detune: 5, pan: 0.62 },   // F#4
   ];
 
+  const padEnd = now + CUE_FADE_BEAT + CUE_CLOSE_SWEEP_DUR + 0.22;
   for (const v of voices) {
     const osc = ctx.createOscillator();
     osc.type = v.wave;
-    osc.frequency.setValueAtTime(v.freq, beat2);
-    osc.detune.setValueAtTime(v.detune, beat2);
+    osc.frequency.setValueAtTime(v.freq, beat1);
+    osc.detune.setValueAtTime(v.detune, beat1);
     const vg = ctx.createGain();
-    vg.gain.setValueAtTime(v.gain, beat2);
+    vg.gain.setValueAtTime(v.gain, beat1);
     osc.connect(vg);
     connectPanned(ctx, vg, chordFilter, v.pan);
-    osc.start(beat2);
-    osc.stop(beat2 + 2.34);
+    osc.start(beat1);
+    osc.stop(padEnd);
   }
 
-  // Crystalline harmonic shimmer synced to the specular sheen crossing the M (~0.68s)
-  scheduleGlassHarmonic(ctx, dryBus, 493.88, now + 0.64, 1.75, 0.055, -0.4); // B4
-  scheduleGlassHarmonic(ctx, dryBus, 659.25, now + 0.74, 1.7, 0.06, 0.35);   // E5
-  scheduleGlassHarmonic(ctx, dryBus, 739.99, now + 0.86, 1.65, 0.048, -0.2); // F#5
-  scheduleGlassHarmonic(ctx, dryBus, 987.77, now + 0.98, 1.55, 0.036, 0.45); // B5
+  // Beat 2 (1.20s -> 1.65s): strict 16th-note crystalline arpeggio synced with specular sheen crossing the M
+  scheduleGlassHarmonic(ctx, dryBus, 493.88, now + CUE_SHEEN_BEAT, 1.95, 0.056, -0.4);                 // B4
+  scheduleGlassHarmonic(ctx, dryBus, 659.25, now + CUE_SHEEN_BEAT + STEP_16TH, 1.9, 0.06, 0.35);         // E5
+  scheduleGlassHarmonic(ctx, dryBus, 739.99, now + CUE_SHEEN_BEAT + STEP_16TH * 2, 1.85, 0.05, -0.2);    // F#5
+  scheduleGlassHarmonic(ctx, dryBus, 987.77, now + CUE_SHEEN_BEAT + STEP_16TH * 3, 1.75, 0.04, 0.45);    // B5
 
-  // Closing silky stereo sweep synced with the 2.85s dissolve into the app
-  scheduleStereoAirSweep(ctx, dryBus, now + 1.58, 1.24, 0.095, 250, 1480, 290);
+  // Beat 3 (1.80s): delicate harmonic air bell at full bloom peak
+  scheduleGlassHarmonic(ctx, dryBus, 1318.51, now + CUE_PEAK_BEAT, 1.6, 0.024, 0);                       // E6
+
+  // Beat 4 -> Beat 6 (2.40s -> 3.60s): closing silky stereo sweep synced with full dissolve into app
+  scheduleStereoAirSweep(ctx, dryBus, now + CUE_FADE_BEAT, CUE_CLOSE_SWEEP_DUR, 0.095, 250, 1480, 280);
 }
 
 export function createIntroSoundController(options: IntroSoundOptions = {}): IntroSoundHandle {
@@ -404,9 +447,10 @@ export function createIntroSoundController(options: IntroSoundOptions = {}): Int
   let masterOut: GainNode | null = null;
   let hasPlayed = false;
   let stopped = false;
+  let released = false;
 
   const ensureContext = () => {
-    if (stopped) return null;
+    if (stopped || released) return null;
     if (ctx) return ctx;
     const AudioCtx =
       window.AudioContext ||
@@ -430,7 +474,7 @@ export function createIntroSoundController(options: IntroSoundOptions = {}): Int
   };
 
   const triggerPlayIfRunning = (): boolean => {
-    if (stopped || hasPlayed || !ctx || !masterOut) return false;
+    if (stopped || released || hasPlayed || !ctx || !masterOut) return false;
     if (ctx.state !== 'running') return false;
     hasPlayed = true;
     if (isMobile) {
@@ -438,6 +482,7 @@ export function createIntroSoundController(options: IntroSoundOptions = {}): Int
     } else {
       scheduleDesktopStudioSting(ctx, masterOut);
     }
+    options.onStart?.();
     return true;
   };
 
@@ -458,6 +503,7 @@ export function createIntroSoundController(options: IntroSoundOptions = {}): Int
 
   return {
     isSuspended: () => Boolean(ctx && ctx.state === 'suspended' && !hasPlayed),
+    hasStarted: () => hasPlayed,
     resumeAndPlay: async () => {
       try {
         const c = ensureContext();
@@ -470,25 +516,47 @@ export function createIntroSoundController(options: IntroSoundOptions = {}): Int
         return false;
       }
     },
-    stop: () => {
-      stopped = true;
-      if (ctx && masterOut) {
-        try {
-          const now = ctx.currentTime;
-          const safeCurrent = Math.max(0.0001, masterOut.gain.value);
-          masterOut.gain.cancelScheduledValues(now);
-          masterOut.gain.setValueAtTime(safeCurrent, now);
-          masterOut.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
-          const ref = ctx;
-          window.setTimeout(() => {
-            void ref.close().catch(() => {});
-          }, 220);
-        } catch {
-          void ctx.close().catch(() => {});
-        }
-      }
+    releaseAfterTail: () => {
+      if (stopped || released) return;
+      released = true;
+      const ref = ctx;
       ctx = null;
       masterOut = null;
+      if (!ref) return;
+      const tailMs = hasPlayed ? (isMobile ? 1400 : 2100) : 100;
+      window.setTimeout(() => {
+        void ref.close().catch(() => {});
+      }, tailMs);
+    },
+    stop: () => {
+      if (stopped || released) return;
+      stopped = true;
+      const ref = ctx;
+      const gainNode = masterOut;
+      ctx = null;
+      masterOut = null;
+      if (!ref) return;
+      if (gainNode) {
+        try {
+          const now = ref.currentTime;
+          const param = gainNode.gain as AudioParam & { cancelAndHoldAtTime?: (t: number) => void };
+          if (typeof param.cancelAndHoldAtTime === 'function') {
+            param.cancelAndHoldAtTime(now);
+          } else {
+            const safeCurrent = Math.max(0.0001, Math.min(1, param.value));
+            param.cancelScheduledValues(now);
+            param.setValueAtTime(safeCurrent, now);
+          }
+          param.linearRampToValueAtTime(0.0001, now + 0.28);
+          window.setTimeout(() => {
+            void ref.close().catch(() => {});
+          }, 340);
+          return;
+        } catch {
+          // Fall through to direct close
+        }
+      }
+      void ref.close().catch(() => {});
     },
   };
 }

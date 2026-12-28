@@ -87,7 +87,7 @@ service cloud.firestore {
         && (!('canonicalId' in t) || (t.canonicalId is string && t.canonicalId.size() <= 128))
         && (!('artistBrowseId' in t) || (t.artistBrowseId is string && t.artistBrowseId.size() <= 120))
         && (!('coverUrl' in t) || isSafeUrlOrEmpty(t.coverUrl, 600))
-        && (!('streamUrl' in t) || isSafeUrlOrEmpty(t.streamUrl, 800))
+        && (!('streamUrl' in t) || isSafeUrlOrEmpty(t.streamUrl, 2048))
         && (!('ytVideoId' in t) || (t.ytVideoId is string && t.ytVideoId.size() <= 40))
         && (!('streamProvider' in t) || (t.streamProvider is string && t.streamProvider.size() <= 40))
         && (!('isPreview' in t) || t.isPreview is bool)
@@ -332,7 +332,7 @@ service cloud.firestore {
         && data.updatedAt is timestamp
         && (!('artistBrowseId' in data) || (data.artistBrowseId is string && data.artistBrowseId.size() <= 120))
         && (!('coverUrl' in data) || isSafeUrlOrEmpty(data.coverUrl, 600))
-        && (!('streamUrl' in data) || isSafeUrlOrEmpty(data.streamUrl, 800))
+        && (!('streamUrl' in data) || isSafeUrlOrEmpty(data.streamUrl, 2048))
         && (!('ytVideoId' in data) || (data.ytVideoId is string && data.ytVideoId.size() <= 40));
     }
 

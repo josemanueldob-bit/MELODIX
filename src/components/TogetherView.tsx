@@ -85,7 +85,6 @@ import {
   subscribeSharedPlaylists,
   subscribeTogetherRooms,
   updateRoomPermissions,
-  updateRoomPlaybackState,
   updateRoomPresence,
   updateSharedPlaylistMemberRole,
   updateSharedPlaylistSettings,
@@ -107,7 +106,6 @@ interface TogetherViewProps {
   personalPlaylists: Playlist[];
   favoriteIds: string[];
   currentTrack: Track | null;
-  isPlaying: boolean;
   currentTimeSec?: number;
   activeSyncedRoomId: string | null;
   incomingInvites: TogetherInviteRecord[];
@@ -175,7 +173,6 @@ export function TogetherView({
   personalPlaylists,
   favoriteIds,
   currentTrack,
-  isPlaying,
   currentTimeSec: currentTimeSecProp,
   activeSyncedRoomId,
   incomingInvites,

@@ -179,7 +179,10 @@ import {
   getOfflineTrackIds,
   getOfflineTrackPlayback,
   getOfflineTracksList,
+  getWifiSyncPlaylistIds,
   hasOfflineTrack,
+  removeOfflineTrack,
+  setActiveOfflineTrackId,
   subscribeOfflineCache,
   type OfflineAlbumProgress,
 } from './services/offlineCache';
@@ -190,6 +193,7 @@ import {
   getTempCachedAudioUrlSync,
   hasTempCachedTrack,
   loadAutoCacheFavoritesWifi,
+  setActiveTempTrackId,
   warmTempCacheBlobsFromDisk,
 } from './services/tempAudioCache';
 import {
@@ -250,7 +254,6 @@ import {
   addTrackToPlaylist,
   clampEqGain,
   createPlaylistRecord,
-  detectEqPreset,
   formatDuration,
   getFilteredTracks,
   getPresetGains,
@@ -649,6 +652,9 @@ export default function App() {
     getOfflineStorageSummary(),
   );
   const [offlineIds, setOfflineIds] = useState<Set<string>>(() => new Set(getOfflineTrackIds()));
+  const [wifiSyncIdsKey, setWifiSyncIdsKey] = useState<string>(() =>
+    getWifiSyncPlaylistIds().join('|'),
+  );
   const [localPlaylistCovers, setLocalPlaylistCovers] = useState<Record<string, string>>(() =>
     loadAllLocalPlaylistCovers(),
   );
@@ -676,6 +682,7 @@ export default function App() {
     const sync = () => {
       setOfflineSummary(getOfflineStorageSummary());
       setOfflineIds(new Set(getOfflineTrackIds()));
+      setWifiSyncIdsKey(getWifiSyncPlaylistIds().join('|'));
     };
     sync();
     return subscribeOfflineCache(sync);
@@ -1021,8 +1028,6 @@ export default function App() {
   const [incomingInvites, setIncomingInvites] = useState<TogetherInviteRecord[]>([]);
   const [incomingFriendRequests, setIncomingFriendRequests] = useState<FriendRequestRecord[]>([]);
   const [activeSyncedRoomId, setActiveSyncedRoomId] = useState<string | null>(null);
-  const [activeSyncedRoom, setActiveSyncedRoom] = useState<TogetherRoomRecord | null>(null);
-  const [syncedRoomQueue, setSyncedRoomQueue] = useState<TogetherQueueItem[]>([]);
   const [togetherRulesMissing, setTogetherRulesMissing] = useState(false);
 
   const isAdmin = isAdminUser(currentUser);
@@ -1059,6 +1064,24 @@ export default function App() {
     streamLookupFailedRef.current.set(trackId, Date.now());
   };
   const resolveInFlightRef = useRef<Map<string, Promise<Track | null>>>(new Map());
+  const streamResolveInFlightRef = useRef<Map<string, Promise<ResolvedStreamPayload | null>>>(
+    new Map(),
+  );
+  const activeTempCacheTimerRef = useRef<number | null>(null);
+  const scheduleActiveTempCache = useCallback((candidate: Track) => {
+    if (typeof window === 'undefined') return;
+    if (activeTempCacheTimerRef.current !== null) {
+      window.clearTimeout(activeTempCacheTimerRef.current);
+      activeTempCacheTimerRef.current = null;
+    }
+    const targetId = candidate.id;
+    // Wait until the first seconds of playback are streaming smoothly before downloading the full file
+    activeTempCacheTimerRef.current = window.setTimeout(() => {
+      activeTempCacheTimerRef.current = null;
+      if (currentTrackIdRef.current !== targetId) return;
+      void cacheTempAudioTrack(candidate);
+    }, 3500);
+  }, []);
   const preloadQueueRef = useRef<() => void>(() => {});
   const nextQueuedTrackIdRef = useRef<string | null>(null);
   const nativeRetryTriedRef = useRef<Map<string, number>>(new Map());
@@ -1082,6 +1105,8 @@ export default function App() {
 
   useEffect(() => {
     currentTrackIdRef.current = currentTrackId;
+    setActiveOfflineTrackId(currentTrackId);
+    setActiveTempTrackId(currentTrackId);
   }, [currentTrackId]);
 
   useEffect(() => {
@@ -2435,8 +2460,6 @@ export default function App() {
       setIncomingFriendRequests([]);
       setTogetherRulesMissing(false);
       setActiveSyncedRoomId(null);
-      setActiveSyncedRoom(null);
-      setSyncedRoomQueue([]);
       activeSyncedRoomRef.current = null;
       syncedRoomQueueRef.current = [];
       return;
@@ -3740,9 +3763,11 @@ export default function App() {
         const net = getNetworkQualityInfo();
         requestPromise = (async () => {
           try {
-            const sharedIds = dirCached ? null : await lookupTrackDirectoryIds(baseWithIds, 300);
-            const enrichedTrack = applyTrackDirectoryIds(baseWithIds, sharedIds);
-            const resolveUrl = buildDirectStreamResolveUrl(enrichedTrack, {
+            // Do not stall playback startup on a serial Firestore round-trip; warm it in background instead
+            if (!dirCached) {
+              void lookupTrackDirectoryIds(baseWithIds, 1500).catch(() => {});
+            }
+            const resolveUrl = buildDirectStreamResolveUrl(baseWithIds, {
               prefer: !native && isHiddenDocument() ? 'stream' : undefined,
               quality: net.effectiveQuality,
               bitrate: net.recommendedBitrateKbps,
@@ -3753,7 +3778,7 @@ export default function App() {
             const resolved = (await res.json()) as ResolvedStreamPayload | null;
             if (!resolved || (!resolved.ytVideoId && !resolved.streamUrl)) return null;
             const extractedIds = extractPermanentIdsFromResolved(resolved);
-            const { patch, patched } = mergeResolvedStreamPatch(enrichedTrack, {
+            const { patch, patched } = mergeResolvedStreamPatch(baseWithIds, {
               ...resolved,
               ...(extractedIds?.scTrackId ? { scTrackId: extractedIds.scTrackId } : {}),
               ...(extractedIds?.audiusId ? { audiusId: extractedIds.audiusId } : {}),
@@ -3794,16 +3819,28 @@ export default function App() {
   }, []);
 
   const prefetchTrack = useCallback(
-    (track: Track, allowAudioBytes = true) => {
+    (track: Track, allowAudioBytes = true, allowFullTempCache = false) => {
       if (track.sourceType !== 'stream') return;
       const cachedPatch = resolvedTrackCacheRef.current.get(track.id);
       const rawEffectiveTrack: Track = cachedPatch ? { ...track, ...cachedPatch } : track;
       const effectiveTrack: Track = stripUnplayableSignedYtUrl(rawEffectiveTrack, isCapacitorNative());
       if (effectiveTrack.streamUrl) {
         if (allowAudioBytes) {
-          engineRef.current?.preloadTrack(effectiveTrack);
-          primeStandbyNextTrack(effectiveTrack);
-          void cacheTempAudioTrack(effectiveTrack);
+          const { effectiveQuality, recommendedBitrateKbps } = getNetworkQualityInfo();
+          const adaptedUrl = pickStreamUrlForQuality(
+            effectiveTrack.streamUrl,
+            effectiveQuality,
+            recommendedBitrateKbps,
+          );
+          const adaptedTrack: Track =
+            adaptedUrl !== effectiveTrack.streamUrl
+              ? { ...effectiveTrack, streamUrl: adaptedUrl }
+              : effectiveTrack;
+          engineRef.current?.preloadTrack(adaptedTrack);
+          primeStandbyNextTrack(adaptedTrack);
+          if (allowFullTempCache && currentTrackIdRef.current !== adaptedTrack.id) {
+            void cacheTempAudioTrack(adaptedTrack);
+          }
         }
         // If this track is currently playing in a YouTube iframe, seamlessly promote it to direct
         // <audio> while still in foreground so backgrounding/screen-lock never drops playback.
@@ -3821,6 +3858,7 @@ export default function App() {
       }
       if (effectiveTrack.ytVideoId) {
         if (streamLookupTriedRef.current.has(effectiveTrack.id)) return;
+        if (streamResolveInFlightRef.current.has(effectiveTrack.id)) return;
         streamLookupTriedRef.current.add(effectiveTrack.id);
         const net = getNetworkQualityInfo();
         const useFastYtRace = isCapacitorNative();
@@ -3838,22 +3876,35 @@ export default function App() {
               prefer: 'stream',
               quality: net.effectiveQuality,
               bitrate: net.recommendedBitrateKbps,
+              signal: net.isWeakSignal ? 'weak' : undefined,
             });
-        void fetch(endpoint)
+        const inflight = fetch(endpoint)
           .then((res) => (res.ok ? res.json() : null))
           .then((resolved: ResolvedStreamPayload | null) => {
             if (!resolved?.streamUrl) {
               markStreamLookupFailed(effectiveTrack.id);
-              return;
+              return null;
             }
             streamLookupFailedRef.current.delete(effectiveTrack.id);
             const { patch, patched } = mergeResolvedStreamPatch(effectiveTrack, resolved);
             persistResolvedCacheEntry(effectiveTrack.id, patch);
             patchTrackEverywhere(patched);
-            if (allowAudioBytes) {
-              engineRef.current?.preloadTrack(patched);
-              primeStandbyNextTrack(patched);
-              void cacheTempAudioTrack(patched);
+            if (allowAudioBytes && patched.streamUrl) {
+              const { effectiveQuality, recommendedBitrateKbps } = getNetworkQualityInfo();
+              const adaptedUrl = pickStreamUrlForQuality(
+                patched.streamUrl,
+                effectiveQuality,
+                recommendedBitrateKbps,
+              );
+              const adaptedPatched: Track =
+                adaptedUrl !== patched.streamUrl
+                  ? { ...patched, streamUrl: adaptedUrl }
+                  : patched;
+              engineRef.current?.preloadTrack(adaptedPatched);
+              primeStandbyNextTrack(adaptedPatched);
+              if (allowFullTempCache && currentTrackIdRef.current !== adaptedPatched.id) {
+                void cacheTempAudioTrack(adaptedPatched);
+              }
             }
             // Proactively upgrade an active YouTube iframe track to direct HTML5 <audio>
             // (buffering silently until canplay when visible, or swapping right away if hidden)
@@ -3873,17 +3924,33 @@ export default function App() {
                 advanceRef.current('next', true);
               }
             }
+            return resolved;
           })
           .catch(() => {
             markStreamLookupFailed(effectiveTrack.id);
+            return null;
+          })
+          .finally(() => {
+            streamResolveInFlightRef.current.delete(effectiveTrack.id);
           });
+        streamResolveInFlightRef.current.set(effectiveTrack.id, inflight);
         return;
       }
       void fetchResolvedTrackPatch(effectiveTrack).then((patched) => {
-        if (patched && allowAudioBytes) {
-          engineRef.current?.preloadTrack(patched);
-          primeStandbyNextTrack(patched);
-          void cacheTempAudioTrack(patched);
+        if (patched && allowAudioBytes && patched.streamUrl) {
+          const { effectiveQuality, recommendedBitrateKbps } = getNetworkQualityInfo();
+          const adaptedUrl = pickStreamUrlForQuality(
+            patched.streamUrl,
+            effectiveQuality,
+            recommendedBitrateKbps,
+          );
+          const adaptedPatched: Track =
+            adaptedUrl !== patched.streamUrl ? { ...patched, streamUrl: adaptedUrl } : patched;
+          engineRef.current?.preloadTrack(adaptedPatched);
+          primeStandbyNextTrack(adaptedPatched);
+          if (allowFullTempCache && currentTrackIdRef.current !== adaptedPatched.id) {
+            void cacheTempAudioTrack(adaptedPatched);
+          }
         }
       });
     },
@@ -3891,21 +3958,21 @@ export default function App() {
   );
 
   const resolveAndLoadTrack = useCallback(
-    (track: Track, autoPlay: boolean) => {
+    (track: Track, autoPlay: boolean, skipOffline = false) => {
       const engine = engineRef.current;
       if (!engine) return;
 
       const native = isCapacitorNative();
-      if (hasOfflineTrack(track.id)) {
+      if (!skipOffline && hasOfflineTrack(track.id)) {
         void getOfflineTrackPlayback(track.id).then((offlineTrack) => {
           if (currentTrackIdRef.current !== track.id) return;
           if (offlineTrack) {
             engineRef.current?.loadTrack(offlineTrack, autoPlay);
             return;
           }
-          const fallbackPatch = resolvedTrackCacheRef.current.get(track.id);
-          const fallbackTrack: Track = fallbackPatch ? { ...track, ...fallbackPatch } : track;
-          engineRef.current?.loadTrack(fallbackTrack, autoPlay);
+          // Corrupt or incomplete offline record: remove it and fall through to live stream resolution
+          void removeOfflineTrack(track.id);
+          resolveAndLoadTrack(track, autoPlay, true);
         });
         return;
       }
@@ -3937,7 +4004,7 @@ export default function App() {
             return;
           }
           engine.loadTrack(adaptedTrack, autoPlay);
-          void cacheTempAudioTrack(adaptedTrack);
+          scheduleActiveTempCache(adaptedTrack);
           return;
         }
         engine.loadTrack(effectiveTrack, autoPlay);
@@ -4020,69 +4087,12 @@ export default function App() {
             });
           return;
         }
-        const isMobileWebBrowser =
-          typeof navigator !== 'undefined' &&
-          (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
-            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
-        if (autoPlay && isMobileWebBrowser && !isStreamLookupRecentlyFailed(effectiveTrack.id)) {
-          // Unlock <audio> inside the synchronous tap so direct audio starts cleanly after resolve
+        // Foreground (desktop and mobile web): unlock <audio> during the tap gesture,
+        // start YouTube immediately (0ms wait — never block on /api/music/resolve),
+        // and silently resolve + warm direct backup audio for lock-screen/background handoff.
+        if (autoPlay) {
           engine.unlockRemoteAudio();
-          setIsAudioBuffering(true);
-          const mobileNet = getNetworkQualityInfo();
-          const resolveUrl = buildDirectStreamResolveUrl(effectiveTrack, {
-            prefer: 'stream',
-            quality: mobileNet.effectiveQuality,
-            bitrate: mobileNet.recommendedBitrateKbps,
-            signal: mobileNet.isWeakSignal ? 'weak' : undefined,
-          });
-          const controller = new AbortController();
-          let settled = false;
-          const fallbackToYt = () => {
-            if (settled) return;
-            settled = true;
-            window.clearTimeout(raceTimer);
-            controller.abort();
-            if (currentTrackIdRef.current !== track.id) return;
-            engineRef.current?.loadTrack(effectiveTrack, autoPlay);
-            prefetchTrack(effectiveTrack);
-          };
-          const raceTimer = window.setTimeout(fallbackToYt, mobileNet.isWeakSignal ? 2600 : 900);
-          void fetch(resolveUrl, { signal: controller.signal })
-            .then((res) => (res.ok ? res.json() : null))
-            .then((resolved: ResolvedStreamPayload | null) => {
-              if (settled) return;
-              if (currentTrackIdRef.current !== track.id) {
-                settled = true;
-                window.clearTimeout(raceTimer);
-                return;
-              }
-              if (resolved?.streamUrl) {
-                settled = true;
-                window.clearTimeout(raceTimer);
-                streamLookupFailedRef.current.delete(effectiveTrack.id);
-                const extractedIds = extractPermanentIdsFromResolved(resolved);
-                const { patch, patched } = mergeResolvedStreamPatch(effectiveTrack, {
-                  ...resolved,
-                  ...(extractedIds?.scTrackId ? { scTrackId: extractedIds.scTrackId } : {}),
-                  ...(extractedIds?.audiusId ? { audiusId: extractedIds.audiusId } : {}),
-                });
-                persistResolvedCacheEntry(effectiveTrack.id, patch);
-                patchTrackEverywhere(patched);
-                void saveTrackDirectoryIds(patched, resolved);
-                engineRef.current?.loadTrack(patched, autoPlay);
-                void cacheTempAudioTrack(patched);
-              } else {
-                markStreamLookupFailed(effectiveTrack.id);
-                fallbackToYt();
-              }
-            })
-            .catch(() => {
-              fallbackToYt();
-            });
-          return;
         }
-        // In desktop foreground: play YouTube immediately (0ms) and silently cache direct backup audio
-        // so leaving the app hands off seamlessly to background playback.
         engine.loadTrack(effectiveTrack, autoPlay);
         if (autoPlay) {
           prefetchTrack(effectiveTrack);
@@ -4121,7 +4131,7 @@ export default function App() {
         }
       });
     },
-    [fetchResolvedTrackPatch, prefetchTrack],
+    [fetchResolvedTrackPatch, patchTrackEverywhere, persistResolvedCacheEntry, prefetchTrack, scheduleActiveTempCache],
   );
 
   // Pre-warm URL metadata for top visible home tracks (tiny JSON) and audio bytes only on Wi-Fi/good signal
@@ -4130,11 +4140,11 @@ export default function App() {
     const net = getNetworkQualityInfo();
     const visibleStreams = [
       ...(homeFeed.featured ? [homeFeed.featured] : []),
-      ...homeFeed.moreForYou.slice(0, 2),
-      ...homeFeed.charts.slice(0, 2),
+      ...homeFeed.moreForYou.slice(0, 3),
+      ...homeFeed.charts.slice(0, 4),
     ]
       .filter((t) => t.sourceType === 'stream')
-      .slice(0, 3);
+      .slice(0, 6);
     if (visibleStreams.length === 0) return;
 
     const timer = window.setTimeout(() => {
@@ -4151,7 +4161,7 @@ export default function App() {
           prefetchTrack(t, false);
         }
       });
-    }, 900);
+    }, 450);
 
     return () => window.clearTimeout(timer);
   }, [homeFeed, prefetchTrack]);
@@ -4184,7 +4194,8 @@ export default function App() {
     const prev1 = queue[idx - 1];
     const upcoming: Track[] = [];
     const seen = new Set<string>([activeId]);
-    for (let step = 1; step <= 3; step += 1) {
+    const metadataLookahead = getNetworkQualityInfo().isSlowOrMetered ? 3 : 5;
+    for (let step = 1; step <= metadataLookahead; step += 1) {
       const candidate = pickOffset(step);
       if (candidate && !seen.has(candidate.id)) {
         seen.add(candidate.id);
@@ -4234,7 +4245,7 @@ export default function App() {
 
     upcoming.forEach((item, i) => {
       const wantBytes = i < bytePreloadCount;
-      prefetchTrack(item, wantBytes);
+      prefetchTrack(item, wantBytes, wantBytes);
       if (allowBytes && i < (net.isSlowOrMetered ? 1 : 2)) {
         prefetchLyricsForTrack(item);
       }
@@ -4411,6 +4422,40 @@ export default function App() {
     persistResolvedCacheEntry,
   ]);
 
+  // Automatic Wi-Fi offline sync for playlists the user marked inside Descargas offline
+  useEffect(() => {
+    if (!isWifiForAutoCache()) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    const syncedIds = new Set(getWifiSyncPlaylistIds());
+    if (syncedIds.size === 0) return;
+
+    const alreadyOffline = new Set(getOfflineTrackIds());
+    const missingById = new Map<string, Track>();
+    for (const pl of playlists) {
+      if (!syncedIds.has(pl.id)) continue;
+      for (const tid of pl.trackIds) {
+        if (alreadyOffline.has(tid) || missingById.has(tid)) continue;
+        const found = allKnownTracks.find((t) => t.id === tid);
+        if (found && found.sourceType === 'stream') {
+          missingById.set(tid, found);
+        }
+      }
+    }
+    const missing = Array.from(missingById.values()).slice(0, 25);
+    if (missing.length === 0) return;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      if (!isWifiForAutoCache() || (typeof document !== 'undefined' && document.hidden)) return;
+      void downloadAlbumOffline(missing, { signal: controller.signal });
+    }, 4500);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [playlists, allKnownTracks, netTick, wifiSyncIdsKey]);
+
   const playSpecificTrack = useCallback(
     (track: Track, customQueue?: Track[], openLyrics = false) => {
       const engine = engineRef.current;
@@ -4486,9 +4531,7 @@ export default function App() {
   useEffect(() => {
     if (!activeSyncedRoomId || !currentUser) {
       activeSyncedRoomRef.current = null;
-      setActiveSyncedRoom(null);
       syncedRoomQueueRef.current = [];
-      setSyncedRoomQueue([]);
       return;
     }
 
@@ -4499,15 +4542,12 @@ export default function App() {
         onRoom: (room) => {
         if (!room || !room.isActive || !room.memberUids.includes(uid)) {
           activeSyncedRoomRef.current = null;
-          setActiveSyncedRoom(null);
           setActiveSyncedRoomId(null);
           syncedRoomQueueRef.current = [];
-          setSyncedRoomQueue([]);
           return;
         }
 
         activeSyncedRoomRef.current = room;
-        setActiveSyncedRoom(room);
 
         if (!room.currentTrack) return;
         const remoteTrack = room.currentTrack;
@@ -4569,7 +4609,6 @@ export default function App() {
       onQueue: (items) => {
         const queued = items.filter((item) => item.status === 'queued');
         syncedRoomQueueRef.current = queued;
-        setSyncedRoomQueue(queued);
         if (queued.length > 0) {
           setStreamSessionTracks((prev) => {
             const seen = new Set(prev.map((t) => t.id));
@@ -4614,7 +4653,6 @@ export default function App() {
         });
       }
       activeSyncedRoomRef.current = room;
-      setActiveSyncedRoom(room);
       setActiveSyncedRoomId(room.id);
     },
     [],
@@ -4624,8 +4662,6 @@ export default function App() {
     activeSyncedRoomRef.current = null;
     syncedRoomQueueRef.current = [];
     setActiveSyncedRoomId(null);
-    setActiveSyncedRoom(null);
-    setSyncedRoomQueue([]);
   }, []);
 
   const handleSyncedTogglePlay = useCallback(() => {
@@ -5914,7 +5950,16 @@ export default function App() {
 
   const handleImportBackup = useCallback(async (file: File) => {
     const text = await file.text();
-    const parsed = JSON.parse(text) as {
+    let parsedRaw: unknown;
+    try {
+      parsedRaw = JSON.parse(text);
+    } catch {
+      throw new Error('El archivo de respaldo no contiene JSON válido.');
+    }
+    if (!parsedRaw || typeof parsedRaw !== 'object' || Array.isArray(parsedRaw)) {
+      throw new Error('El archivo de respaldo no tiene el formato esperado de MeloDix.');
+    }
+    const parsed = parsedRaw as {
       library?: unknown;
       preferences?: Partial<AppPreferences>;
     };
@@ -6551,7 +6596,6 @@ export default function App() {
                 personalPlaylists={playlists}
                 favoriteIds={favoriteIds}
                 currentTrack={currentTrack}
-                isPlaying={isPlaying}
                 activeSyncedRoomId={activeSyncedRoomId}
                 incomingInvites={incomingInvites}
                 incomingFriendRequests={incomingFriendRequests}
@@ -6729,6 +6773,7 @@ export default function App() {
               <OfflineDownloadsView
                 currentTrackId={currentTrackId}
                 isPlaying={isPlaying}
+                playlists={playlists}
                 onBack={() => navigateTo({ type: 'library' })}
                 onPlayTrack={(tr, q, openLyrics) => playSpecificTrack(tr, q, openLyrics)}
                 onPlayShuffled={(q) => {

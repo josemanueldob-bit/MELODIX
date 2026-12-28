@@ -167,8 +167,14 @@ export function createPlaylistRecord(
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '');
+  let nameHash = 2166136261;
+  const loweredName = trimmedName.toLowerCase();
+  for (let i = 0; i < loweredName.length; i += 1) {
+    nameHash ^= loweredName.charCodeAt(i);
+    nameHash = Math.imul(nameHash, 16777619);
+  }
   return {
-    id: `pl-${slug || 'lista'}-${nowMs.toString(36)}`,
+    id: `pl-${slug || `u${(nameHash >>> 0).toString(36)}`}-${nowMs.toString(36)}`,
     name: trimmedName,
     description: description.trim() || 'Lista personalizada',
     trackIds: [],

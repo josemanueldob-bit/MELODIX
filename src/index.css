@@ -1275,8 +1275,17 @@ input[type="range"].spotify-slider::-moz-range-thumb {
   }
 }
 
+/* Studio entrance splash locked to 100 BPM / 3.60s (6 beats of 0.60s):
+   0.00% (0.00s) breath & stroke draw
+   8.33% (0.30s) upbeat "tu-" lean-in
+   16.67% (0.60s) Beat 1 "DUM" lock + Ring 1 + horizon + glow bloom
+   25.00% (0.90s) Beat 1.5 echo Ring 2 (desktop)
+   33.33% (1.20s) Beat 2 specular sheen + arpeggio chimes + wordmark + spectrum
+   50.00% (1.80s) Beat 3 harmonic peak & breath
+   66.67% (2.40s) Beat 4 silky dissolve begins
+   100.00% (3.60s) Beat 6 clean finish */
 @keyframes splashContainerFade {
-  0%, 56% {
+  0%, 66.67% {
     opacity: 1;
   }
   100% {
@@ -1287,19 +1296,31 @@ input[type="range"].spotify-slider::-moz-range-thumb {
 @keyframes splashMStage {
   0% {
     opacity: 0;
-    transform: translate3d(0, 8px, 0) scale(0.88);
+    transform: translate3d(0, 10px, 0) scale(0.9);
   }
-  12% {
+  8.33% {
+    opacity: 0.92;
+    transform: translate3d(0, 4px, 0) scale(0.955);
+  }
+  16.67% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.035);
+  }
+  25% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
   }
-  58% {
+  50% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1.045);
+    transform: translate3d(0, -1px, 0) scale(1.022);
+  }
+  66.67% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.015);
   }
   100% {
     opacity: 0;
-    transform: translate3d(0, -4px, 0) scale(1.22);
+    transform: translate3d(0, -6px, 0) scale(1.1);
   }
 }
 
@@ -1307,14 +1328,14 @@ input[type="range"].spotify-slider::-moz-range-thumb {
   0% {
     stroke-dasharray: 960;
     stroke-dashoffset: 960;
-    opacity: 0.9;
+    opacity: 0.85;
   }
-  22% {
+  16.67% {
     stroke-dasharray: 960;
     stroke-dashoffset: 0;
     opacity: 1;
   }
-  36%, 100% {
+  33.33%, 100% {
     stroke-dasharray: 960;
     stroke-dashoffset: 0;
     opacity: 0;
@@ -1322,20 +1343,20 @@ input[type="range"].spotify-slider::-moz-range-thumb {
 }
 
 @keyframes splashMFillReveal {
-  0%, 8% {
+  0%, 8.33% {
     opacity: 0;
   }
-  24%, 100% {
+  18.5%, 100% {
     opacity: 1;
   }
 }
 
 @keyframes splashMSheenSweep {
-  0%, 22% {
+  0%, 33.33% {
     transform: translateX(0) skewX(-24deg);
     opacity: 0;
   }
-  33% {
+  41.67% {
     opacity: 0.92;
   }
   50% {
@@ -1349,60 +1370,74 @@ input[type="range"].spotify-slider::-moz-range-thumb {
 }
 
 @keyframes splashHorizonAnim {
-  0%, 8% {
+  0%, 14% {
     opacity: 0;
     transform: scaleX(0.06);
   }
   20% {
-    opacity: 0.8;
+    opacity: 0.82;
     transform: scaleX(1);
   }
-  56% {
-    opacity: 0.25;
-    transform: scaleX(1.18);
+  50% {
+    opacity: 0.52;
+    transform: scaleX(1.12);
+  }
+  66.67% {
+    opacity: 0.3;
+    transform: scaleX(1.2);
   }
   100% {
     opacity: 0;
-    transform: scaleX(1.35);
+    transform: scaleX(1.36);
   }
 }
 
 @keyframes splashPulseRing {
-  0%, 8% {
+  0%, 16% {
     opacity: 0;
-    transform: scale(0.55);
+    transform: scale(0.58);
   }
-  18% {
-    opacity: 0.7;
+  20% {
+    opacity: 0.72;
   }
-  62% {
-    opacity: 0;
-    transform: scale(2.45);
-  }
-  100% {
+  66.67%, 100% {
     opacity: 0;
     transform: scale(2.45);
   }
 }
 
+@keyframes splashPulseRingEcho {
+  0%, 24.5% {
+    opacity: 0;
+    transform: scale(0.62);
+  }
+  29% {
+    opacity: 0.56;
+  }
+  75%, 100% {
+    opacity: 0;
+    transform: scale(2.35);
+  }
+}
+
 @keyframes splashSpectrumStage {
-  0%, 16% {
+  0%, 31% {
     opacity: 0;
     transform: scaleY(0.35);
   }
-  30%, 52% {
+  42%, 64% {
     opacity: 0.85;
     transform: scaleY(1);
   }
-  92%, 100% {
+  96%, 100% {
     opacity: 0;
-    transform: scaleY(0.25);
+    transform: scaleY(0.28);
   }
 }
 
 @keyframes splashSpectrumBar {
   0%, 100% {
-    transform: scaleY(0.45);
+    transform: scaleY(0.48);
   }
   50% {
     transform: scaleY(1);
@@ -1412,41 +1447,48 @@ input[type="range"].spotify-slider::-moz-range-thumb {
 @keyframes splashGlowSequence {
   0% {
     opacity: 0;
-    transform: scale(0.7);
+    transform: scale(0.72);
   }
-  24% {
-    opacity: 0.75;
-    transform: scale(1);
+  16.67% {
+    opacity: 0.78;
+    transform: scale(1.06);
   }
-  54% {
-    opacity: 0.9;
-    transform: scale(1.18);
+  33.33% {
+    opacity: 0.72;
+    transform: scale(1.02);
+  }
+  50% {
+    opacity: 0.94;
+    transform: scale(1.2);
+  }
+  66.67% {
+    opacity: 0.8;
+    transform: scale(1.26);
   }
   100% {
     opacity: 0;
-    transform: scale(1.95);
+    transform: scale(1.88);
   }
 }
 
 @keyframes splashWordmarkSequence {
-  0%, 19% {
+  0%, 33.33% {
     opacity: 0;
-    transform: translate3d(0, 11px, 0) scale(0.95);
+    transform: translate3d(0, 12px, 0) scale(0.96);
   }
-  33%, 56% {
+  50%, 66.67% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
   }
-  92%, 100% {
+  96%, 100% {
     opacity: 0;
-    transform: translate3d(0, -6px, 0) scale(1.03);
+    transform: translate3d(0, -6px, 0) scale(1.025);
   }
 }
 
-/* Mobile-tuned GPU-only splash synced to scheduleMobileStudioSting (2.85s):
-   0.06s pickup -> 0.32s anchor + ring -> 0.66-0.90s chimes + wordmark -> 1.58-2.73s dissolve */
+/* Mobile-tuned GPU-only splash on the exact same 100 BPM / 3.60s musical grid */
 @keyframes mobileSplashContainer {
-  0%, 62% {
+  0%, 66.67% {
     opacity: 1;
   }
   100% {
@@ -1456,47 +1498,73 @@ input[type="range"].spotify-slider::-moz-range-thumb {
 
 @keyframes mobileSplashM {
   0% {
-    opacity: 0.72;
-    transform: translate3d(0, 4px, 0) scale(0.92);
+    opacity: 0.76;
+    transform: translate3d(0, 6px, 0) scale(0.91);
   }
-  11% {
+  8.33% {
+    opacity: 0.94;
+    transform: translate3d(0, 2px, 0) scale(0.96);
+  }
+  16.67% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1.03);
+    transform: translate3d(0, 0, 0) scale(1.045);
   }
-  19%, 62% {
+  25% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
   }
+  50% {
+    opacity: 1;
+    transform: translate3d(0, -1px, 0) scale(1.028);
+  }
+  66.67% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.015);
+  }
   100% {
     opacity: 0;
-    transform: translate3d(0, -6px, 0) scale(1.05);
+    transform: translate3d(0, -6px, 0) scale(1.06);
   }
 }
 
 @keyframes mobileSplashRing {
-  0%, 10% {
+  0%, 16% {
     opacity: 0;
-    transform: scale(0.68);
+    transform: scale(0.66);
   }
-  15% {
-    opacity: 0.62;
+  20.5% {
+    opacity: 0.65;
   }
-  58%, 100% {
+  64%, 100% {
     opacity: 0;
-    transform: scale(2.15);
+    transform: scale(2.18);
+  }
+}
+
+@keyframes mobileSplashRingEcho {
+  0%, 32.8% {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  37.5% {
+    opacity: 0.48;
+  }
+  78%, 100% {
+    opacity: 0;
+    transform: scale(2.05);
   }
 }
 
 @keyframes mobileSplashWordmark {
-  0%, 18% {
+  0%, 33.33% {
     opacity: 0;
     transform: translate3d(0, 10px, 0);
   }
-  32%, 62% {
+  50%, 66.67% {
     opacity: 1;
     transform: translate3d(0, 0, 0);
   }
-  100% {
+  96%, 100% {
     opacity: 0;
     transform: translate3d(0, -4px, 0);
   }
@@ -1504,87 +1572,92 @@ input[type="range"].spotify-slider::-moz-range-thumb {
 
 .mobile-splash-container {
   will-change: opacity;
-  animation: mobileSplashContainer var(--splash-duration, 2.85s) cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+  animation: mobileSplashContainer var(--splash-duration, 3.6s) cubic-bezier(0.37, 0, 0.63, 1) forwards;
 }
 
 .mobile-splash-m {
   will-change: transform, opacity;
-  animation: mobileSplashM var(--splash-duration, 2.85s) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: mobileSplashM var(--splash-duration, 3.6s) cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
 }
 
 .mobile-splash-ring {
   will-change: transform, opacity;
-  animation: mobileSplashRing var(--splash-duration, 2.85s) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: mobileSplashRing var(--splash-duration, 3.6s) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mobile-splash-ring-echo {
+  will-change: transform, opacity;
+  animation: mobileSplashRingEcho var(--splash-duration, 3.6s) cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .mobile-splash-wordmark {
   will-change: transform, opacity;
-  animation: mobileSplashWordmark var(--splash-duration, 2.85s) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: mobileSplashWordmark var(--splash-duration, 3.6s) cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .splash-container-anim {
   will-change: opacity;
-  animation: splashContainerFade var(--splash-duration, 3s) cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+  animation: splashContainerFade var(--splash-duration, 3.6s) cubic-bezier(0.37, 0, 0.63, 1) forwards;
 }
 
 .splash-m-stage {
   will-change: transform, opacity;
-  animation: splashMStage var(--splash-duration, 3s) cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+  animation: splashMStage var(--splash-duration, 3.6s) cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
 }
 
 .splash-m-stroke {
-  animation: splashMStrokeDraw var(--splash-duration, 3s) cubic-bezier(0.35, 0, 0.2, 1) forwards;
+  animation: splashMStrokeDraw var(--splash-duration, 3.6s) cubic-bezier(0.35, 0, 0.2, 1) forwards;
 }
 
 .splash-m-fill {
   will-change: opacity;
-  animation: splashMFillReveal var(--splash-duration, 3s) ease-out forwards;
+  animation: splashMFillReveal var(--splash-duration, 3.6s) ease-out forwards;
 }
 
 .splash-m-sheen {
   will-change: transform, opacity;
-  animation: splashMSheenSweep var(--splash-duration, 3s) ease-in-out forwards;
+  animation: splashMSheenSweep var(--splash-duration, 3.6s) cubic-bezier(0.45, 0, 0.55, 1) forwards;
 }
 
 .splash-pulse-ring-1 {
   will-change: transform, opacity;
-  animation: splashPulseRing var(--splash-duration, 3s) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: splashPulseRing var(--splash-duration, 3.6s) cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .splash-pulse-ring-2 {
   will-change: transform, opacity;
-  animation: splashPulseRing var(--splash-duration, 3s) cubic-bezier(0.16, 1, 0.3, 1) calc(var(--splash-duration, 3s) * 0.045) forwards;
+  animation: splashPulseRingEcho var(--splash-duration, 3.6s) cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .splash-spectrum-stage {
   will-change: transform, opacity;
-  animation: splashSpectrumStage var(--splash-duration, 3s) ease-in-out forwards;
+  animation: splashSpectrumStage var(--splash-duration, 3.6s) ease-in-out forwards;
 }
 
 .splash-spectrum-bar {
   will-change: transform;
   transform-origin: center;
-  animation: splashSpectrumBar 1.1s ease-in-out infinite;
+  animation: splashSpectrumBar 1.2s ease-in-out infinite;
 }
 
 .splash-glow-anim {
   will-change: transform, opacity;
-  animation: splashGlowSequence var(--splash-duration, 3s) ease-out forwards;
+  animation: splashGlowSequence var(--splash-duration, 3.6s) cubic-bezier(0.37, 0, 0.63, 1) forwards;
 }
 
 .splash-wordmark-anim {
   will-change: transform, opacity;
-  animation: splashWordmarkSequence var(--splash-duration, 3s) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: splashWordmarkSequence var(--splash-duration, 3.6s) cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .splash-horizon-anim {
   will-change: transform, opacity;
   transform-origin: center;
-  animation: splashHorizonAnim var(--splash-duration, 3s) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: splashHorizonAnim var(--splash-duration, 3.6s) cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *:not(.splash-container-anim):not(.splash-m-stage):not(.splash-m-stroke):not(.splash-m-fill):not(.splash-m-sheen):not(.splash-pulse-ring-1):not(.splash-pulse-ring-2):not(.splash-spectrum-stage):not(.splash-spectrum-bar):not(.splash-glow-anim):not(.splash-wordmark-anim):not(.splash-horizon-anim),
+  *:not(.splash-container-anim):not(.splash-m-stage):not(.splash-m-stroke):not(.splash-m-fill):not(.splash-m-sheen):not(.splash-pulse-ring-1):not(.splash-pulse-ring-2):not(.splash-spectrum-stage):not(.splash-spectrum-bar):not(.splash-glow-anim):not(.splash-wordmark-anim):not(.splash-horizon-anim):not(.mobile-splash-container):not(.mobile-splash-m):not(.mobile-splash-ring):not(.mobile-splash-ring-echo):not(.mobile-splash-wordmark),
   *::before,
   *::after {
     animation-duration: 0.01ms !important;

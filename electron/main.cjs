@@ -5,6 +5,7 @@
 
 const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron');
 const { spawn } = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const https = require('node:https');
 const net = require('node:net');
@@ -350,9 +351,14 @@ if (!gotLock) {
       app.quit();
     });
     ipcMain.handle('melodix:open-external', async (_event, url) => {
-      if (isAllowedUpdateUrl(url, true)) {
-        await shell.openExternal(url);
-        return { ok: true };
+      try {
+        const parsed = new URL(typeof url === 'string' ? url : '');
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          await shell.openExternal(parsed.toString());
+          return { ok: true };
+        }
+      } catch {
+        // invalid URL
       }
       return { ok: false, error: 'URL no permitida.' };
     });
@@ -383,7 +389,46 @@ if (!gotLock) {
           throw new Error('El archivo descargado parece incompleto.');
         }
 
+        // Verify optional SHA-256 checksum when supplied by release metadata
+        const expectedSha =
+          payload && typeof payload.sha256 === 'string'
+            ? payload.sha256.trim().toLowerCase()
+            : '';
+        if (expectedSha && /^[a-f0-9]{64}$/.test(expectedSha)) {
+          const hash = crypto.createHash('sha256');
+          await new Promise((resolve, reject) => {
+            const rs = fs.createReadStream(destPath);
+            rs.on('data', (chunk) => hash.update(chunk));
+            rs.on('end', resolve);
+            rs.on('error', reject);
+          });
+          const actualSha = hash.digest('hex').toLowerCase();
+          if (actualSha !== expectedSha) {
+            try {
+              fs.unlinkSync(destPath);
+            } catch {
+              // ignore cleanup error
+            }
+            throw new Error('La verificación de integridad (SHA-256) de la actualización ha fallado.');
+          }
+        }
+
         if (process.platform === 'win32' && !isPortable && safeName.toLowerCase().endsWith('.exe')) {
+          const fd = fs.openSync(destPath, 'r');
+          const magic = Buffer.alloc(2);
+          try {
+            fs.readSync(fd, magic, 0, 2, 0);
+          } finally {
+            fs.closeSync(fd);
+          }
+          if (magic[0] !== 0x4d || magic[1] !== 0x5a) {
+            try {
+              fs.unlinkSync(destPath);
+            } catch {
+              // ignore cleanup error
+            }
+            throw new Error('El instalador descargado no es un ejecutable de Windows válido.');
+          }
           sendUpdateProgress({ phase: 'launching', receivedBytes: stat.size, totalBytes: stat.size, percent: 100 });
           const child = spawn(destPath, [], {
             detached: true,

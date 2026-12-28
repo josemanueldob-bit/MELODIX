@@ -103,15 +103,42 @@ function buildCacheKey(trackId: string): string {
   return `https://melodix-temp-cache.local/audio/${encodeURIComponent(trackId)}`;
 }
 
+let activeTempTrackId: string | null = null;
+const deferredTempRevokes = new Map<string, string>();
+
+export function setActiveTempTrackId(trackId: string | null): void {
+  const prev = activeTempTrackId;
+  activeTempTrackId = trackId;
+  if (prev && prev !== trackId) {
+    const staleUrl = deferredTempRevokes.get(prev);
+    if (staleUrl) {
+      deferredTempRevokes.delete(prev);
+      window.setTimeout(() => {
+        try {
+          URL.revokeObjectURL(staleUrl);
+        } catch {
+          // Ignore revoke errors
+        }
+      }, 5000);
+    }
+  }
+}
+
 function revokeBlobForTrack(trackId: string): void {
   const existing = blobUrlMap.get(trackId);
   if (existing) {
-    try {
-      URL.revokeObjectURL(existing);
-    } catch {
-      // Ignore revoke errors
-    }
     blobUrlMap.delete(trackId);
+    if (trackId === activeTempTrackId) {
+      deferredTempRevokes.set(trackId, existing);
+    } else {
+      window.setTimeout(() => {
+        try {
+          URL.revokeObjectURL(existing);
+        } catch {
+          // Ignore revoke errors
+        }
+      }, 10_000);
+    }
   }
 }
 
@@ -127,28 +154,40 @@ async function evictIfNeeded(entries: TempCacheEntry[]): Promise<TempCacheEntry[
     .sort((a, b) => a.lastAccessMs - b.lastAccessMs);
 
   let queueBytes = queueEntries.reduce((sum, e) => sum + e.sizeBytes, 0);
-  while (queueEntries.length > MAX_QUEUE_TEMP_TRACKS || queueBytes > MAX_QUEUE_TEMP_BYTES) {
-    const victim = queueEntries.shift();
-    if (!victim) break;
-    queueBytes -= victim.sizeBytes;
-    revokeBlobForTrack(victim.trackId);
-    if (cache) {
-      await cache.delete(buildCacheKey(victim.trackId)).catch(() => {});
+  const keptQueue: TempCacheEntry[] = [];
+  for (const entry of queueEntries) {
+    const overLimit =
+      queueEntries.length - (queueEntries.indexOf(entry) - keptQueue.length) > MAX_QUEUE_TEMP_TRACKS ||
+      queueBytes > MAX_QUEUE_TEMP_BYTES;
+    if (overLimit && entry.trackId !== activeTempTrackId) {
+      queueBytes -= entry.sizeBytes;
+      revokeBlobForTrack(entry.trackId);
+      if (cache) {
+        await cache.delete(buildCacheKey(entry.trackId)).catch(() => {});
+      }
+    } else {
+      keptQueue.push(entry);
     }
   }
 
   let pinnedBytes = pinnedEntries.reduce((sum, e) => sum + e.sizeBytes, 0);
-  while (pinnedEntries.length > MAX_PINNED_FAV_TRACKS || pinnedBytes > MAX_PINNED_FAV_BYTES) {
-    const victim = pinnedEntries.shift();
-    if (!victim) break;
-    pinnedBytes -= victim.sizeBytes;
-    revokeBlobForTrack(victim.trackId);
-    if (cache) {
-      await cache.delete(buildCacheKey(victim.trackId)).catch(() => {});
+  const keptPinned: TempCacheEntry[] = [];
+  for (const entry of pinnedEntries) {
+    const overLimit =
+      pinnedEntries.length - (pinnedEntries.indexOf(entry) - keptPinned.length) > MAX_PINNED_FAV_TRACKS ||
+      pinnedBytes > MAX_PINNED_FAV_BYTES;
+    if (overLimit && entry.trackId !== activeTempTrackId) {
+      pinnedBytes -= entry.sizeBytes;
+      revokeBlobForTrack(entry.trackId);
+      if (cache) {
+        await cache.delete(buildCacheKey(entry.trackId)).catch(() => {});
+      }
+    } else {
+      keptPinned.push(entry);
     }
   }
 
-  return [...queueEntries, ...pinnedEntries];
+  return [...keptQueue, ...keptPinned];
 }
 
 export function getTempCacheStats(): {
@@ -248,10 +287,34 @@ export async function cacheTempAudioTrack(
     const contentLength = Number(res.headers.get('content-length') || 0);
     if (contentLength > MAX_SINGLE_FILE_BYTES) return false;
 
-    const blob = await res.blob();
+    const mimeHeader = res.headers.get('content-type') || 'audio/mp4';
+    let blob: Blob;
+    if (res.body) {
+      const reader = res.body.getReader();
+      const chunks: BlobPart[] = [];
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+          total += value.byteLength;
+          if (total > MAX_SINGLE_FILE_BYTES) {
+            controller.abort();
+            return false;
+          }
+          chunks.push(new Uint8Array(value));
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      blob = new Blob(chunks, { type: mimeHeader });
+    } else {
+      blob = await res.blob();
+    }
     if (!blob || blob.size < 24 * 1024 || blob.size > MAX_SINGLE_FILE_BYTES) return false;
 
-    const contentType = blob.type || res.headers.get('content-type') || 'audio/mp4';
+    const contentType = blob.type || mimeHeader;
     const cache = await caches.open(TEMP_CACHE_NAME);
     await cache.put(
       buildCacheKey(track.id),

@@ -26,7 +26,7 @@ export function normalizeMatchText(input: string): string {
     .replace(/\((?:feat\.?|ft\.?|con|with)\b[^)]*\)/gi, '')
     .replace(/\((?:official|video|audio|lyric|lyrics|visualizer|hd|hq|mv|remix|remaster(?:ed)?)\b[^)]*\)/gi, '')
     .replace(/\[.*?\]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -40,7 +40,7 @@ export function buildCleanStreamQuery(title: string, artist: string): string {
     .replace(/\((?:feat\.?|ft\.?|con|with)\b[^)]*\)/gi, ' ')
     .replace(/\[.*?\]/g, ' ')
     .replace(/\b(?:feat\.?|ft\.?|con|with|and|y|x)\b/gi, ' ')
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   return `${cleanTitle} ${cleanArtist}`.replace(/\s+/g, ' ').trim();
@@ -52,7 +52,7 @@ export function extractPrimaryArtistToken(artist: string): string {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -202,7 +202,7 @@ export function isExactTrackMatch(params: {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 

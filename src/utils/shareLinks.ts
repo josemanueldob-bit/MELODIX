@@ -175,7 +175,20 @@ export function parseSharedPlaylistParams(
             typeof rec.y === 'string' && /^[A-Za-z0-9_-]{8,16}$/.test(rec.y) ? rec.y : undefined;
           const coverUrl =
             typeof rec.c === 'string' && /^https:\/\//i.test(rec.c) ? rec.c : '/pwa-512x512.png';
-          const id = ytVideoId ? `yt-${ytVideoId}` : `shared-${idx}-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24)}`;
+          const asciiSlug = title
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 24);
+          let titleHash = 2166136261;
+          const sig = `${artist.toLowerCase()}::${title.toLowerCase()}`;
+          for (let i = 0; i < sig.length; i += 1) {
+            titleHash ^= sig.charCodeAt(i);
+            titleHash = Math.imul(titleHash, 16777619);
+          }
+          const id = ytVideoId
+            ? `yt-${ytVideoId}`
+            : `shared-${idx}-${asciiSlug || `u${(titleHash >>> 0).toString(36)}`}`;
           tracks.push({
             id,
             title,

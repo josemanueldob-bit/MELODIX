@@ -44,12 +44,19 @@ let cacheHydrated = false;
 let persistTimer: number | null = null;
 
 function normalizeSlug(raw: string): string {
-  return raw
-    .toLowerCase()
+  const lowered = raw.trim().toLowerCase();
+  if (!lowered) return '';
+  const ascii = lowered
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
+  const hasNonLatin = /[^\p{ASCII}]/u.test(
+    lowered.normalize('NFD').replace(/[\u0300-\u036f]/g, ''),
+  );
+  if (ascii && !hasNonLatin) return ascii;
+  const h = shortHash(lowered);
+  return ascii ? `${ascii.slice(0, 40)}_u${h}` : `u_${h}`;
 }
 
 function shortHash(value: string): string {
