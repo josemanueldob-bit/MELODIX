@@ -559,7 +559,7 @@ function buildAdminPreviewEvents(allTracks: Track[], year: number): ListeningEve
             album: 'FILIPENSES',
             genre: 'Urbano y Rap',
             durationSec: 210,
-            coverUrl: '/assets/images/album_bruma_nocturna_1797581887662.jpg',
+            coverUrl: '/src/assets/images/album_bruma_nocturna_1797581887662.jpg',
           },
           {
             id: 'preview-2',
@@ -568,7 +568,7 @@ function buildAdminPreviewEvents(allTracks: Track[], year: number): ListeningEve
             album: 'Horizonte Análogo',
             genre: 'Electrónica',
             durationSec: 224,
-            coverUrl: '/assets/images/album_horizonte_analogo_1797581882199.jpg',
+            coverUrl: '/src/assets/images/album_horizonte_analogo_1797581882199.jpg',
           },
           {
             id: 'preview-3',
@@ -577,7 +577,7 @@ function buildAdminPreviewEvents(allTracks: Track[], year: number): ListeningEve
             album: 'Pulso Modular',
             genre: 'Synthwave',
             durationSec: 198,
-            coverUrl: '/assets/images/album_pulso_modular_1797581883531.jpg',
+            coverUrl: '/src/assets/images/album_pulso_modular_1797581883531.jpg',
           },
           {
             id: 'preview-4',
@@ -586,7 +586,7 @@ function buildAdminPreviewEvents(allTracks: Track[], year: number): ListeningEve
             album: 'Cuerdas Australes',
             genre: 'Indie',
             durationSec: 242,
-            coverUrl: '/assets/images/album_cuerdas_australes_1797581882856.jpg',
+            coverUrl: '/src/assets/images/album_cuerdas_australes_1797581882856.jpg',
           },
         ];
 

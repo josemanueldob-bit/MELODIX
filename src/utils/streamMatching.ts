@@ -18,13 +18,29 @@ export function parseDurationText(raw: string | undefined | null): number {
   return 0;
 }
 
+export function stripCatalogNoise(input: string): string {
+  return String(input || '')
+    .replace(/\s*[\(\[]\s*(?:feat\.?|ft\.?|con|with)\b[^)\]]*[\)\]]/gi, ' ')
+    .replace(
+      /\s*[\(\[]\s*(?:official|oficial|video|audio|lyric(?:s)?|letra|visualizer|hd|hq|4k|mv|videoclip|remaster(?:ed|izado|izada)?|en\s+directo|en\s+vivo|ao\s+vivo|live(?:\s+session|\s+at|\s+en)?|a\s+colors\s+show|deluxe|bonus\s+track|explicit|clean|radio\s+edit|extended|album\s+version|versi[oó]n\s+[aá]lbum|edici[oó]n\s+especial|gira\s+\d+)\b[^)\]]*[\)\]]/gi,
+      ' ',
+    )
+    .replace(
+      /\s+-\s+(?:remaster(?:ed|izado|izada)?(?:\s+\d{4})?|en\s+directo(?:\s+.*)?|en\s+vivo(?:\s+.*)?|ao\s+vivo(?:\s+.*)?|a\s+colors\s+show|gira\s+\d+\s+aniversario.*|single|ep|radio\s+edit|explicit|clean|deluxe|bonus\s+track|versi[oó]n\s+[aá]lbum)\s*$/gi,
+      ' ',
+    )
+    .replace(/\s+(?:feat\.?|ft\.?)\s+.*$/i, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function normalizeMatchText(input: string): string {
   return input
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/\((?:feat\.?|ft\.?|con|with)\b[^)]*\)/gi, '')
-    .replace(/\((?:official|video|audio|lyric|lyrics|visualizer|hd|hq|mv|remix|remaster(?:ed)?)\b[^)]*\)/gi, '')
+    .replace(/\((?:official|video|audio|lyric|lyrics|visualizer|hd|hq|mv|remix|remaster(?:ed|izado|izada)?)\b[^)]*\)/gi, '')
     .replace(/\[.*?\]/g, '')
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
@@ -32,7 +48,7 @@ export function normalizeMatchText(input: string): string {
 }
 
 export function buildCleanStreamQuery(title: string, artist: string): string {
-  const cleanTitle = normalizeMatchText(title);
+  const cleanTitle = normalizeMatchText(stripCatalogNoise(title) || title);
   const cleanArtist = artist
     .toLowerCase()
     .normalize('NFD')
@@ -118,21 +134,29 @@ export function isExactTrackMatch(params: {
   const targetRaw = rawLower(targetTitle);
   const candRaw = rawLower(candidateTitle);
   const bannedVariantRegex =
-    /\b(?:slowed|reverb|nightcore|sped\s*up|speed\s*up|karaoke|instrumental|8d|16d|cover|tribute|tributo|parody|parodia|acustic[oa]|acoustic|en\s+vivo|live|remix|mashup|edit|flip|bootleg|lo[\s-]?fi|piano\s+version|guitar\s+version|version\s+lenta|sin\s+voz|pista|playback)\b/gi;
+    /\b(?:slowed|reverb|nightcore|sped\s*up|speed\s*up|karaoke|instrumental|8d|16d|cover|tribute|tributo|parody|parodia|acustic[oa]|acoustic|en\s+vivo|en\s+directo|ao\s+vivo|live|remix|mashup|edit|flip|bootleg|lo[\s-]?fi|piano\s+version|guitar\s+version|version\s+lenta|sin\s+voz|pista|playback)\b/gi;
   const extractVariantTokens = (text: string): Set<string> => {
     const out = new Set<string>();
     const matches = text.match(bannedVariantRegex);
     if (!matches) return out;
     for (const m of matches) {
       const normalized = m.replace(/[\s-]+/g, ' ').trim();
-      out.add(normalized === 'speed up' ? 'sped up' : normalized === 'acustica' ? 'acustico' : normalized);
+      out.add(
+        normalized === 'speed up'
+          ? 'sped up'
+          : normalized === 'acustica'
+            ? 'acustico'
+            : normalized === 'en directo' || normalized === 'ao vivo'
+              ? 'en vivo'
+              : normalized,
+      );
     }
     return out;
   };
   const targetVariants = extractVariantTokens(targetRaw);
   const candVariants = extractVariantTokens(candRaw);
   for (const variant of candVariants) {
-    // Treat "live" and "en vivo", "acoustic" and "acustico" as equivalent pairs when explicitly requested
+    // Treat "live", "en vivo", "en directo", and "ao vivo" as equivalent live variants, and "acoustic"/"acustico"
     const hasEquivalent =
       targetVariants.has(variant) ||
       (variant === 'live' && targetVariants.has('en vivo')) ||

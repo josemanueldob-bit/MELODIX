@@ -1482,7 +1482,14 @@ function isDisallowedScFallbackTitle(candidateTitle: string, targetTitle: string
 
 function stripTitleDecorations(raw: string): string {
   return raw
-    .replace(/\s*[\(\[]\s*(?:official|oficial|video|audio|lyric(?:s)?|letra|hd|4k|remaster(?:ed)?|visualizer|music\s*video|videoclip|mv|feat\.?|ft\.?|con\s+[^)\]]*)[^)\]]*[\)\]]/gi, ' ')
+    .replace(
+      /\s*[\(\[]\s*(?:official|oficial|video|audio|lyric(?:s)?|letra|hd|hq|4k|remaster(?:ed|izado|izada)?|visualizer|music\s*video|videoclip|mv|en\s+directo|en\s+vivo|ao\s+vivo|a\s+colors\s+show|deluxe|bonus\s+track|explicit|clean|radio\s+edit|extended|album\s+version|versi[oó]n\s+[aá]lbum|feat\.?|ft\.?|con\s+[^)\]]*)[^)\]]*[\)\]]/gi,
+      ' ',
+    )
+    .replace(
+      /\s+-\s+(?:remaster(?:ed|izado|izada)?(?:\s+\d{4})?|en\s+directo(?:\s+.*)?|en\s+vivo(?:\s+.*)?|ao\s+vivo(?:\s+.*)?|a\s+colors\s+show|gira\s+\d+\s+aniversario.*|single|ep|radio\s+edit|explicit|clean|deluxe|bonus\s+track|versi[oó]n\s+[aá]lbum)\s*$/gi,
+      ' ',
+    )
     .replace(/\s+(?:feat\.?|ft\.?)\s+.*$/i, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -2784,17 +2791,26 @@ export async function startServer() {
       let completedAll = !isSegmentSeek;
 
       const loopStartIdx = targetSeg.index + 1;
-      let nextPromise: Promise<Buffer | null> | null =
-        loopStartIdx < playlist.segUrls.length ? fetchSeg(playlist.segUrls[loopStartIdx]) : null;
+      const PREFETCH_WINDOW = 6;
+      const inflightSegs = new Map<number, Promise<Buffer | null>>();
+      const scheduleSegWindow = (fromIdx: number) => {
+        const endIdx = Math.min(playlist.segUrls.length, fromIdx + PREFETCH_WINDOW);
+        for (let k = fromIdx; k < endIdx; k += 1) {
+          if (!inflightSegs.has(k)) {
+            inflightSegs.set(k, fetchSeg(playlist.segUrls[k]));
+          }
+        }
+      };
+      scheduleSegWindow(loopStartIdx);
 
       for (let i = loopStartIdx; i < playlist.segUrls.length; i += 1) {
         if (abortController.signal.aborted || res.writableEnded || res.destroyed) {
           completedAll = false;
           break;
         }
-        const currPromise = nextPromise ?? fetchSeg(playlist.segUrls[i]);
-        nextPromise =
-          i + 1 < playlist.segUrls.length ? fetchSeg(playlist.segUrls[i + 1]) : null;
+        scheduleSegWindow(i + 1);
+        const currPromise = inflightSegs.get(i) ?? fetchSeg(playlist.segUrls[i]);
+        inflightSegs.delete(i);
         const segBuf = await currPromise;
         if (!segBuf || abortController.signal.aborted || res.writableEnded || res.destroyed) {
           completedAll = false;
@@ -2812,6 +2828,7 @@ export async function startServer() {
           });
         }
       }
+      inflightSegs.clear();
 
       // Store full song in hot-priority RAM buffer (~3MB/track) for instant replay & byte-range seeking
       if (completedAll && totalBytes > 0 && totalBytes < 18 * 1024 * 1024) {
@@ -4406,6 +4423,244 @@ export async function startServer() {
     } catch {
       res.status(502).json({ error: 'No se pudo resolver la reproducción de esta pista.' });
     }
+  });
+
+  app.post('/api/music/resolve-batch', async (req: Request, res: Response) => {
+    const body = req.body as {
+      tracks?: unknown;
+      prefer?: unknown;
+      quality?: unknown;
+      bitrate?: unknown;
+    };
+    if (!Array.isArray(body?.tracks) || body.tracks.length === 0) {
+      res.status(400).json({ error: 'Se requiere un array tracks no vacío.', results: [] });
+      return;
+    }
+    const preferStream = body.prefer === 'stream';
+    const qualityMode = body.quality === 'data' ? 'data' : 'high';
+    const rawBitrate = Number(body.bitrate);
+    const targetBitrate: 96 | 160 | 320 =
+      rawBitrate === 96 ? 96 : rawBitrate === 160 ? 160 : qualityMode === 'data' ? 160 : 320;
+
+    type BatchItemInput = {
+      id?: unknown;
+      title?: unknown;
+      artist?: unknown;
+      durationSec?: unknown;
+      scTrackId?: unknown;
+      audiusId?: unknown;
+    };
+    const items = (body.tracks as BatchItemInput[]).slice(0, 30);
+
+    const resolveSingleBatchItem = async (raw: BatchItemInput) => {
+      const id = typeof raw?.id === 'string' ? raw.id.trim().slice(0, 100) : '';
+      const title = typeof raw?.title === 'string' ? raw.title.trim().slice(0, 140) : '';
+      const artist = typeof raw?.artist === 'string' ? raw.artist.trim().slice(0, 120) : '';
+      if (!title || !artist) {
+        return { id, title, artist, ok: false as const, error: 'missing_fields' };
+      }
+      const durNum = Number(raw?.durationSec);
+      const targetDurationSec =
+        Number.isFinite(durNum) && durNum > 45 && durNum < 1200 ? Math.round(durNum) : undefined;
+      const scTrackId =
+        typeof raw?.scTrackId === 'string' && /^[0-9]{4,16}$/.test(raw.scTrackId.trim())
+          ? raw.scTrackId.trim()
+          : '';
+      const audiusId =
+        typeof raw?.audiusId === 'string' && /^[A-Za-z0-9_-]{3,32}$/.test(raw.audiusId.trim())
+          ? raw.audiusId.trim()
+          : '';
+
+      if (scTrackId || audiusId) {
+        const directUrl = scTrackId
+          ? `/api/music/sc-stream?id=${scTrackId}`
+          : `https://api.audius.co/v1/tracks/${encodeURIComponent(audiusId)}/stream?app_name=MeloDix`;
+        scheduleIntroWarm([directUrl]);
+        return {
+          id,
+          title,
+          artist,
+          ok: true as const,
+          resolved: {
+            streamUrl: directUrl,
+            ...(scTrackId ? { scTrackId } : { audiusId }),
+            durationSec: targetDurationSec,
+            formatLabel: 'MP3 · Completa',
+            sampleRateLabel: 'Streaming · Completa',
+          },
+        };
+      }
+
+      const cacheKey = `${normalizeCatalogText(artist)}::${normalizeCatalogText(title)}`;
+      const cached = resolvedMediaCache.get(cacheKey);
+      if (cached && ((preferStream && cached.streamUrl) || (!preferStream && (cached.streamUrl || cached.ytVideoId)))) {
+        let outUrl = cached.streamUrl;
+        if (outUrl && qualityMode === 'data' && /saavncdn\.com|jiosaavn/i.test(outUrl)) {
+          outUrl =
+            targetBitrate === 96
+              ? outUrl.replace(/_(?:320|160)(\.(?:mp4|m4a))(\?|$)/i, '_96$1$2')
+              : outUrl.replace(/_320(\.(?:mp4|m4a))(\?|$)/i, '_160$1$2');
+        }
+        if (outUrl) scheduleIntroWarm([outUrl]);
+        return {
+          id,
+          title,
+          artist,
+          ok: true as const,
+          resolved: { ...cached, ...(outUrl ? { streamUrl: outUrl } : {}) },
+        };
+      }
+
+      const cleanTitle = stripTitleDecorations(title) || title;
+      const cleanQuery = buildCleanStreamQuery(cleanTitle, artist) || `${cleanTitle} ${artist}`;
+      const shortQuery = `${normalizeMatchText(cleanTitle)} ${extractPrimaryArtistToken(artist) || artist}`.trim();
+
+      const resolved = await resolveConcurrencyLimiter.run(async (): Promise<ResolvedStreamMedia | null> => {
+        const saavnP = isServerProviderCooling('saavn')
+          ? Promise.resolve<ResolvedStreamMedia | null>(null)
+          : searchSaavn(cleanQuery, 2200)
+              .then((list) => {
+                recordServerProviderResult('saavn', true);
+                const hit = list.find((cand) =>
+                  isExactTrackMatch({
+                    targetTitle: cleanTitle,
+                    targetArtist: artist,
+                    targetDurationSec,
+                    candidateTitle: cand.title,
+                    candidateArtist: cand.artist,
+                    candidateDurationSec: cand.durationSec,
+                  }),
+                );
+                if (!hit?.streamUrl) return null;
+                return {
+                  streamUrl: hit.streamUrl,
+                  durationSec: hit.durationSec,
+                  formatLabel: 'AAC 320 · Completa',
+                  sampleRateLabel: 'Streaming HD · Completa',
+                };
+              })
+              .catch(() => {
+                recordServerProviderResult('saavn', false);
+                return null;
+              });
+
+        const scP = isServerProviderCooling('sc')
+          ? Promise.resolve<ResolvedStreamMedia | null>(null)
+          : searchSoundCloudDirectTrack(cleanTitle, artist, targetDurationSec, 2600, qualityMode === 'high')
+              .then((sc) => {
+                recordServerProviderResult('sc', true);
+                if (!sc?.streamUrl) return null;
+                const scMatch = /[?&]id=([0-9]{4,16})(?:&|$)/.exec(sc.streamUrl);
+                return {
+                  streamUrl: sc.streamUrl,
+                  ...(scMatch ? { scTrackId: scMatch[1] } : {}),
+                  durationSec: targetDurationSec ?? (sc.durationSec > 60 ? sc.durationSec : undefined),
+                  formatLabel: sc.formatLabel,
+                  sampleRateLabel: sc.sampleRateLabel,
+                };
+              })
+              .catch(() => {
+                recordServerProviderResult('sc', false);
+                return null;
+              });
+
+        const audP = isServerProviderCooling('audius')
+          ? Promise.resolve<ResolvedStreamMedia | null>(null)
+          : searchAudius(shortQuery || cleanQuery, 2000, 10)
+              .then((list) => {
+                recordServerProviderResult('audius', true);
+                const hit = list.find(
+                  (cand) =>
+                    Boolean(cand.streamUrl) &&
+                    !isDisallowedScFallbackTitle(cand.title, cleanTitle) &&
+                    isExactTrackMatch({
+                      targetTitle: cleanTitle,
+                      targetArtist: artist,
+                      targetDurationSec,
+                      candidateTitle: cand.title,
+                      candidateArtist: cand.artist,
+                      candidateDurationSec: cand.durationSec,
+                    }),
+                );
+                if (!hit?.streamUrl) return null;
+                const am = /audius\.co\/v1\/tracks\/([A-Za-z0-9_-]{3,32})\/stream/i.exec(hit.streamUrl);
+                return {
+                  streamUrl: hit.streamUrl,
+                  ...(am ? { audiusId: am[1] } : {}),
+                  durationSec: hit.durationSec,
+                  formatLabel: hit.formatLabel,
+                  sampleRateLabel: hit.sampleRateLabel,
+                };
+              })
+              .catch(() => {
+                recordServerProviderResult('audius', false);
+                return null;
+              });
+
+        const ytP = preferStream
+          ? Promise.resolve<ResolvedStreamMedia | null>(null)
+          : searchYouTubeMusic(cleanQuery, 8, 'songs', 1800)
+              .then((list) => {
+                const hit = list.find((c) =>
+                  isExactTrackMatch({
+                    targetTitle: cleanTitle,
+                    targetArtist: artist,
+                    targetDurationSec,
+                    candidateTitle: c.title,
+                    candidateArtist: c.artist,
+                    candidateDurationSec: c.durationSec,
+                  }),
+                );
+                if (!hit?.ytVideoId) return null;
+                return {
+                  ytVideoId: hit.ytVideoId,
+                  durationSec: hit.durationSec,
+                  formatLabel: hit.formatLabel,
+                  sampleRateLabel: hit.sampleRateLabel,
+                };
+              })
+              .catch(() => null);
+
+        const [saavnHit, scHit, audHit, ytHit] = await Promise.all([saavnP, scP, audP, ytP]);
+        const chosen: ResolvedStreamMedia | null = saavnHit ?? scHit ?? audHit ?? ytHit;
+        if (!chosen) return null;
+        if (resolvedMediaCache.size > 1000 && !resolvedMediaCache.has(cacheKey)) {
+          const oldest = resolvedMediaCache.keys().next().value;
+          if (oldest) resolvedMediaCache.delete(oldest);
+        }
+        const prev = resolvedMediaCache.get(cacheKey);
+        resolvedMediaCache.set(cacheKey, {
+          ytVideoId: chosen.ytVideoId ?? prev?.ytVideoId,
+          altYtVideoIds: prev?.altYtVideoIds,
+          scTrackId: chosen.scTrackId ?? prev?.scTrackId,
+          audiusId: chosen.audiusId ?? prev?.audiusId,
+          streamUrl: chosen.streamUrl ?? prev?.streamUrl,
+          durationSec: chosen.durationSec ?? prev?.durationSec,
+          formatLabel: chosen.formatLabel ?? prev?.formatLabel,
+          sampleRateLabel: chosen.sampleRateLabel ?? prev?.sampleRateLabel,
+        });
+        if (chosen.streamUrl) scheduleIntroWarm([chosen.streamUrl]);
+        return chosen;
+      });
+
+      if (!resolved) {
+        return { id, title, artist, ok: false as const, error: 'not_found' };
+      }
+      return { id, title, artist, ok: true as const, resolved };
+    };
+
+    const results = new Array(items.length);
+    let nextIdx = 0;
+    const WORKERS = Math.min(4, items.length);
+    const worker = async () => {
+      while (nextIdx < items.length) {
+        const i = nextIdx;
+        nextIdx += 1;
+        results[i] = await resolveSingleBatchItem(items[i]);
+      }
+    };
+    await Promise.all(Array.from({ length: WORKERS }, () => worker()));
+    res.json({ results });
   });
 
   app.get('/api/music/sources', async (req: Request, res: Response) => {
@@ -6347,6 +6602,13 @@ export async function startServer() {
       const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(joined)}`;
       const r = await fetch(url, { signal: AbortSignal.timeout(6000) });
       if (!r.ok) {
+        if (r.status === 429) {
+          res.status(429).json({
+            error: 'El servicio de traducción está saturado temporalmente. Inténtalo de nuevo en unos segundos.',
+            lines: [],
+          });
+          return;
+        }
         res.status(502).json({ error: 'No se pudo traducir la letra en este momento.', lines: [] });
         return;
       }

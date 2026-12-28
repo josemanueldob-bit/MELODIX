@@ -263,7 +263,13 @@ test('sanitizePersistedState preserves valid savedStreamTracks and drops invalid
   assert.equal(sanitized.savedStreamTracks?.[0].id, 'aud-1');
 });
 
-import { getGreetingByHour, isExactTrackMatch, parseDurationText } from './streamMatching';
+import {
+  buildCleanStreamQuery,
+  getGreetingByHour,
+  isExactTrackMatch,
+  parseDurationText,
+  stripCatalogNoise,
+} from './streamMatching';
 
 test('parseDurationText converts mm:ss and hh:mm:ss durations accurately', () => {
   assert.equal(parseDurationText('4:51'), 291);
@@ -668,4 +674,43 @@ test('Latin America & Caribbean catalog serves 21 countries, 20 genres, preserve
   const collabs = latinCatalogStore.getCollaborationsAndSingles({ kind: 'collabs', limit: 20 });
   assert.ok(collabs.length > 0);
   assert.ok(collabs.every((item) => item.track.collaborators.length > 0));
+});
+
+test('stripCatalogNoise removes edition/live suffixes and buildCleanStreamQuery preserves strict variant safety', () => {
+  assert.equal(stripCatalogNoise('Geografía (Remasterizado 2024)'), 'Geografía');
+  assert.equal(
+    stripCatalogNoise('La Senda del Tiempo - Gira 40 Aniversario (En Directo)'),
+    'La Senda del Tiempo',
+  );
+  assert.equal(stripCatalogNoise('Ama De Mi Sol (A COLORS SHOW)'), 'Ama De Mi Sol');
+  assert.equal(stripCatalogNoise('Numa Ilha (Ao Vivo)'), 'Numa Ilha');
+  assert.equal(stripCatalogNoise('Al Aire (feat. Carles Benavent)'), 'Al Aire');
+  assert.equal(stripCatalogNoise('El Burrito Sabanero (Remix 2026)'), 'El Burrito Sabanero (Remix 2026)');
+
+  const cleanQ = buildCleanStreamQuery('Geografía (Remasterizado 2024)', 'La Oreja de Van Gogh');
+  assert.ok(cleanQ.includes('geografia'));
+  assert.ok(!cleanQ.includes('remasterizado'));
+  assert.ok(!cleanQ.includes('2024'));
+
+  // Variant safety remains enforced by isExactTrackMatch
+  assert.equal(
+    isExactTrackMatch({
+      targetTitle: 'Geografía',
+      targetArtist: 'La Oreja de Van Gogh',
+      candidateTitle: 'Geografía (Slowed + Reverb)',
+      candidateArtist: 'La Oreja de Van Gogh',
+      candidateDurationSec: 230,
+    }),
+    false,
+  );
+  assert.equal(
+    isExactTrackMatch({
+      targetTitle: 'Geografía',
+      targetArtist: 'La Oreja de Van Gogh',
+      candidateTitle: 'Geografía (En Directo)',
+      candidateArtist: 'La Oreja de Van Gogh',
+      candidateDurationSec: 230,
+    }),
+    false,
+  );
 });

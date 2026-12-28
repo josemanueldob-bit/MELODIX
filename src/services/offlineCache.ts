@@ -5,6 +5,7 @@
 
 import type { LyricsPayload, Track } from '../types/music';
 import { isCapacitorNative } from './platform';
+import { stripCatalogNoise } from '../utils/streamMatching';
 
 const DB_NAME = 'melodix_offline_v1';
 const DB_VERSION = 1;
@@ -450,13 +451,18 @@ async function resolveAudioStreamUrl(
     durationSec?: number;
     loudnessDb?: number;
     ytVideoId?: string;
+    scTrackId?: string;
+    audiusId?: string;
     formatLabel?: string;
     sampleRateLabel?: string;
   };
 
-  const tryFetchResolve = async (includeDuration: boolean): Promise<ResolvePayload | null> => {
+  const tryFetchResolve = async (
+    titleQuery: string,
+    includeDuration: boolean,
+  ): Promise<ResolvePayload | null> => {
     const params = new URLSearchParams({
-      title: track.title,
+      title: titleQuery,
       artist: track.artist,
       prefer: 'stream',
       bitrate: '160',
@@ -466,6 +472,11 @@ async function resolveAudioStreamUrl(
       params.set('duration', String(Math.round(track.durationSec)));
     }
     if (track.ytVideoId) params.set('ytVideoId', track.ytVideoId);
+    if (track.scTrackId) params.set('scTrackId', track.scTrackId);
+    if (track.audiusId) params.set('audiusId', track.audiusId);
+    if (Array.isArray(track.collaborators) && track.collaborators.length > 0) {
+      params.set('collaborators', track.collaborators.slice(0, 6).join(', '));
+    }
     const res = await fetch(`/api/music/resolve?${params.toString()}`, { signal });
     if (!res.ok) return null;
     const data = (await res.json()) as ResolvePayload;
@@ -493,11 +504,19 @@ async function resolveAudioStreamUrl(
   }
 
   if (!data) {
-    data = await tryFetchResolve(Boolean(track.durationSec));
+    data = await tryFetchResolve(track.title, Boolean(track.durationSec));
   }
   // Retry once without strict duration (YouTube MVs can be 25-45s longer than studio audio)
   if (!data && track.durationSec) {
-    data = await tryFetchResolve(false);
+    data = await tryFetchResolve(track.title, false);
+  }
+  // Retry with stripped edition/live/remaster noise if the cleaned title differs
+  const cleanedTitle = stripCatalogNoise(track.title);
+  if (!data && cleanedTitle && cleanedTitle.toLowerCase() !== track.title.trim().toLowerCase()) {
+    data = await tryFetchResolve(cleanedTitle, Boolean(track.durationSec));
+    if (!data && track.durationSec) {
+      data = await tryFetchResolve(cleanedTitle, false);
+    }
   }
   // Web fallback: allow downloading YouTube-only tracks via server /api/music/yt-stream + /api/music/stream proxy
   if (!data && !isCapacitorNative() && track.ytVideoId) {
@@ -531,6 +550,8 @@ async function resolveAudioStreamUrl(
         ? data.loudnessDb
         : track.loudnessDb,
     ytVideoId: data.ytVideoId || track.ytVideoId,
+    scTrackId: data.scTrackId || track.scTrackId,
+    audiusId: data.audiusId || track.audiusId,
     formatLabel: data.formatLabel || track.formatLabel,
     sampleRateLabel: data.sampleRateLabel || track.sampleRateLabel,
   };
@@ -740,50 +761,160 @@ export async function downloadAlbumOffline(
   let failed = 0;
   let aborted = false;
   const total = tracks.length;
+  if (total === 0) {
+    options.onProgress?.({
+      active: false,
+      done: 0,
+      total: 0,
+      currentTitle: '',
+      currentPercent: 100,
+      succeeded: 0,
+      failed: 0,
+    });
+    return { succeeded: 0, failed: 0, aborted: false };
+  }
 
-  for (let i = 0; i < total; i += 1) {
+  const preparedTracks: Track[] = tracks.map((t) => ({ ...t }));
+  const trackPercents = new Array<number>(total).fill(0);
+
+  // Batch pre-resolve uncached tracks missing a direct stream URL (reduces rate-limit pressure & latency)
+  const needsBatch = preparedTracks
+    .map((track, index) => ({ track, index }))
+    .filter(({ track }) => {
+      if (hasOfflineTrack(track.id)) return false;
+      const direct =
+        track.streamUrl || (track.sourceType === 'local' && track.objectUrl ? track.objectUrl : '');
+      return !direct;
+    });
+
+  const BATCH_SIZE = 25;
+  for (let offset = 0; offset < needsBatch.length; offset += BATCH_SIZE) {
     if (options.signal?.aborted) {
       aborted = true;
       break;
     }
-    const track = tracks[i];
-    if (hasOfflineTrack(track.id)) {
-      succeeded += 1;
-      options.onProgress?.({
-        active: true,
-        done: i + 1,
-        total,
-        currentTitle: track.title,
-        currentPercent: 100,
-        succeeded,
-        failed,
-      });
-      continue;
-    }
-
+    const chunk = needsBatch.slice(offset, offset + BATCH_SIZE);
     try {
-      await downloadTrackOffline(track, {
+      const res = await fetch('/api/music/resolve-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prefer: 'stream',
+          bitrate: 160,
+          tracks: chunk.map(({ track }) => ({
+            id: track.id,
+            title: track.title,
+            artist: track.artist,
+            durationSec: track.durationSec,
+            scTrackId: track.scTrackId,
+            audiusId: track.audiusId,
+          })),
+        }),
         signal: options.signal,
-        onProgress: (pct) => {
-          options.onProgress?.({
-            active: true,
-            done: i,
-            total,
-            currentTitle: track.title,
-            currentPercent: pct,
-            succeeded,
-            failed,
-          });
-        },
       });
-      succeeded += 1;
+      if (res.ok) {
+        type BatchResultItem = {
+          id?: string;
+          ok?: boolean;
+          resolved?: {
+            streamUrl?: string;
+            ytVideoId?: string;
+            scTrackId?: string;
+            audiusId?: string;
+            durationSec?: number;
+            formatLabel?: string;
+            sampleRateLabel?: string;
+          };
+        };
+        const payload = (await res.json()) as { results?: BatchResultItem[] };
+        if (Array.isArray(payload?.results)) {
+          const byId = new Map<string, BatchResultItem>();
+          for (const item of payload.results) {
+            if (item?.id && item.ok && item.resolved) byId.set(item.id, item);
+          }
+          for (const { track, index } of chunk) {
+            const hit = byId.get(track.id)?.resolved;
+            if (!hit) continue;
+            preparedTracks[index] = {
+              ...track,
+              ...(hit.streamUrl ? { streamUrl: hit.streamUrl } : {}),
+              ...(hit.ytVideoId ? { ytVideoId: hit.ytVideoId } : {}),
+              ...(hit.scTrackId ? { scTrackId: hit.scTrackId } : {}),
+              ...(hit.audiusId ? { audiusId: hit.audiusId } : {}),
+              ...(hit.durationSec ? { durationSec: hit.durationSec } : {}),
+              ...(hit.formatLabel ? { formatLabel: hit.formatLabel } : {}),
+              ...(hit.sampleRateLabel ? { sampleRateLabel: hit.sampleRateLabel } : {}),
+            };
+          }
+        }
+      }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         aborted = true;
         break;
       }
-      failed += 1;
+      // Graceful fallback: individual downloadTrackOffline calls will resolve on their own
     }
+  }
+
+  const emitAggregate = (currentTitle: string) => {
+    const sumPct = trackPercents.reduce((acc, p) => acc + p, 0);
+    const overallPct = Math.min(100, Math.round(sumPct / total));
+    options.onProgress?.({
+      active: true,
+      done: succeeded + failed,
+      total,
+      currentTitle,
+      currentPercent: overallPct,
+      succeeded,
+      failed,
+    });
+  };
+
+  if (!aborted) {
+    let cursor = 0;
+    const concurrency = Math.min(3, total);
+    const workers = Array.from({ length: concurrency }, async () => {
+      while (true) {
+        if (aborted || options.signal?.aborted) {
+          aborted = true;
+          return;
+        }
+        const i = cursor;
+        cursor += 1;
+        if (i >= total) return;
+
+        const track = preparedTracks[i];
+        if (hasOfflineTrack(track.id)) {
+          succeeded += 1;
+          trackPercents[i] = 100;
+          emitAggregate(track.title);
+          continue;
+        }
+
+        try {
+          await downloadTrackOffline(track, {
+            signal: options.signal,
+            onProgress: (pct) => {
+              trackPercents[i] = pct;
+              emitAggregate(track.title);
+            },
+          });
+          succeeded += 1;
+          trackPercents[i] = 100;
+          emitAggregate(track.title);
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            aborted = true;
+            return;
+          }
+          failed += 1;
+          trackPercents[i] = 100;
+          emitAggregate(track.title);
+        }
+      }
+    });
+    await Promise.all(workers);
   }
 
   options.onProgress?.({
