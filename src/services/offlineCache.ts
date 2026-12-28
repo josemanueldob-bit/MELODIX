@@ -475,7 +475,7 @@ async function resolveAudioStreamUrl(
     if (track.scTrackId) params.set('scTrackId', track.scTrackId);
     if (track.audiusId) params.set('audiusId', track.audiusId);
     if (Array.isArray(track.collaborators) && track.collaborators.length > 0) {
-      params.set('collaborators', track.collaborators.slice(0, 6).join(', '));
+      params.set('collab', track.collaborators.slice(0, 6).join(', '));
     }
     const res = await fetch(`/api/music/resolve?${params.toString()}`, { signal });
     if (!res.ok) return null;

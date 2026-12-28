@@ -108,3 +108,46 @@ export function mergeResolvedStreamPatch(
     patched: { ...track, ...patch },
   };
 }
+
+type BatchYtPrewarmHandler = (tracks: Track[]) => void;
+
+const PREWARM_YT_MAX_IDS = 1000;
+let batchYtPrewarmer: BatchYtPrewarmHandler | null = null;
+const prewarmedYtIds = new Set<string>();
+
+export function registerBatchYtPrewarmer(handler: BatchYtPrewarmHandler | null): () => void {
+  batchYtPrewarmer = handler;
+  return () => {
+    if (batchYtPrewarmer === handler) {
+      batchYtPrewarmer = null;
+    }
+  };
+}
+
+export function requestBatchYtPrewarm(tracks: Track[]): void {
+  if (!batchYtPrewarmer || tracks.length === 0) return;
+  const pending: Track[] = [];
+  for (const track of tracks) {
+    if (
+      track.sourceType !== 'stream' ||
+      track.ytVideoId ||
+      track.streamUrl ||
+      !track.id ||
+      !track.title ||
+      !track.artist ||
+      prewarmedYtIds.has(track.id)
+    ) {
+      continue;
+    }
+    if (prewarmedYtIds.size >= PREWARM_YT_MAX_IDS) {
+      const oldest = prewarmedYtIds.values().next().value;
+      if (oldest) prewarmedYtIds.delete(oldest);
+    }
+    prewarmedYtIds.add(track.id);
+    pending.push(track);
+  }
+  if (pending.length > 0) {
+    batchYtPrewarmer(pending);
+  }
+}
+

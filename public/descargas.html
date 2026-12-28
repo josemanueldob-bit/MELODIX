@@ -34,7 +34,7 @@
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "MeloDix",
-        "softwareVersion": "2.5.0",
+        "softwareVersion": "2.5.1",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Android, Windows, Linux, macOS, iOS, Web",
         "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -1331,7 +1331,7 @@
 
         <div class="dl-panel">
           <div class="dl-panel-head">
-            <h3 id="apk-heading">Descarga MeloDix v2.5.0</h3>
+            <h3 id="apk-heading">Descarga MeloDix v2.5.1</h3>
             <p id="apk-sub">Detectando la mejor versión para tu dispositivo...</p>
           </div>
 
@@ -1406,7 +1406,20 @@
         <div class="changelog">
           <article class="chg-card">
             <div class="chg-top">
-              <span>v2.5.0 · Versión actual</span>
+              <span>v2.5.1 · Versión actual</span>
+              <span>Diciembre 2026</span>
+            </div>
+            <h3>Arranque casi instantáneo estilo LastWave y filtros estrictos contra remixes</h3>
+            <ul>
+              <li>Preresolución en lote de vídeos oficiales de YouTube al abrir artistas, álbumes y cola (12/12 temas en 861 ms en frío y 14 ms en caché).</li>
+              <li>Respuesta inmediata de YouTube Music sin la espera extra de 60 ms y prioridad a fuentes oficiales sobre SoundCloud.</li>
+              <li>Precalentamiento del reproductor web reducido de 1800 ms a 300 ms y cola más ligera en primer plano.</li>
+              <li>Bloqueo estricto de remixes, mashups y subidas DJ no oficiales en SoundCloud con caché local renovada (v4).</li>
+            </ul>
+          </article>
+          <article class="chg-card">
+            <div class="chg-top">
+              <span>v2.5.0</span>
               <span>Diciembre 2026</span>
             </div>
             <h3>Descargas en paralelo, resolución por lotes y SoundCloud mucho más rápido</h3>
@@ -1854,7 +1867,7 @@
           apkState = data;
           var best = getBestDownload();
           if (best) {
-            subEl.textContent = 'Última versión ' + (data.version || 'v2.5.0') + ' lista para tu dispositivo.';
+            subEl.textContent = 'Última versión ' + (data.version || 'v2.5.1') + ' lista para tu dispositivo.';
             heroBtnLabel.textContent = best.label;
             navCta.textContent = best.navLabel;
           } else {
@@ -1906,7 +1919,7 @@
                 return a.name && a.name.toLowerCase().endsWith('.appimage');
               });
               applyReleaseData({
-                version: rel.tag_name || 'v2.5.0',
+                version: rel.tag_name || 'v2.5.1',
                 available: Boolean(apkAsset && apkAsset.browser_download_url),
                 downloadUrl: (apkAsset && apkAsset.browser_download_url) || apkState.downloadUrl,
                 desktopAvailable: Boolean((winAsset && winAsset.browser_download_url) || (linuxAsset && linuxAsset.browser_download_url)),

@@ -41,7 +41,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v2.5.0',
+  version: 'v2.5.1',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -60,7 +60,19 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v2.5.0 · Versión actual',
+    version: 'v2.5.1 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Arranque casi instantáneo estilo LastWave y filtros estrictos contra remixes',
+    bullets: [
+      'Preresolución en lote de ytVideoId oficiales (prefer: yt) al abrir artistas, álbumes y cola (12/12 temas de Quevedo en 861 ms en frío y 14 ms en caché).',
+      'Respuesta inmediata desde YouTube Music eliminando la espera extra de 60 ms y dando prioridad a fuentes oficiales sobre SoundCloud.',
+      'Precalentamiento del reproductor web reducido de 1800 ms a 300 ms y cola en primer plano mucho más ligera.',
+      'Bloqueo estricto de remixes, mashups y subidas DJ no oficiales en SoundCloud (corregidos Jukiar, Clarent - LOVE, TUCHAT y LA GRACIOSA) con caché local v4.',
+      'Corrección del parámetro collab en descargas offline.',
+    ],
+  },
+  {
+    version: 'v2.5.0',
     date: 'Diciembre 2026',
     title: 'Descargas en paralelo, resolución por lotes y streaming SoundCloud mucho más rápido',
     bullets: [

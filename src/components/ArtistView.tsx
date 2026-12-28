@@ -19,6 +19,7 @@ import { extractAdaptivePalette, type AdaptivePalette } from '../utils/coverColo
 import { isArtistFollowed } from '../utils/followedArtists';
 import { auth } from '../services/firebase';
 import { formatDuration } from '../utils/playerLogic';
+import { requestBatchYtPrewarm } from '../utils/streamResolve';
 import { prefetchAlbum } from './AlbumView';
 
 const NEUTRAL_HERO_PALETTE: AdaptivePalette = {
@@ -257,6 +258,11 @@ export function ArtistView({
     void loadArtist(false, controller.signal);
     return () => controller.abort();
   }, [loadArtist]);
+
+  useEffect(() => {
+    if (!profile?.topTracks || profile.topTracks.length === 0) return;
+    requestBatchYtPrewarm(profile.topTracks.slice(0, 20));
+  }, [profile]);
 
   if (loading) {
     return (

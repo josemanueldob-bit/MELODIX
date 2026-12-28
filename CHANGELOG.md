@@ -1,5 +1,16 @@
 # Historial de cambios de MeloDix
 
+## v2.5.1
+
+### Mejorado
+- **Arranque instantáneo estilo LastWave al abrir artistas, álbumes y cola**: Nuevo modo `prefer: 'yt'` en `POST /api/music/resolve-batch` que preresuelve en lote el `ytVideoId` oficial de las canciones de catálogo en segundo plano. En pruebas reales (12 temas de Quevedo sin `ytVideoId`): **12/12 en 861 ms (72 ms/pista)** en frío y **14 ms (1,2 ms/pista)** en caché.
+- **Respuesta inmediata desde YouTube Music**: Eliminada la espera adicional de 60 ms tras encontrar un tema oficial y priorización de JioSaavn / YouTube Music sobre SoundCloud tanto en `/api/music/resolve` como en resolución por lotes.
+- **Precalentamiento más rápido y cola ligera**: El reproductor de YouTube en web se precalienta a los `300 ms` (antes `1800 ms`) y en primer plano la cola siguiente concentra la búsqueda de stream directo en la pista inmediata mientras el resto se preresuelve en lote.
+
+### Corregido
+- **Eliminados remixes, mashups y subidas DJ no oficiales en SoundCloud**: Filtrado estricto sobre título, autor, género, etiquetas y descripción; bloqueo de mashups ` x `, pistas no verificadas con `< 500` reproducciones y diferencias de duración excesivas; caché negativa de búsquedas en SoundCloud (`10 min`) y renovación de caché local a `melodix_resolved_cache_v4` para limpiar IDs antiguos (*Jukiar*, *Clarent - LOVE*, *TUCHAT*, *LA GRACIOSA*).
+- **Parámetro de colaboradores en descargas offline**: Corregido `collaborators` → `collab` al resolver pistas en `offlineCache.ts`.
+
 ## v2.5.0
 
 ### Mejorado

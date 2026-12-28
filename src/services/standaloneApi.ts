@@ -737,10 +737,13 @@ interface ScTrackRaw {
   id?: number;
   title?: string;
   duration?: number;
+  genre?: string;
+  tag_list?: string;
+  description?: string;
   full_duration?: number;
   playback_count?: number;
   policy?: string;
-  user?: { username?: string };
+  user?: { username?: string; full_name?: string; verified?: boolean };
   media?: { transcodings?: ScTranscodingRaw[] };
 }
 
@@ -787,21 +790,81 @@ function stripTitleDecorationsLocal(raw: string): string {
     .trim();
 }
 
-function isDisallowedScTitleLocal(candidateTitle: string, targetTitle: string): boolean {
-  const cand = candidateTitle.toLowerCase();
-  const target = targetTitle.toLowerCase();
+const scLocalSearchNegCache = new Map<string, number>();
+
+function isDisallowedScTitleLocal(
+  candidateTitle: string,
+  targetTitle: string,
+  extra?: {
+    userName?: string;
+    genre?: string;
+    tags?: string;
+    description?: string;
+    targetArtist?: string;
+  },
+): boolean {
+  const norm = (s: string) =>
+    String(s || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+  const cand = norm(candidateTitle);
+  const target = norm(targetTitle);
+  const targetArtist = norm(extra?.targetArtist ?? '');
+  const user = norm(extra?.userName ?? '');
+  const metaText = `${cand} ${norm(extra?.genre ?? '')} ${norm(extra?.tags ?? '')} ${norm((extra?.description ?? '').slice(0, 400))}`;
+
   const checks: Array<[RegExp, RegExp]> = [
-    [/\b(mashup|mash\s*up|megamix|mixtape|mix\b|blend|flip)\b/i, /\b(mashup|mash\s*up|mix)\b/i],
-    [/\b(techno|hard\s*bounce|hardstyle|house|drum\s*and\s*bass|dnb|jersey|guaracha|funk|ph[o]?nk|psytrance|dubstep|edm|8bit|8-bit|lofi|lo-fi|ambient)\b/i, /\b(techno|house|funk|drill|jersey|guaracha|lofi|lo-fi|ambient|remix)\b/i],
-    [/\b(slowed|sped\s*up|spedup|nightcore|8d(?:\s*audio)?|bass\s*boost(?:ed)?|reverb|chipmunk|pitch(?:ed)?|underwater|muffled|low\s*pass)\b/i, /\b(slowed|sped\s*up|spedup|nightcore|8d)\b/i],
-    [/\b(filter\s*copy|filtrado|sin\s*copyright|copyright|reupload|tiktok|remake|loop|bajada|subida|preview|snippet|demo)\b/i, /\b(filter|tiktok|demo)\b/i],
-    [/\b(type\s*beat|typebeat|instrumental|karaoke|acapella|acapela|a\s*cappella|cover|parodia|tribute|reaction|reacci[oó]n|live\s*session|en\s*vivo|acoustic|ac[uú]stic[oa]|unplugged|orchestral|piano|guitar\s*cover)\b/i, /\b(beat|instrumental|karaoke|cover|live|vivo|acoustic|ac[uú]stic[oa]|unplugged|orchestral|piano)\b/i],
-    [/\b(remix|bootleg|rework|extended|edit|vip|club|free\s*dl|free\s*download|radio\s*edit|reprod|dj\b)\b/i, /\b(remix|bootleg|rework|extended|edit|vip|club|dj)\b/i],
+    [/\b(mashup|mash\s*up|megamix|mixtape|mix\b|blend|flip|transition|open\s*show|set\b|session)\b/i, /\b(mashup|mash\s*up|mix|session)\b/i],
+    [/\b(techno|hard\s*bounce|hardstyle|afro\s*house|afrohouse|tech\s*house|house|drum\s*and\s*bass|dnb|jersey|guaracha|funk|ph[o]?nk|psytrance|dubstep|edm|8bit|8-bit|lofi|lo-fi|ambient|cumbia\s+version|mambo\s+remix)\b/i, /\b(techno|house|funk|drill|jersey|guaracha|lofi|lo-fi|ambient|remix|cumbia|mambo)\b/i],
+    [/\b(slowed|sped\s*up|spedup|nightcore|8d(?:\s*audio)?|16d|bass\s*boost(?:ed)?|reverb|chipmunk|pitch(?:ed)?|underwater|muffled|low\s*pass|audio\s*dan[ao]{1,2}o?)\b/i, /\b(slowed|sped\s*up|spedup|nightcore|8d)\b/i],
+    [/\b(filter\s*copy|filtered|filtrado|sin\s*copyright|copyright|reupload|tiktok|remake|loop|bajada|subida|preview|snippet|demo|free\s*dl|free\s*download|free\s*dowload|dowload)\b/i, /\b(filter|tiktok|demo)\b/i],
+    [/\b(type\s*beat|typebeat|instrumental|karaoke|acapella|acapela|a\s*cappella|stems|cover|parodia|tribute|tributo|reaction|reaccion|live\s*session|en\s*vivo|en\s*directo|ao\s*vivo|acoustic|acustic[oa]|unplugged|orchestral|piano|guitar\s*cover)\b/i, /\b(beat|instrumental|karaoke|cover|live|vivo|directo|acoustic|acustic[oa]|unplugged|orchestral|piano)\b/i],
+    [/\b(remix|bootleg|rework|extended|edit|dirty\s*short|dirty\b|short\b|intro\b|outro\b|vip\b|club\b|radio\s*edit|reprod|dj\b|bpm\b)\b/i, /\b(remix|bootleg|rework|extended|edit|vip|club|dj|intro|outro|dirty|short)\b/i],
   ];
   for (const [badRe, allowRe] of checks) {
     if (badRe.test(cand) && !allowRe.test(target)) return true;
   }
+  if (extra) {
+    const metaBanned: Array<[RegExp, RegExp]> = [
+      [/\b(remix|mashup|mash\s*up|bootleg|rework|extended\s*mix|dirty\s*short|open\s*show|afro\s*house|afrohouse|tech\s*house|hardstyle|megamix|dj\s*pool|djpool)\b/i, /\b(remix|mashup|bootleg|extended|house|hardstyle)\b/i],
+      [/(?:mediafire\.com|fangate\.eu|hypeddit\.com|toneden\.io|dropbox\.com\/s\/|free\s*d(?:own)?l(?:oad)?|free\s*dowload|pitched\s*for\s*copyright|dj_[a-z0-9]+)/i, /$^/],
+    ];
+    for (const [badRe, allowRe] of metaBanned) {
+      if (badRe.test(metaText) && !allowRe.test(target)) return true;
+    }
+    if (user && !/\bdj\b/i.test(targetArtist)) {
+      if (/(?:^|\b)dj[\s._-]|[\s._-]dj(?:\b|$)|djpool|toolsdj/i.test(user)) return true;
+    }
+    if (/\s+x\s+/i.test(cand) && !/\s+x\s+/i.test(target) && !/\s+x\s+/i.test(targetArtist)) {
+      return true;
+    }
+  }
   return false;
+}
+
+function hasUnrelatedExtraTitleTokensLocal(
+  candTitle: string,
+  targetTitle: string,
+  targetArtist: string,
+): boolean {
+  const allowedNeutral = new Set([
+    'official', 'oficial', 'audio', 'original', 'full', 'song', 'cancion', 'tema',
+    'video', 'lyric', 'lyrics', 'letra', 'music', 'studio', 'single', 'version',
+    'explicit', 'clean', 'hq', 'hd', '4k', 'mp3', 'wav', 'master', 'feat', 'ft',
+    'con', 'and', 'with', 'the', 'los', 'las', 'del', 'por', 'para', 'una', 'uno',
+  ]);
+  const allowedTokens = new Set<string>([
+    ...normalizeMatchText(targetTitle).split(' ').filter(Boolean),
+    ...normalizeMatchText(targetArtist).split(' ').filter(Boolean),
+    ...Array.from(allowedNeutral),
+  ]);
+  const candTokens = normalizeMatchText(candTitle).split(' ').filter((w) => w.length >= 2);
+  let extraCount = 0;
+  for (const tok of candTokens) {
+    if (!allowedTokens.has(tok)) extraCount += 1;
+  }
+  return extraCount >= 2;
 }
 
 function pickBestScTranscodingLocal(track: ScTrackRaw): ScTranscodingRaw | null {
@@ -901,6 +964,10 @@ async function findExactSoundCloudDirectStream(
     return compactArtist.length >= 4 && compactText.includes(compactArtist);
   };
 
+  const negKey = `${primaryArtist}::${cleanTitle}`;
+  const negExp = scLocalSearchNegCache.get(negKey);
+  if (negExp && negExp > Date.now()) return null;
+
   let clientId = await getSoundCloudClientIdLocal();
   if (!clientId) return null;
 
@@ -909,7 +976,7 @@ async function findExactSoundCloudDirectStream(
     let payload: { collection?: ScTrackRaw[] };
     try {
       payload = await httpJson<{ collection?: ScTrackRaw[] }>(
-        `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(query)}&client_id=${encodeURIComponent(clientId)}&limit=30`,
+        `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(query)}&client_id=${encodeURIComponent(clientId)}&limit=25`,
         { timeoutMs },
       );
     } catch {
@@ -917,7 +984,7 @@ async function findExactSoundCloudDirectStream(
       if (!freshId) return null;
       clientId = freshId;
       payload = await httpJson<{ collection?: ScTrackRaw[] }>(
-        `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(query)}&client_id=${encodeURIComponent(clientId)}&limit=30`,
+        `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(query)}&client_id=${encodeURIComponent(clientId)}&limit=25`,
         { timeoutMs },
       );
     }
@@ -930,40 +997,64 @@ async function findExactSoundCloudDirectStream(
       if (!tr?.url) continue;
       const durSec = Math.round((item.full_duration ?? item.duration ?? 0) / 1000);
       if (!Number.isFinite(durSec) || durSec < 75 || durSec > 900) continue;
-      const hasTargetDur = Boolean(targetDurationSec && targetDurationSec > 60);
-      if (hasTargetDur && Math.abs(durSec - targetDurationSec!) > 22) continue;
-      if (isDisallowedScTitleLocal(item.title, title)) continue;
+      if (
+        isDisallowedScTitleLocal(item.title, title, {
+          userName: item.user?.username,
+          genre: item.genre,
+          tags: item.tag_list,
+          description: item.description,
+          targetArtist: artist,
+        })
+      ) {
+        continue;
+      }
 
       const normCandTitle = normalizeMatchText(item.title);
       const normCandUser = normalizeMatchText(item.user?.username ?? '');
       if (!hasFullTitleMatch(normCandTitle)) continue;
 
       const isOfficialUploader = hasArtistMatch(normCandUser);
+      const isVerified = Boolean(item.user?.verified);
       const hasArtistInTitle = hasArtistMatch(normCandTitle);
       if (!isOfficialUploader && !hasArtistInTitle) continue;
+      if (!isOfficialUploader && !isVerified) {
+        if ((item.playback_count ?? 0) < 500) continue;
+        if (hasUnrelatedExtraTitleTokensLocal(item.title, cleanTitleRaw, artist)) continue;
+      }
+      const hasTargetDur = Boolean(targetDurationSec && targetDurationSec > 60);
+      const maxDurDiff = isOfficialUploader && normCandTitle === cleanTitle ? 20 : 15;
+      if (hasTargetDur && Math.abs(durSec - targetDurationSec!) > maxDurDiff) continue;
       if (!isOfficialUploader && !hasTargetDur && durSec < 110) continue;
 
       let score = 0;
-      if (isOfficialUploader) score += 60;
+      if (isOfficialUploader) score += 80;
+      if (isVerified) score += 25;
       if (tr.format?.protocol === 'progressive') score += 20;
-      if (normCandTitle === cleanTitle) score += 40;
+      if (normCandTitle === cleanTitle) score += 45;
       else if (normCandTitle.includes(cleanTitle)) score += 20;
       if (/\b(original|audio|official|oficial|studio)\b/i.test(item.title)) score += 18;
-      if (normCandUser === primaryArtist) score += 30;
+      if (normCandUser === primaryArtist) score += 35;
       if (hasTargetDur) {
         const diff = Math.abs(durSec - targetDurationSec!);
-        if (diff <= 4) score += 55;
-        else if (diff <= 10) score += 32;
-        else if (diff <= 16) score += 12;
-        else score -= 20;
+        if (diff <= 3) score += 60;
+        else if (diff <= 8) score += 35;
+        else if (diff <= 15) score += 10;
+        else score -= 30;
       }
       const extraLen = Math.max(0, normCandTitle.length - cleanTitle.length - primaryArtist.length);
-      score -= Math.min(18, Math.floor(extraLen / 10));
-      score += Math.min(14, Math.log10(Math.max(10, item.playback_count ?? 10)) * 2.2);
+      score -= Math.min(25, Math.floor(extraLen / 8));
+      score += Math.min(18, Math.log10(Math.max(10, item.playback_count ?? 10)) * 2.8);
       scored.push({ track: item, tr, score });
     }
 
-    if (scored.length === 0) return null;
+    if (scored.length === 0) {
+      if (scLocalSearchNegCache.size > 500) {
+        const oldest = scLocalSearchNegCache.keys().next().value;
+        if (oldest) scLocalSearchNegCache.delete(oldest);
+      }
+      scLocalSearchNegCache.set(negKey, Date.now() + 10 * 60 * 1000);
+      return null;
+    }
     scored.sort((a, b) => b.score - a.score);
     const best = scored[0];
     const isProgressive = best.tr.format?.protocol === 'progressive';
@@ -3664,7 +3755,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
         return jsonResponse({
           available: Boolean(apkAsset?.browser_download_url),
           downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-          version: release.tag_name || 'v2.5.0',
+          version: release.tag_name || 'v2.5.1',
           sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
           tvDownloadUrl: tvApkAsset?.browser_download_url || undefined,
           tvSizeBytes: typeof tvApkAsset?.size === 'number' ? tvApkAsset.size : null,

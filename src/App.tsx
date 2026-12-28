@@ -108,6 +108,8 @@ import {
   buildDirectStreamResolveUrl,
   isHiddenDocument,
   mergeResolvedStreamPatch,
+  registerBatchYtPrewarmer,
+  requestBatchYtPrewarm,
   stripUnplayableSignedYtUrl,
   type ResolvedStreamPayload,
 } from './utils/streamResolve';
@@ -3611,7 +3613,7 @@ export default function App() {
     const prewarmTimer = !isCapacitorNative()
       ? window.setTimeout(() => {
           engineRef.current?.prewarmYouTube();
-        }, 1800)
+        }, 300)
       : window.setTimeout(() => {
           warmupNativeAudioEngine();
           void import('./services/standaloneApi')
@@ -3698,6 +3700,59 @@ export default function App() {
 
   patchTrackEverywhereRef.current = patchTrackEverywhere;
   persistResolvedCacheEntryRef.current = persistResolvedCacheEntry;
+
+  useEffect(() => {
+    const native = isCapacitorNative();
+    return registerBatchYtPrewarmer((incomingTracks) => {
+      if (native) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const missing = incomingTracks.filter((t) => {
+        const cached = resolvedTrackCacheRef.current.get(t.id);
+        if (cached?.ytVideoId || cached?.streamUrl) return false;
+        const dir = getCachedTrackDirectoryIds(t.title, t.artist);
+        if (dir?.ytVideoId) {
+          persistResolvedCacheEntry(t.id, { ytVideoId: dir.ytVideoId });
+          return false;
+        }
+        return true;
+      });
+      if (missing.length === 0) return;
+
+      for (let offset = 0; offset < missing.length; offset += 20) {
+        const chunk = missing.slice(offset, offset + 20);
+        void fetch('/api/music/resolve-batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prefer: 'yt',
+            tracks: chunk.map((t) => ({
+              id: t.id,
+              title: t.title,
+              artist: t.artist,
+              durationSec: t.durationSec > 45 ? Math.round(t.durationSec) : undefined,
+            })),
+          }),
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data: { results?: Array<{ id?: string; ok?: boolean; resolved?: ResolvedStreamPayload }> } | null) => {
+            if (!Array.isArray(data?.results)) return;
+            const byId = new Map(chunk.map((t) => [t.id, t]));
+            for (const item of data.results) {
+              if (!item?.ok || !item.id || !item.resolved?.ytVideoId) continue;
+              const base = byId.get(item.id);
+              if (!base) continue;
+              const { patch, patched } = mergeResolvedStreamPatch(base, item.resolved);
+              persistResolvedCacheEntry(base.id, patch);
+              patchTrackEverywhere(patched);
+              void saveTrackDirectoryIds(patched, item.resolved);
+            }
+          })
+          .catch(() => {
+            // Silent best-effort pre-warm; clicking the track will still resolve on demand.
+          });
+      }
+    });
+  }, [patchTrackEverywhere, persistResolvedCacheEntry]);
 
   const fetchResolvedTrackPatch = useCallback(
     (track: Track): Promise<Track | null> => {
@@ -4243,9 +4298,17 @@ export default function App() {
       engineRef.current?.preloadNextTrack(null);
     }
 
+    if (upcoming.length > 0) {
+      requestBatchYtPrewarm(upcoming);
+    }
+    const hiddenNow = isHiddenDocument();
     upcoming.forEach((item, i) => {
       const wantBytes = i < bytePreloadCount;
-      prefetchTrack(item, wantBytes, wantBytes);
+      // Foreground: keep heavy direct-stream lookup focused on the immediate next track while
+      // the rest of the upcoming queue receives lightweight batch ytVideoIds above.
+      if (hiddenNow || i === 0) {
+        prefetchTrack(item, wantBytes, wantBytes);
+      }
       if (allowBytes && i < (net.isSlowOrMetered ? 1 : 2)) {
         prefetchLyricsForTrack(item);
       }

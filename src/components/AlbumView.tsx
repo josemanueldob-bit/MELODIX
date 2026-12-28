@@ -30,6 +30,7 @@ import {
 } from '../services/offlineCache';
 import { extractAdaptivePalette, type AdaptivePalette } from '../utils/coverColor';
 import { formatDuration } from '../utils/playerLogic';
+import { requestBatchYtPrewarm } from '../utils/streamResolve';
 
 const FALLBACK_ART = '/pwa-512x512.png';
 const ALBUM_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -538,6 +539,11 @@ export function AlbumView({
     }
     return () => controller.abort();
   }, [albumId, albumTitle, artistName, coverUrl, loadAlbum]);
+
+  useEffect(() => {
+    if (tracks.length === 0) return;
+    requestBatchYtPrewarm(tracks.slice(0, 25));
+  }, [tracks]);
 
   const heroCover = resolvedCover || tracks[0]?.coverUrl || FALLBACK_ART;
 

@@ -5,7 +5,7 @@
 
 import type { Track } from '../types/music';
 
-export const RESOLVED_CACHE_STORAGE_KEY = 'melodix_resolved_cache_v3';
+export const RESOLVED_CACHE_STORAGE_KEY = 'melodix_resolved_cache_v4';
 export const RESOLVED_STREAM_TTL_MS = 12 * 60 * 60 * 1000;
 export const RESOLVED_YT_STREAM_TTL_MS = 4.5 * 60 * 60 * 1000;
 export const RESOLVED_YT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
@@ -31,6 +31,7 @@ export function loadInitialResolvedCache(isNativePlatform: boolean): Map<string,
   try {
     window.localStorage.removeItem('melodix_resolved_cache_v1');
     window.localStorage.removeItem('melodix_resolved_cache_v2');
+    window.localStorage.removeItem('melodix_resolved_cache_v3');
     const raw = window.localStorage.getItem(RESOLVED_CACHE_STORAGE_KEY);
     if (!raw) return map;
     const parsed = JSON.parse(raw) as Record<string, StoredResolvedEntry>;

@@ -134,7 +134,7 @@ export function isExactTrackMatch(params: {
   const targetRaw = rawLower(targetTitle);
   const candRaw = rawLower(candidateTitle);
   const bannedVariantRegex =
-    /\b(?:slowed|reverb|nightcore|sped\s*up|speed\s*up|karaoke|instrumental|8d|16d|cover|tribute|tributo|parody|parodia|acustic[oa]|acoustic|en\s+vivo|en\s+directo|ao\s+vivo|live|remix|mashup|edit|flip|bootleg|lo[\s-]?fi|piano\s+version|guitar\s+version|version\s+lenta|sin\s+voz|pista|playback)\b/gi;
+    /\b(?:slowed|reverb|nightcore|sped\s*up|speed\s*up|karaoke|instrumental|8d|16d|cover|tribute|tributo|parody|parodia|acustic[oa]|acoustic|en\s+vivo|en\s+directo|ao\s+vivo|live|remix|mashup|mash\s+up|megamix|mixtape|edit|flip|bootleg|rework|extended|dirty\s+short|open\s+show|vip\s+mix|club\s+mix|radio\s+edit|intro\s+edit|outro\s+edit|free\s+dl|free\s+download|free\s+dowload|audio\s+dan[ao]{1,2}o?|lo[\s-]?fi|piano\s+version|guitar\s+version|version\s+lenta|sin\s+voz|pista|playback|afro\s*house|tech\s*house|hardstyle|guaracha|cumbia\s+version|mambo\s+remix)\b/gi;
   const extractVariantTokens = (text: string): Set<string> => {
     const out = new Set<string>();
     const matches = text.match(bannedVariantRegex);
@@ -155,6 +155,15 @@ export function isExactTrackMatch(params: {
   };
   const targetVariants = extractVariantTokens(targetRaw);
   const candVariants = extractVariantTokens(candRaw);
+  // Reject unrequested DJ "A x B" mashups when neither targetTitle nor targetArtist uses " x "
+  if (
+    /\s+x\s+/i.test(candRaw) &&
+    !/\s+x\s+/i.test(targetRaw) &&
+    !/\s+x\s+/i.test(rawLower(targetArtist)) &&
+    /\b(?:intro|outro|edit|remix|mashup|dj|free|dl|download|dowload|ia|ai)\b/i.test(candRaw)
+  ) {
+    return false;
+  }
   for (const variant of candVariants) {
     // Treat "live", "en vivo", "en directo", and "ao vivo" as equivalent live variants, and "acoustic"/"acustico"
     const hasEquivalent =

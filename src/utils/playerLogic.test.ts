@@ -713,4 +713,45 @@ test('stripCatalogNoise removes edition/live suffixes and buildCleanStreamQuery 
     }),
     false,
   );
+  // Real-world SoundCloud DJ/remix/mashup regressions (Jukiar, TUCHAT, LA GRACIOSA, LOVE)
+  assert.equal(
+    isExactTrackMatch({
+      targetTitle: 'Jukiar',
+      targetArtist: 'Clarent y Quevedo',
+      candidateTitle: 'Jukiar x IA (Vikmax Intro) - Quevedo, Clarent | FREE DOWLOAD',
+      candidateArtist: 'VIKMAX',
+      candidateDurationSec: 183,
+    }),
+    false,
+  );
+  assert.equal(
+    isExactTrackMatch({
+      targetTitle: 'TUCHAT',
+      targetArtist: 'Quevedo',
+      candidateTitle: 'Quevedo - Tuchat (Jesús Fernández y Andrés Honrubia Dirty Short)',
+      candidateArtist: 'AndresHonrubia',
+      candidateDurationSec: 200,
+    }),
+    false,
+  );
+  assert.equal(
+    isExactTrackMatch({
+      targetTitle: 'LA GRACIOSA',
+      targetArtist: 'Quevedo y Elvis Crespo',
+      candidateTitle: 'ENTRE LA PLAYA ELLA Y YO X LA GRACIOSA QUEVEDO',
+      candidateArtist: 'Cristian Mañas',
+      candidateDurationSec: 236,
+    }),
+    false,
+  );
+  assert.equal(
+    isExactTrackMatch({
+      targetTitle: 'LOVE',
+      targetArtist: 'Clarent',
+      candidateTitle: 'Clarent - Love (Audio Dañao)',
+      candidateArtist: 'Lxstxr66',
+      candidateDurationSec: 120,
+    }),
+    false,
+  );
 });
