@@ -3095,7 +3095,7 @@ jobs:
 
                       @Override
                       public void onDestroy() {
-                          // Never kill playback when the Activity is recreated or closed while music is active (Spotify/LastWave behavior)
+                          // Never kill playback when the Activity is recreated or closed while music is active (standard background-playback behavior)
                           if (isFinishing()
                               && MeloDixMediaService.isServiceRunning()
                               && !MeloDixMediaService.isCurrentlyPlaying()

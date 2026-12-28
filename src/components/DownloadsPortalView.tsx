@@ -62,7 +62,7 @@ const RELEASE_NOTES = [
   {
     version: 'v2.5.1 · Versión actual',
     date: 'Diciembre 2026',
-    title: 'Arranque casi instantáneo estilo LastWave y filtros estrictos contra remixes',
+    title: 'Arranque casi instantáneo y filtros estrictos contra remixes',
     bullets: [
       'Preresolución en lote de ytVideoId oficiales (prefer: yt) al abrir artistas, álbumes y cola (12/12 temas de Quevedo en 861 ms en frío y 14 ms en caché).',
       'Respuesta inmediata desde YouTube Music eliminando la espera extra de 60 ms y dando prioridad a fuentes oficiales sobre SoundCloud.',
@@ -605,7 +605,7 @@ export function DownloadsPortalView({ onNavigate }: DownloadsPortalViewProps) {
         </a>
       </div>
 
-      {/* HERO SHOWCASE (LastWave-inspired clean centered hero in MeloDix ultraviolet) */}
+      {/* HERO SHOWCASE (Clean centered hero in MeloDix ultraviolet) */}
       <header className="relative z-10 mx-auto w-full max-w-4xl flex flex-col items-center text-center gap-5 pt-2">
         <p className="font-mono text-xs tracking-[0.14em] uppercase text-[#C084FC]">
           Código abierto · Android · Escritorio

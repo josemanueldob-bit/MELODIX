@@ -1070,6 +1070,7 @@ export default function App() {
     new Map(),
   );
   const activeTempCacheTimerRef = useRef<number | null>(null);
+  const fgBackupPrefetchTimerRef = useRef<number | null>(null);
   const scheduleActiveTempCache = useCallback((candidate: Track) => {
     if (typeof window === 'undefined') return;
     if (activeTempCacheTimerRef.current !== null) {
@@ -4144,13 +4145,22 @@ export default function App() {
         }
         // Foreground (desktop and mobile web): unlock <audio> during the tap gesture,
         // start YouTube immediately (0ms wait — never block on /api/music/resolve),
-        // and silently resolve + warm direct backup audio for lock-screen/background handoff.
+        // and defer heavy backup stream resolve briefly so YouTube gets 100% bandwidth on start.
         if (autoPlay) {
           engine.unlockRemoteAudio();
         }
         engine.loadTrack(effectiveTrack, autoPlay);
+        if (fgBackupPrefetchTimerRef.current !== null) {
+          window.clearTimeout(fgBackupPrefetchTimerRef.current);
+          fgBackupPrefetchTimerRef.current = null;
+        }
         if (autoPlay) {
-          prefetchTrack(effectiveTrack);
+          const targetId = effectiveTrack.id;
+          fgBackupPrefetchTimerRef.current = window.setTimeout(() => {
+            fgBackupPrefetchTimerRef.current = null;
+            if (currentTrackIdRef.current !== targetId) return;
+            prefetchTrack(effectiveTrack);
+          }, 1500);
         }
         return;
       }

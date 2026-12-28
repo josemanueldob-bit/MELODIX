@@ -1659,7 +1659,7 @@ async function searchSoundCloudDirectTrack(
       const hasArtistInTitle = hasArtistMatch(normCandTitle);
       if (!isOfficialUploader && !hasArtistInTitle) continue;
 
-      // Strict LastWave-grade guard for unverified community uploads: avoid bootlegs/wrong artists
+      // Strict guard for unverified community uploads: avoid bootlegs/wrong artists
       if (!isOfficialUploader && !isVerified) {
         if ((item.playback_count ?? 0) < 500) continue;
         if (hasUnrelatedExtraTitleTokens(item.title, cleanTitleRaw, artist)) continue;
@@ -4378,7 +4378,7 @@ export async function startServer() {
           void scDirectPromise.then((scHit) => {
             if (scHit?.streamUrl) {
               bestDirect = scHit;
-              // LastWave-style priority: only return SoundCloud/Audius fallback in normal mode
+              // Official-first priority: only return SoundCloud/Audius fallback in normal mode
               // after JioSaavn and YouTube Music have both finished without a match (or deadline hits).
               if (saavnDone && ytDone) {
                 finish({ kind: 'direct', resolved: scHit });
@@ -4448,7 +4448,7 @@ export async function startServer() {
         }
 
         if (earlyWinner?.kind === 'yt') {
-          // LastWave-style instant return: once YouTube Music resolves an official match, return immediately
+          // Instant return: once YouTube Music resolves an official match, return immediately
           // while background Promise.all enriches the cache with JioSaavn/direct stream if available.
           const chosen = pickExactYt(earlyWinner.list);
           const alts = collectAltYtVideoIds({
@@ -4709,7 +4709,7 @@ export async function startServer() {
               .catch(() => null);
 
         const [saavnHit, scHit, audHit, ytHit] = await Promise.all([saavnP, scP, audP, ytP]);
-        // LastWave-style priority: official JioSaavn/YouTube Music always beat community SoundCloud/Audius uploads
+        // Official-first priority: official JioSaavn/YouTube Music always beat community SoundCloud/Audius uploads
         const chosen: ResolvedStreamMedia | null = saavnHit ?? ytHit ?? scHit ?? audHit;
         if (!chosen) return null;
         if (resolvedMediaCache.size > 1000 && !resolvedMediaCache.has(cacheKey)) {
