@@ -556,21 +556,44 @@ export class SonataAudioEngine {
         this.cancelPendingUpgrade();
 
         const liveAt = Math.max(0, readLiveYtTime());
+        const targetStartSec = Math.floor(liveAt);
+        const scId = this.parseScStreamId(playbackUrl);
         this.currentTimeSec = liveAt;
-        this.scSeekOffsetSec = 0;
+        this.pendingSeekTarget = liveAt > 0.35 ? { sec: liveAt, setAtMs: Date.now() } : null;
         this.remoteRetryCount = 0;
         this.currentTrack = track;
-        if (shouldUseRemoteDsp) {
-          this.tryConnectRemoteElementToWebAudio(el, playbackUrl);
-        }
-        el.playbackRate = this.playbackRate;
-        if (liveAt > 0.35 && (!Number.isFinite(el.duration) || el.duration <= 0 || liveAt < el.duration - 1)) {
-          try {
-            el.currentTime = liveAt;
-          } catch {
-            // Ignore seek errors before seekable range settles
+        if (scId && liveAt >= 2 && !this.canElementSeekDirectly(el, liveAt)) {
+          const seekedUrl = `/api/music/sc-stream?id=${scId}&startSec=${targetStartSec}`;
+          this.scSeekOffsetSec = targetStartSec;
+          el.setAttribute('data-mx-src', seekedUrl);
+          el.src = seekedUrl;
+          if (shouldUseRemoteDsp) {
+            this.tryConnectRemoteElementToWebAudio(el, seekedUrl);
+          }
+          this.currentTimeSec = targetStartSec;
+          this.pendingSeekTarget = { sec: targetStartSec, setAtMs: Date.now() };
+        } else {
+          this.scSeekOffsetSec = 0;
+          if (shouldUseRemoteDsp) {
+            this.tryConnectRemoteElementToWebAudio(el, playbackUrl);
+          }
+          if (liveAt > 0.35 && (!Number.isFinite(el.duration) || el.duration <= 0 || liveAt < el.duration - 1)) {
+            const seekToLive = () => {
+              if (this.activeMode !== 'remote' || this.currentTrack?.id !== track.id) return;
+              try {
+                el.currentTime = liveAt;
+              } catch {
+                // Ignore seek errors before seekable range settles
+              }
+            };
+            if (el.readyState >= 1) {
+              seekToLive();
+            } else {
+              el.addEventListener('loadedmetadata', seekToLive, { once: true });
+            }
           }
         }
+        el.playbackRate = this.playbackRate;
         el.muted = this.muted;
         this.applyEffectiveOutputVolume(this.crossfadeGainScale);
 
@@ -649,8 +672,16 @@ export class SonataAudioEngine {
 
     this.cancelPendingUpgrade();
     const resumeAt = Math.max(0, readLiveYtTime());
-    this.currentTimeSec = resumeAt;
-    this.scSeekOffsetSec = 0;
+    const scIdBg = this.parseScStreamId(playbackUrl);
+    const useScOffset = Boolean(scIdBg && resumeAt >= 2);
+    const targetStartSec = useScOffset ? Math.floor(resumeAt) : 0;
+    const effectivePlaybackUrl = useScOffset
+      ? `/api/music/sc-stream?id=${scIdBg}&startSec=${targetStartSec}`
+      : playbackUrl;
+    const effectiveResumeAt = useScOffset ? targetStartSec : resumeAt;
+    this.currentTimeSec = effectiveResumeAt;
+    this.scSeekOffsetSec = useScOffset ? targetStartSec : 0;
+    this.pendingSeekTarget = effectiveResumeAt > 0.5 ? { sec: effectiveResumeAt, setAtMs: Date.now() } : null;
     const shouldPlay = this.isPlaying;
     this.currentTrack = track;
     this.clearYtStallTimer();
@@ -667,13 +698,15 @@ export class SonataAudioEngine {
     const el = this.ensureAudioElement(true);
     if (!el) return false;
 
-    if (el.getAttribute('data-mx-src') !== playbackUrl) {
+    const alreadyAtTarget =
+      !useScOffset && el.getAttribute('data-mx-src') === effectivePlaybackUrl && el.readyState >= 1;
+    if (el.getAttribute('data-mx-src') !== effectivePlaybackUrl) {
       el.removeAttribute('data-mx-unlock');
-      el.setAttribute('data-mx-src', playbackUrl);
-      el.src = playbackUrl;
+      el.setAttribute('data-mx-src', effectivePlaybackUrl);
+      el.src = effectivePlaybackUrl;
     }
     if (shouldUseRemoteDsp) {
-      this.tryConnectRemoteElementToWebAudio(el, playbackUrl);
+      this.tryConnectRemoteElementToWebAudio(el, effectivePlaybackUrl);
     }
     el.muted = this.muted;
     el.playbackRate = this.playbackRate;
@@ -697,7 +730,11 @@ export class SonataAudioEngine {
 
     const applySeekAndPlay = () => {
       if (this.activeMode !== 'remote' || this.currentTrack?.id !== track.id) return;
-      if (resumeAt > 0.5 && (!Number.isFinite(el.duration) || el.duration <= 0 || resumeAt < el.duration - 1)) {
+      if (
+        !useScOffset &&
+        resumeAt > 0.5 &&
+        (!Number.isFinite(el.duration) || el.duration <= 0 || resumeAt < el.duration - 1)
+      ) {
         try {
           el.currentTime = resumeAt;
         } catch {
@@ -711,14 +748,16 @@ export class SonataAudioEngine {
     };
 
     this.activeMode = 'remote';
-    if (el.readyState >= 1) {
-      applySeekAndPlay();
-    } else {
-      el.addEventListener('loadedmetadata', applySeekAndPlay, { once: true });
-      if (shouldPlay) {
-        this.armRemoteStallTimer();
-        void el.play().catch(handlePlayError);
+    if (useScOffset || alreadyAtTarget || resumeAt <= 0.5) {
+      // With SoundCloud startSec the stream already begins at targetStartSec, so play immediately.
+      if (el.readyState >= 1 || useScOffset || resumeAt <= 0.5) {
+        applySeekAndPlay();
+      } else {
+        el.addEventListener('loadedmetadata', applySeekAndPlay, { once: true });
       }
+    } else {
+      // Wait for metadata before calling play() so non-SC streams seek to resumeAt instead of playing from 0:00.
+      el.addEventListener('loadedmetadata', applySeekAndPlay, { once: true });
     }
     if (shouldPlay) {
       this.startLoop();
@@ -1772,8 +1811,6 @@ export class SonataAudioEngine {
       if (sameNative || sameRemote || sameLocal || sameYt) {
         this.currentTrack = track;
         if (autoPlay) {
-          const activeDur = this.getActiveDurationSec();
-          const nearEnd = activeDur > 10 && this.currentTimeSec >= activeDur - 1.5;
           let isYtEnded = false;
           if (sameYt && this.ytPlayer && this.ytReady) {
             try {
@@ -1786,8 +1823,7 @@ export class SonataAudioEngine {
           const hasEnded =
             (sameRemote && Boolean(this.remoteAudioEl?.ended)) ||
             (sameLocal && Boolean(this.audioEl?.ended)) ||
-            isYtEnded ||
-            nearEnd;
+            isYtEnded;
           if (hasEnded) {
             this.replayCurrentTrack();
           } else {

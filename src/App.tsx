@@ -2780,16 +2780,23 @@ export default function App() {
       if (document.visibilityState === 'hidden') {
         flushListeningSession(true);
         void flushDirtyDailyLogs('background');
-        // When leaving the app while playing via YouTube iframe (mobile web, desktop tab, or native APK),
-        // immediately hand off to a direct audio stream — or skip cleanly if unavailable.
+        // When leaving the app on mobile web or native APK while playing via YouTube iframe,
+        // hand off to a direct audio stream so the OS does not suspend audio.
+        // On desktop browsers, YouTube iframe audio keeps playing smoothly in background tabs,
+        // so swapping players on tab switch is unnecessary and can reset playback to 0:00.
         const activeTrack = currentTrackRef.current;
+        const isNativeApp = isCapacitorNative();
+        const isMobileBrowser =
+          typeof navigator !== 'undefined' &&
+          (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
         if (
           activeTrack &&
           isPlayingRef.current &&
+          (isMobileBrowser || isNativeApp) &&
           engineRef.current?.getActiveMode() === 'youtube'
         ) {
           const targetId = activeTrack.id;
-          const isNativeApp = isCapacitorNative();
           const skipInBackground = () => {
             // On native Android APK, MeloDixWebView + MeloDixMediaService keep YouTube iframe audio alive
             // in the background and with the screen locked — never skip the user's song!
@@ -3972,12 +3979,18 @@ export default function App() {
               engineRef.current?.getActiveMode() === 'youtube'
             ) {
               const hiddenNow = isHiddenDocument();
-              const upgraded = engineRef.current.tryUpgradeToDirectStream(patched, {
-                seamlessForeground: !hiddenNow,
-              });
-              if (!upgraded && hiddenNow && bgSkipStreakRef.current < MAX_BG_SKIPS) {
-                bgSkipStreakRef.current += 1;
-                advanceRef.current('next', true);
+              const isMobileBrowser =
+                typeof navigator !== 'undefined' &&
+                (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+                  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+              if (!hiddenNow || isMobileBrowser) {
+                const upgraded = engineRef.current.tryUpgradeToDirectStream(patched, {
+                  seamlessForeground: !hiddenNow,
+                });
+                if (!upgraded && hiddenNow && isMobileBrowser && bgSkipStreakRef.current < MAX_BG_SKIPS) {
+                  bgSkipStreakRef.current += 1;
+                  advanceRef.current('next', true);
+                }
               }
             }
             return resolved;

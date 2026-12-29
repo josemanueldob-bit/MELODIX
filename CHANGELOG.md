@@ -1,5 +1,12 @@
 # Historial de cambios de MeloDix
 
+## v2.5.3
+
+### Corregido
+- **Canción reiniciándose al cambiar de pestaña**: En navegadores de escritorio ya no se fuerza el cambio de YouTube a audio directo al ocultar la pestaña, evitando cortes y reinicios innecesarios.
+- **Traspasos a audio directo desde el segundo exacto**: Tanto en primer plano como en segundo plano (móvil), `tryUpgradeToDirectStream()` conserva la posición con `pendingSeekTarget`, espera a `loadedmetadata` antes de llamar a `play()` y pasa `&startSec=` en streams de SoundCloud (manteniendo conectado el ecualizador Web Audio).
+- **Reinicio solo al llegar al final real**: `loadTrack()` ya no utiliza heurística de proximidad al final y solo reinicia a `0:00` cuando la pista ha terminado de verdad (`ended`).
+
 ## v2.5.2
 
 ### Corregido

@@ -41,7 +41,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v2.5.2',
+  version: 'v2.5.3',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -60,7 +60,17 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v2.5.2 · Versión actual',
+    version: 'v2.5.3 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Reproducción continua al cambiar de pestaña',
+    bullets: [
+      'En escritorio ya no se cambia de YouTube a audio directo al cambiar de pestaña, evitando que la canción vuelva a empezar desde 0:00.',
+      'En traspasos a audio directo (móvil/segundo plano o mejora en primer plano) se conserva el segundo exacto con pendingSeekTarget, espera a loadedmetadata antes de reproducir y usa startSec en SoundCloud.',
+      'loadTrack() solo reinicia a 0:00 cuando la pista termina de verdad (ended).',
+    ],
+  },
+  {
+    version: 'v2.5.2',
     date: 'Diciembre 2026',
     title: 'Repetir canción corregido y carga más rápida en móvil',
     bullets: [
