@@ -41,7 +41,7 @@ interface ApkReleaseStatus {
 const DEFAULT_APK_STATUS: ApkReleaseStatus = {
   available: false,
   downloadUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases/latest/download/MeloDix.apk',
-  version: 'v2.5.1',
+  version: 'v2.5.2',
   sizeBytes: null,
   releasesPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/releases',
   actionsPageUrl: 'https://github.com/josemanueldob-bit/MELODIX/actions',
@@ -60,7 +60,18 @@ const METRICS = [
 
 const RELEASE_NOTES = [
   {
-    version: 'v2.5.1 · Versión actual',
+    version: 'v2.5.2 · Versión actual',
+    date: 'Diciembre 2026',
+    title: 'Repetir canción corregido y carga más rápida en móvil',
+    bullets: [
+      'Corregido el modo Repetir canción y bucles de 1 tema: ahora reinician siempre desde 0:00 en ExoPlayer nativo, YouTube, stream remoto, local y synth (incluso si cambias de vista).',
+      'Carga más rápida en el APK de Android reduciendo las peticiones simultáneas de InnerTube (top 3 clientes más rápidos con fallback y sin lanzar IDs alternativos en paralelo).',
+      'Espera breve para el primer visitorData en arranque en frío y timeouts ajustados para redes 4G/5G (2200 ms normal / 2800–3000 ms señal débil).',
+      'Prefetch del stream directo de respaldo en web móvil adelantado de 1500 ms a 700 ms.',
+    ],
+  },
+  {
+    version: 'v2.5.1',
     date: 'Diciembre 2026',
     title: 'Arranque casi instantáneo y filtros estrictos contra remixes',
     bullets: [

@@ -1,5 +1,15 @@
 # Historial de cambios de MeloDix
 
+## v2.5.2
+
+### Corregido
+- **Repetir canción (`repeatMode === 'one'`) y bucles de 1 tema**: Al terminar una pista, el reproductor volvía a llamar a `play()`/`resume()` sin reiniciar la posición a `0:00`, dejando ExoPlayer nativo, el iframe de YouTube o streams con offset detenidos al final. Nuevo método `replayCurrentTrack()` que reinicia limpiamente desde `0:00` en todos los modos (nativo, stream remoto, local, YouTube y synth), también al cambiar de vista.
+
+### Mejorado
+- **Carga más rápida en móvil y APK Android**: Reducida la ráfaga simultánea en `/api/music/yt-stream` y `resolveYouTubeAudioStream` (ahora compiten primero los **3 clientes InnerTube más rápidos** con fallback a los restantes y sin lanzar IDs alternativos en paralelo, evitando saturar datos móviles y el puente `CapacitorHttp`).
+- **Menos fallos en frío y timeouts adaptados a 4G/5G**: Espera breve de hasta `600 ms` para el primer `visitorData` en arranque en frío, timeouts de cliente InnerTube ampliados a `2200 ms` y tope de resolución en `/api/music/resolve` ajustado (`2200 ms` normal / `2800–3000 ms` señal débil).
+- **Respaldo directo más rápido en web móvil**: Prefetch del stream directo de respaldo adelantado de `1500 ms` a `700 ms` tras iniciar la reproducción en primer plano.
+
 ## v2.5.1
 
 ### Mejorado

@@ -34,7 +34,7 @@
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "MeloDix",
-        "softwareVersion": "2.5.1",
+        "softwareVersion": "2.5.2",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Android, Windows, Linux, macOS, iOS, Web",
         "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -1331,7 +1331,7 @@
 
         <div class="dl-panel">
           <div class="dl-panel-head">
-            <h3 id="apk-heading">Descarga MeloDix v2.5.1</h3>
+            <h3 id="apk-heading">Descarga MeloDix v2.5.2</h3>
             <p id="apk-sub">Detectando la mejor versión para tu dispositivo...</p>
           </div>
 
@@ -1406,7 +1406,20 @@
         <div class="changelog">
           <article class="chg-card">
             <div class="chg-top">
-              <span>v2.5.1 · Versión actual</span>
+              <span>v2.5.2 · Versión actual</span>
+              <span>Diciembre 2026</span>
+            </div>
+            <h3>Repetir canción corregido y carga más rápida en móvil</h3>
+            <ul>
+              <li>Corregido el modo Repetir canción y bucles de 1 tema: ahora reinician siempre desde 0:00 en Android nativo, YouTube, stream remoto, local y synth.</li>
+              <li>Carga más rápida en el APK reduciendo la ráfaga simultánea de clientes InnerTube (top 3 con fallback y sin lanzar IDs alternativos en paralelo).</li>
+              <li>Espera breve para el primer visitorData en arranque en frío y timeouts ajustados para redes 4G/5G (2200 ms / 2800–3000 ms en señal débil).</li>
+              <li>Prefetch del stream directo de respaldo en web móvil adelantado de 1500 ms a 700 ms.</li>
+            </ul>
+          </article>
+          <article class="chg-card">
+            <div class="chg-top">
+              <span>v2.5.1</span>
               <span>Diciembre 2026</span>
             </div>
             <h3>Arranque casi instantáneo y filtros estrictos contra remixes</h3>
@@ -1867,7 +1880,7 @@
           apkState = data;
           var best = getBestDownload();
           if (best) {
-            subEl.textContent = 'Última versión ' + (data.version || 'v2.5.1') + ' lista para tu dispositivo.';
+            subEl.textContent = 'Última versión ' + (data.version || 'v2.5.2') + ' lista para tu dispositivo.';
             heroBtnLabel.textContent = best.label;
             navCta.textContent = best.navLabel;
           } else {
@@ -1919,7 +1932,7 @@
                 return a.name && a.name.toLowerCase().endsWith('.appimage');
               });
               applyReleaseData({
-                version: rel.tag_name || 'v2.5.1',
+                version: rel.tag_name || 'v2.5.2',
                 available: Boolean(apkAsset && apkAsset.browser_download_url),
                 downloadUrl: (apkAsset && apkAsset.browser_download_url) || apkState.downloadUrl,
                 desktopAvailable: Boolean((winAsset && winAsset.browser_download_url) || (linuxAsset && linuxAsset.browser_download_url)),

@@ -1604,14 +1604,34 @@ function getYouTubeVisitorDataCached(): string | null {
   return null;
 }
 
+async function getYouTubeVisitorDataReady(maxWaitMs = 600): Promise<string | null> {
+  if (!cachedYtVisitorData) {
+    cachedYtVisitorData = readPersistedToken(YT_VISITOR_DATA_KEY);
+  }
+  if (cachedYtVisitorData && cachedYtVisitorData.expiresAt > Date.now()) {
+    return cachedYtVisitorData.value;
+  }
+  refreshYouTubeVisitorData();
+  if (!inFlightYtVisitorData) return null;
+  try {
+    return await Promise.race([
+      inFlightYtVisitorData,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), maxWaitMs)),
+    ]);
+  } catch {
+    return null;
+  }
+}
+
 async function fetchInnerTubeAudioWithClient(
   videoId: string,
   spec: InnerTubeClientSpec,
   targetBitrateKbps: 96 | 160 | 320 = 320,
   preferCodec: 'opus' | 'aac' = 'opus',
+  visitorDataOverride?: string | null,
 ): Promise<ResolvedStreamResult | null> {
   try {
-    const visitorData = getYouTubeVisitorDataCached();
+    const visitorData = visitorDataOverride !== undefined ? visitorDataOverride : getYouTubeVisitorDataCached();
     const payload = await httpJson<{
       playabilityStatus?: { status?: string };
       videoDetails?: { lengthSeconds?: string };
@@ -1654,7 +1674,7 @@ async function fetchInnerTubeAudioWithClient(
         contentCheckOk: true,
         racyCheckOk: true,
       },
-      timeoutMs: 1100,
+      timeoutMs: 2200,
     });
 
     if (payload.playabilityStatus?.status !== 'OK') return null;
@@ -1787,22 +1807,33 @@ async function resolveYouTubeAudioStream(
         return la - lb;
       });
 
-      // Race healthy InnerTube clients ordered by recent speed (stickiness) with 80ms progressive grace
-      const result = await firstProgressiveOrFast(
-        orderedClients.map(async (client) => {
-          const startedAt = Date.now();
-          const res = await fetchInnerTubeAudioWithClient(
-            cleanId,
-            client,
-            targetBitrateKbps,
-            preferCodec,
-          );
-          recordInnerTubeClientResult(client, Boolean(res?.url), Date.now() - startedAt);
-          return res;
-        }),
-        (r) => r.url,
-        80,
-      );
+      const visitorData = await getYouTubeVisitorDataReady(600);
+      const raceBatch = (clients: InnerTubeClientSpec[]) =>
+        firstProgressiveOrFast(
+          clients.map(async (client) => {
+            const startedAt = Date.now();
+            const res = await fetchInnerTubeAudioWithClient(
+              cleanId,
+              client,
+              targetBitrateKbps,
+              preferCodec,
+              visitorData,
+            );
+            recordInnerTubeClientResult(client, Boolean(res?.url), Date.now() - startedAt);
+            return res;
+          }),
+          (r) => r.url,
+          80,
+        );
+
+      // Race only the top 3 fastest healthy clients first to avoid saturating mobile data
+      // and the Capacitor HTTP bridge; fall back to remaining clients only if they all fail.
+      const primaryBatch = orderedClients.slice(0, 3);
+      const fallbackBatch = orderedClients.slice(3);
+      let result = await raceBatch(primaryBatch);
+      if (!result?.url && fallbackBatch.length > 0) {
+        result = await raceBatch(fallbackBatch);
+      }
       if (!result?.url) return null;
 
       if (ytStreamCache.size > 400) {
@@ -2089,15 +2120,13 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
 
     const racers: Array<Promise<ResolvedStreamResult | null>> = [];
     if (prefer !== 'saavn') {
-      // Launch primary YT ID and alt IDs immediately in parallel (no sequential stall)
-      racers.push(resolveYouTubeAudioStream(videoId, force, targetBitrate, preferCodec));
-      for (const altId of altVideoIds.slice(0, 2)) {
-        racers.push(resolveYouTubeAudioStream(altId, force, targetBitrate, preferCodec));
-      }
+      // Resolve primary videoId immediately; avoid fanning out altVideoIds in parallel
+      // on mobile so the primary request gets full bandwidth and bridge throughput.
+      racers.push(resolveYtWithAlts());
     }
     if (title && artist && prefer !== 'yt') {
-      racers.push(findExactSaavnStream(title, artist, 2200, force));
-      racers.push(findExactSoundCloudDirectStream(title, artist, undefined, 2500));
+      racers.push(findExactSaavnStream(title, artist, 2400, force));
+      racers.push(findExactSoundCloudDirectStream(title, artist, undefined, 2600));
     }
     if (racers.length === 0) {
       racers.push(resolveYtWithAlts());
@@ -2136,8 +2165,8 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
       rawBitrate === 96 ? 96 : rawBitrate === 160 ? 160 : qualityMode === 'data' ? 160 : 320;
     const isWeakSignal =
       url.searchParams.get('signal') === 'weak' || (qualityMode === 'data' && targetBitrate === 96);
-    const providerTimeoutMs = isWeakSignal ? 2400 : 1400;
-    const resolveDeadlineMs = isWeakSignal ? 2600 : 1400;
+    const providerTimeoutMs = isWeakSignal ? 2800 : 2200;
+    const resolveDeadlineMs = isWeakSignal ? 3000 : 2200;
     const adaptQuality = (payload: Record<string, unknown>) => {
       const sUrl = typeof payload.streamUrl === 'string' ? payload.streamUrl : '';
       if (qualityMode !== 'data' || !sUrl || !/saavncdn\.com|jiosaavn/i.test(sUrl)) return payload;
@@ -3755,7 +3784,7 @@ async function handleApiRequest(url: URL, init?: RequestInit): Promise<Response>
         return jsonResponse({
           available: Boolean(apkAsset?.browser_download_url),
           downloadUrl: apkAsset?.browser_download_url || fallbackUrl,
-          version: release.tag_name || 'v2.5.1',
+          version: release.tag_name || 'v2.5.2',
           sizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
           tvDownloadUrl: tvApkAsset?.browser_download_url || undefined,
           tvSizeBytes: typeof tvApkAsset?.size === 'number' ? tvApkAsset.size : null,

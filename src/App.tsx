@@ -4160,7 +4160,7 @@ export default function App() {
             fgBackupPrefetchTimerRef.current = null;
             if (currentTrackIdRef.current !== targetId) return;
             prefetchTrack(effectiveTrack);
-          }, 1500);
+          }, 700);
         }
         return;
       }
@@ -4813,6 +4813,26 @@ export default function App() {
       const uid = currentUserRef.current?.uid;
       if (!room || !uid) return;
 
+      if (autoAdvance && repeatMode === 'one') {
+        const repeatTrack = currentTrackRef.current ?? room.currentTrack ?? null;
+        if (repeatTrack) {
+          if (!canControlSyncedRoom(room)) return;
+          setCurrentTimeSec(0);
+          setIsPlaying(true);
+          if (!engineRef.current?.replayCurrentTrack()) {
+            resolveAndLoadTrack(repeatTrack, true);
+          }
+          void updateRoomPlaybackState({
+            roomId: room.id,
+            uid,
+            track: repeatTrack,
+            isPlaying: true,
+            positionSec: 0,
+          }).catch(() => {});
+          return;
+        }
+      }
+
       const queueTracks = syncedRoomQueueRef.current.map((q) => q.track);
       if (queueTracks.length === 0) return;
 
@@ -4847,10 +4867,13 @@ export default function App() {
         return;
       }
 
+      const isSameTrackReplay = nextTrack.id === currentTrackIdRef.current;
       currentTrackIdRef.current = nextTrack.id;
       setCurrentTrackId(nextTrack.id);
       setCurrentTimeSec(0);
-      resolveAndLoadTrack(nextTrack, true);
+      if (!isSameTrackReplay || !engineRef.current?.replayCurrentTrack()) {
+        resolveAndLoadTrack(nextTrack, true);
+      }
       setIsPlaying(true);
 
       void updateRoomPlaybackState({
@@ -4981,6 +5004,19 @@ export default function App() {
       }
 
       const activeTrackId = currentTrackIdRef.current || currentTrackId;
+      if (autoAdvance && repeatMode === 'one') {
+        const repeatTrack = currentTrackRef.current;
+        if (repeatTrack) {
+          currentTrackIdRef.current = repeatTrack.id;
+          setCurrentTrackId(repeatTrack.id);
+          setCurrentTimeSec(0);
+          setIsPlaying(true);
+          if (!engineRef.current?.replayCurrentTrack()) {
+            resolveAndLoadTrack(repeatTrack, true);
+          }
+          return;
+        }
+      }
       const isStreamView =
         activeView.type === 'explore' ||
         activeView.type === 'home' ||
@@ -5053,10 +5089,13 @@ export default function App() {
       const nextTrack = activeQueue[nextIndex];
       if (!nextTrack) return;
 
+      const isSameTrackReplay = nextTrack.id === activeTrackId;
       currentTrackIdRef.current = nextTrack.id;
       setCurrentTrackId(nextTrack.id);
       setCurrentTimeSec(0);
-      resolveAndLoadTrack(nextTrack, true);
+      if (!isSameTrackReplay || !engineRef.current?.replayCurrentTrack()) {
+        resolveAndLoadTrack(nextTrack, true);
+      }
       setIsPlaying(true);
 
       // Infinite Radio auto-extend: when 2 or fewer songs remain ahead, silently queue similar tracks!
